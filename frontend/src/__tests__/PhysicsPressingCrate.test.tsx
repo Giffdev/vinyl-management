@@ -96,38 +96,40 @@ describe("PhysicsPressingCrate", () => {
     expect(spawnSpy.mock.calls[spawnSpy.mock.calls.length - 1][0]).toHaveLength(3);
   });
 
-  it("defaults to All LPs, toggles to 1 Hero / Release and back, and shows sibling lit badge", () => {
+  it("defaults to All LPs, prefers multi-LP default selection with set badge, and toggles to 1 Hero / Release", () => {
     vi.spyOn(useAnimatedMount, "prefersReducedMotion").mockReturnValue(true);
     const spawnSpy = vi.spyOn(discPhysics, "spawnBodiesForCrate");
     const items = [
-      makeRelease(1, "Double Deluxe", "Red Splatter", "2"),
-      makeRelease(2, "Golden Hour", "Translucent Gold", "1"),
+      makeRelease(1, "Solo First", "Red Splatter", "1"),
+      makeRelease(2, "Double Deluxe", "Translucent Gold", "2"),
+      makeRelease(3, "Triple Box", "Blue Marble", "3"),
     ];
 
     render(<PhysicsPressingCrate items={items} onOpenRelease={vi.fn()} />);
 
     const initialCalls = spawnSpy.mock.calls.length;
-    const allLpsBtn = screen.getByRole("button", { name: /All LPs \(3\)/i });
+    const allLpsBtn = screen.getByRole("button", { name: /All LPs \(6\)/i });
     const heroBtn = screen.getByRole("button", { name: /1 Hero \/ Release/i });
 
     expect(allLpsBtn).toHaveAttribute("aria-pressed", "true");
     expect(heroBtn).toHaveAttribute("aria-pressed", "false");
-    expect(spawnSpy.mock.calls[0][0]).toHaveLength(3);
-    expect(screen.getByText(/LP 1\/2 · 2 lit/i)).toBeInTheDocument();
+    expect(spawnSpy.mock.calls[0][0]).toHaveLength(6);
+    expect(screen.getByRole("heading", { name: "Triple Box" })).toBeInTheDocument();
+    expect(screen.getByText(/LP 1\/3 · 3-disc set/i)).toBeInTheDocument();
 
     fireEvent.click(heroBtn);
 
     expect(heroBtn).toHaveAttribute("aria-pressed", "true");
     expect(allLpsBtn).toHaveAttribute("aria-pressed", "false");
     expect(spawnSpy.mock.calls.length).toBe(initialCalls + 1);
-    expect(spawnSpy.mock.calls[spawnSpy.mock.calls.length - 1][0]).toHaveLength(2);
-    expect(screen.queryByText(/2 lit/i)).not.toBeInTheDocument();
+    expect(spawnSpy.mock.calls[spawnSpy.mock.calls.length - 1][0]).toHaveLength(3);
+    expect(screen.queryByText(/disc set/i)).not.toBeInTheDocument();
 
     fireEvent.click(allLpsBtn);
 
     expect(allLpsBtn).toHaveAttribute("aria-pressed", "true");
-    expect(spawnSpy.mock.calls[spawnSpy.mock.calls.length - 1][0]).toHaveLength(3);
-    expect(screen.getByText(/LP 1\/2 · 2 lit/i)).toBeInTheDocument();
+    expect(spawnSpy.mock.calls[spawnSpy.mock.calls.length - 1][0]).toHaveLength(6);
+    expect(screen.getByText(/LP 1\/3 · 3-disc set/i)).toBeInTheDocument();
   });
 
   it("renders the floating detail card and dismisses it cleanly on close", () => {
@@ -149,7 +151,7 @@ describe("PhysicsPressingCrate", () => {
     expect(screen.getByText(/Tap any disc to inspect/i)).toBeInTheDocument();
   });
 
-  it("starts with tuning drawer collapsed, opens on Tune click with locked defaults, updates without respawning, resets, and collapses", () => {
+  it("starts with tuning drawer collapsed, opens on Tune click with 3 throw sliders, updates without respawning, resets, and collapses", () => {
     vi.spyOn(useAnimatedMount, "prefersReducedMotion").mockReturnValue(true);
     const spawnSpy = vi.spyOn(discPhysics, "spawnBodiesForCrate");
     const items = [
@@ -162,40 +164,36 @@ describe("PhysicsPressingCrate", () => {
     const initialCalls = spawnSpy.mock.calls.length;
     const tuneBtn = screen.getByRole("button", { name: /Tune/i });
     expect(tuneBtn).toHaveAttribute("aria-pressed", "false");
-    expect(screen.queryByRole("slider", { name: "Spin Friction" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("slider", { name: "Explosion Power" })).not.toBeInTheDocument();
 
     fireEvent.click(tuneBtn);
     expect(tuneBtn).toHaveAttribute("aria-pressed", "true");
 
-    const frictionSlider = screen.getByRole("slider", { name: "Spin Friction" });
     const explosionSlider = screen.getByRole("slider", { name: "Explosion Power" });
-    const chargeSlider = screen.getByRole("slider", { name: "Charge Speed" });
+    const thresholdSlider = screen.getByRole("slider", { name: "Fling Threshold" });
     const bounceSlider = screen.getByRole("slider", { name: "Bounciness" });
 
-    expect(frictionSlider).toHaveValue("2");
+    expect(screen.getAllByRole("slider")).toHaveLength(3);
     expect(explosionSlider).toHaveValue("3");
-    expect(chargeSlider).toHaveValue("1");
+    expect(thresholdSlider).toHaveValue("500");
     expect(bounceSlider).toHaveValue("0.7");
 
-    fireEvent.change(frictionSlider, { target: { value: "2.4" } });
     fireEvent.change(explosionSlider, { target: { value: "3.6" } });
-    fireEvent.change(chargeSlider, { target: { value: "2.1" } });
+    fireEvent.change(thresholdSlider, { target: { value: "725" } });
     fireEvent.change(bounceSlider, { target: { value: "0.75" } });
 
-    expect(screen.getByText("2.4×")).toBeInTheDocument();
     expect(screen.getByText("3.6×")).toBeInTheDocument();
-    expect(screen.getByText("2.1×")).toBeInTheDocument();
+    expect(screen.getByText("725 px/s")).toBeInTheDocument();
     expect(screen.getByText("0.75")).toBeInTheDocument();
     expect(spawnSpy.mock.calls.length).toBe(initialCalls);
 
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-    expect(frictionSlider).toHaveValue("2");
     expect(explosionSlider).toHaveValue("3");
-    expect(chargeSlider).toHaveValue("1");
+    expect(thresholdSlider).toHaveValue("500");
     expect(bounceSlider).toHaveValue("0.7");
 
     fireEvent.click(tuneBtn);
     expect(tuneBtn).toHaveAttribute("aria-pressed", "false");
-    expect(screen.queryByRole("slider", { name: "Spin Friction" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("slider", { name: "Explosion Power" })).not.toBeInTheDocument();
   });
 });

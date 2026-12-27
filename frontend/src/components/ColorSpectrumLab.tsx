@@ -544,8 +544,8 @@ export function ColorSpectrumLab({
     [faceMode, prismMonoCells, prismMainCells, coverWheelCells],
   );
 
-  const handleSvgPointerDown = useCallback(
-    (e: React.PointerEvent<SVGSVGElement>) => {
+  const handleWheelPointerDown = useCallback(
+    (e: React.PointerEvent<SVGGElement>) => {
       if (e.button !== 0 && e.pointerType === "mouse") return;
       const pt = clientToSvgPoint(e.clientX, e.clientY);
       if (!pt) return;
@@ -560,7 +560,11 @@ export function ColorSpectrumLab({
         return;
       }
 
-      e.currentTarget.setPointerCapture?.(e.pointerId);
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore if engine rejects pointer capture on SVG <g>
+      }
       const wasAlreadySelected = selectedId === hitId;
       pointerStateRef.current = {
         active: true,
@@ -579,8 +583,8 @@ export function ColorSpectrumLab({
     [clientToSvgPoint, hitTestCell, faceMode, activeEntry, onOpenRelease, selectedId],
   );
 
-  const handleSvgPointerMove = useCallback(
-    (e: React.PointerEvent<SVGSVGElement>) => {
+  const handleWheelPointerMove = useCallback(
+    (e: React.PointerEvent<SVGGElement>) => {
       const pt = clientToSvgPoint(e.clientX, e.clientY);
       if (!pt) return;
       const ps = pointerStateRef.current;
@@ -605,11 +609,15 @@ export function ColorSpectrumLab({
     [clientToSvgPoint, hitTestCell],
   );
 
-  const handleSvgPointerUp = useCallback(
-    (e: React.PointerEvent<SVGSVGElement>) => {
+  const handleWheelPointerUp = useCallback(
+    (e: React.PointerEvent<SVGGElement>) => {
       const ps = pointerStateRef.current;
       if (!ps.active || ps.pointerId !== e.pointerId) return;
-      e.currentTarget.releasePointerCapture?.(e.pointerId);
+      try {
+        e.currentTarget.releasePointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore if engine rejects pointer capture release on SVG <g>
+      }
       const elapsed = performance.now() - ps.startTime;
       const isQuickTap = ps.moved < 8 && elapsed < 350;
       const shouldOpen = isQuickTap && ps.wasAlreadySelected && ps.downReleaseId !== null;
@@ -635,14 +643,14 @@ export function ColorSpectrumLab({
     [onOpenRelease],
   );
 
-  const handleSvgPointerLeave = useCallback((e: React.PointerEvent<SVGSVGElement>) => {
+  const handleWheelPointerLeave = useCallback((e: React.PointerEvent<SVGGElement>) => {
     if (e.pointerType === "mouse" && !pointerStateRef.current.active) {
       setHoverId(null);
       setIsScrubbing(false);
     }
   }, []);
 
-  const handleSvgPointerCancel = useCallback(() => {
+  const handleWheelPointerCancel = useCallback(() => {
     pointerStateRef.current.active = false;
     pointerStateRef.current.pointerId = null;
     setIsScrubbing(false);
@@ -757,10 +765,10 @@ export function ColorSpectrumLab({
 
       {/* 1-screen responsive layout: SVG + Spotlight Card (desktop) / Spotlight Dock (mobile) */}
       <div className="grid grid-cols-1 items-center gap-3 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-8">
-        {/* SVG container with scroll breathing margin around touch-action:none SVG */}
+        {/* SVG container with outer native-scroll thumb gutters around circular hit area */}
         <div className="my-1 flex justify-center py-1">
           {items.length === 0 ? (
-            <div className="flex aspect-square w-full max-w-[400px] items-center justify-center rounded-[2px] border border-dashed border-ink/[0.14] font-serif text-sm italic text-muted">
+            <div className="flex aspect-square w-full max-w-[330px] items-center justify-center rounded-[2px] border border-dashed border-ink/[0.14] font-serif text-sm italic text-muted sm:max-w-[400px]">
               No releases to display.
             </div>
           ) : (
@@ -769,13 +777,8 @@ export function ColorSpectrumLab({
               viewBox={`0 0 ${WHEEL_SIZE} ${WHEEL_SIZE}`}
               role="img"
               aria-label="Interactive RGB Color Wheel of collection covers"
-              style={{ touchAction: "none" }}
-              onPointerDown={handleSvgPointerDown}
-              onPointerMove={handleSvgPointerMove}
-              onPointerUp={handleSvgPointerUp}
-              onPointerLeave={handleSvgPointerLeave}
-              onPointerCancel={handleSvgPointerCancel}
-              className="w-full max-w-[388px] cursor-crosshair select-none lg:max-h-[540px] lg:max-w-[540px]"
+              style={{ touchAction: "auto", pointerEvents: "none" }}
+              className="w-full max-w-[330px] select-none sm:max-w-[388px] lg:max-h-[540px] lg:max-w-[540px]"
             >
               <defs>
                 <clipPath id="wheel-hub-clip">
@@ -796,7 +799,7 @@ export function ColorSpectrumLab({
                   ))}
               </defs>
 
-              {/* Ambient dial plate */}
+              {/* Ambient dial plate (non-interactive so outer corners always scroll) */}
               <circle
                 cx={WHEEL_CENTER}
                 cy={WHEEL_CENTER}
@@ -804,7 +807,20 @@ export function ColorSpectrumLab({
                 fill="#15120f"
                 stroke="rgba(242,236,225,0.08)"
                 strokeWidth={1}
+                pointerEvents="none"
               />
+
+              {/* Circular interactive wheel group: captures touch only inside r <= 264 */}
+              <g
+                style={{ pointerEvents: "auto", touchAction: "none" }}
+                className="cursor-crosshair"
+                onPointerDown={handleWheelPointerDown}
+                onPointerMove={handleWheelPointerMove}
+                onPointerUp={handleWheelPointerUp}
+                onPointerLeave={handleWheelPointerLeave}
+                onPointerCancel={handleWheelPointerCancel}
+              >
+                <circle cx={WHEEL_CENTER} cy={WHEEL_CENTER} r={264} fill="transparent" />
 
               {/* Subtle ring tracks for Cover Art mode */}
               {faceMode === "cover" &&
@@ -1157,6 +1173,7 @@ export function ColorSpectrumLab({
                     />
                   </g>
                 ))}
+              </g>
             </svg>
           )}
         </div>

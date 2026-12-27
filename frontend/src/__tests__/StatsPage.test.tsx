@@ -255,6 +255,16 @@ describe("StatsPage Portfolio & Collector DNA sub-tabs", () => {
     // Wheel & Pressing Crate sections
     expect(screen.getByText("Chromatic Spectrum")).toBeInTheDocument();
     expect(screen.getByText("RGB Color Wheel")).toBeInTheDocument();
+    const wheelSvg = screen.getByRole("img", {
+      name: "Interactive RGB Color Wheel of collection covers",
+    });
+    expect(wheelSvg.style.touchAction).not.toBe("none");
+    expect(wheelSvg.style.pointerEvents).toBe("none");
+    const touchGroups = Array.from(wheelSvg.querySelectorAll("g")).filter(
+      (g) => g.style.touchAction === "none",
+    );
+    expect(touchGroups).toHaveLength(1);
+    expect(touchGroups[0].style.pointerEvents).toBe("auto");
     expect(screen.queryByText("Chromatic Hive")).not.toBeInTheDocument();
     expect(screen.getByText("Interactive Wax Crate")).toBeInTheDocument();
     expect(screen.getByText("Pressing Crate")).toBeInTheDocument();

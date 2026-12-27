@@ -1,14 +1,12 @@
 export interface CrateTuningParams {
-  spinFriction: number;   // 0.2..3.5, default 2.0
   explosionPower: number; // 0.3..4.0, default 3.0
-  chargeSpeed: number;    // 0.5..3.0, default 1.0
+  throwThreshold: number; // 250..1000 px/s, default 500
   bounciness: number;     // 0.15..0.85, default 0.70
 }
 
 export const DEFAULT_CRATE_TUNING: CrateTuningParams = {
-  spinFriction: 2.0,
   explosionPower: 3.0,
-  chargeSpeed: 1.0,
+  throwThreshold: 500,
   bounciness: 0.7,
 };
 
@@ -30,8 +28,7 @@ export interface DiscBody {
   spawnDelayMs: number;
   spawned: boolean;
   blastCooldownMs?: number;
-  chargeLevel?: number;
-  armedExplosion?: boolean;
+  throwArmed?: boolean;
 }
 
 export interface CrateBounds {
@@ -43,7 +40,6 @@ export interface GrabTarget {
   id: string;
   x: number;
   y: number;
-  holdSec?: number;
 }
 
 export interface CratePhysicsConfig {
@@ -94,9 +90,8 @@ export interface SpawnOptions {
 export const DEFAULT_GRAVITY_Y = 980;
 export const DEFAULT_RESTITUTION = 0.36;
 export const DEFAULT_FRICTION = 0.22;
-export const DEFAULT_MAX_SPEED = 1400;
+export const DEFAULT_MAX_SPEED = 1600;
 export const MAX_NORMAL_OMEGA = 6.5;
-export const MAX_OMEGA = 28;
 const SPATIAL_GRID_THRESHOLD = 36;
 const SOLVER_ITERATIONS = 6;
 const MAX_STEP_DT = 1 / 30;
@@ -212,6 +207,7 @@ export function spawnBodiesForCrate(
       spawnDelayMs,
       spawned: reducedMotion,
       blastCooldownMs: 0,
+      throwArmed: false,
     };
   });
 
@@ -245,9 +241,8 @@ export function stepDiscPhysics(
   const width = Math.max(60, bounds.width);
   const height = Math.max(60, bounds.height);
   const tuning: CrateTuningParams = {
-    spinFriction: config.tuning?.spinFriction ?? DEFAULT_CRATE_TUNING.spinFriction,
     explosionPower: config.tuning?.explosionPower ?? DEFAULT_CRATE_TUNING.explosionPower,
-    chargeSpeed: config.tuning?.chargeSpeed ?? DEFAULT_CRATE_TUNING.chargeSpeed,
+    throwThreshold: config.tuning?.throwThreshold ?? DEFAULT_CRATE_TUNING.throwThreshold,
     bounciness: config.tuning?.bounciness ?? DEFAULT_CRATE_TUNING.bounciness,
   };
   const restitution =
@@ -296,23 +291,8 @@ export function stepDiscPhysics(
       const ay = (grabTarget.y - b.y) * stiffness - b.vy * damping;
       b.vx += ax * dt;
       b.vy += ay * dt;
-
-      const holdSec = Math.max(0, grabTarget.holdSec ?? 0);
-      const chargeTimeSec = 2.4 / Math.max(0.4, tuning.chargeSpeed);
-      if (holdSec < 0.1) {
-        b.chargeLevel = 0;
-        b.armedExplosion = false;
-        b.omega *= Math.pow(0.92, dampScale);
-      } else {
-        const charge = Math.min(1, (holdSec - 0.1) / chargeTimeSec);
-        b.chargeLevel = charge;
-        b.armedExplosion = charge >= 0.88;
-        const targetSpeed = 2.6 + charge * 25.4;
-        const dir = b.omega < -1 ? -1 : 1;
-        const targetOmega = dir * targetSpeed;
-        const blend = 1 - Math.exp(-8 * dt);
-        b.omega += (targetOmega - b.omega) * blend;
-      }
+      b.throwArmed = false;
+      b.omega *= Math.pow(0.92, dampScale);
     } else {
       if (!config.zeroG) {
         b.vx += config.gx * dt;
@@ -320,15 +300,20 @@ export function stepDiscPhysics(
       }
       b.vx *= linFactor;
       b.vy *= linFactor;
-      // Preserve mid-air spin on charged/armed discs so they rip into the pile
-      const isCharged = Math.abs(b.omega) > MAX_NORMAL_OMEGA || Boolean(b.armedExplosion);
-      b.omega *= isCharged ? Math.pow(0.992, dampScale) : angFactor;
+      b.omega *= angFactor;
     }
 
     const clamped = clampVelocity(b.vx, b.vy, maxSpeed);
     b.vx = clamped.vx;
     b.vy = clamped.vy;
-    b.omega = Math.max(-MAX_OMEGA, Math.min(MAX_OMEGA, Number.isFinite(b.omega) ? b.omega : 0));
+    b.omega = Math.max(
+      -MAX_NORMAL_OMEGA,
+      Math.min(MAX_NORMAL_OMEGA, Number.isFinite(b.omega) ? b.omega : 0),
+    );
+
+    if (!b.grabbed && b.throwArmed && Math.hypot(b.vx, b.vy) < tuning.throwThreshold * 0.55) {
+      b.throwArmed = false;
+    }
 
     prevX.push(b.x);
     prevY.push(b.y);
@@ -337,51 +322,24 @@ export function stepDiscPhysics(
     b.angle += b.omega * dt;
   }
 
-  const triggerRadialBlast = (
-    bx: number,
-    by: number,
-    blastR: number,
-    blastStr: number,
-    charge: number,
-    exclude?: DiscBody,
+  const triggerThrowExplosion = (
+    detonator: DiscBody,
+    impactX: number,
+    impactY: number,
+    impactSpeed: number,
   ) => {
-    const pwrScale = 0.7 + 0.3 * tuning.explosionPower;
-    const effR = blastR * pwrScale;
-    const effStr = blastStr * pwrScale;
-    for (const other of active) {
-      if (other === exclude || other.grabbed) continue;
-      const rdx = other.x - bx;
-      const rdy = other.y - by;
-      const dist = Math.hypot(rdx, rdy);
-      if (dist >= effR) continue;
-      const falloff = 1 - dist / effR;
-      const rnx = dist > 0.001 ? rdx / dist : 0;
-      const rny = dist > 0.001 ? rdy / dist : -1;
-      const push = falloff * effStr;
-      other.vx += rnx * push;
-      other.vy += rny * push - falloff * (180 + charge * 320) * pwrScale;
-      const limit = Math.min(MAX_OMEGA, Math.max(MAX_NORMAL_OMEGA, Math.abs(other.omega)));
-      other.omega = Math.max(
-        -limit,
-        Math.min(limit, other.omega + (rnx >= 0 ? 1 : -1) * falloff * 3.5),
-      );
-      const oc = clampVelocity(other.vx, other.vy, maxSpeed);
-      other.vx = oc.vx;
-      other.vy = oc.vy;
-    }
-    blasts.push({ x: bx, y: by, radius: effR, intensity: charge, kind: "blast" });
-  };
-
-  const triggerFullExplosion = (detonator: DiscBody, impactX: number, impactY: number) => {
-    detonator.armedExplosion = false;
-    detonator.chargeLevel = 0;
-    detonator.blastCooldownMs = 260;
+    detonator.throwArmed = false;
+    detonator.blastCooldownMs = 280;
     const pwr = tuning.explosionPower;
+    const speedBoost = Math.max(
+      1.0,
+      Math.min(2.2, impactSpeed / Math.max(300, tuning.throwThreshold)),
+    );
     const blastR = Math.max(
       150,
-      Math.min(Math.max(width, height) * 0.72, detonator.r * (9.5 + 5.5 * pwr)),
+      Math.min(Math.max(width, height) * 0.72, detonator.r * (9.0 + 4.8 * pwr)),
     );
-    const blastStr = 720 + 580 * pwr;
+    const blastStr = (650 + 520 * pwr) * (0.75 + speedBoost * 0.25);
 
     let spinIdx = 1;
     for (const other of active) {
@@ -395,10 +353,10 @@ export function stepDiscPhysics(
       const rny = dist > 0.001 ? rdy / dist : -1;
       const push = falloff * blastStr;
       other.vx += rnx * push;
-      other.vy += rny * push - falloff * (340 + 380 * pwr);
+      other.vy += rny * push - falloff * (320 + 340 * pwr);
       const randSign =
         Math.sin(other.releaseId * 12.9898 + impactX * 0.13 + spinIdx * 78.233) >= 0 ? 1 : -1;
-      const spinKick = randSign * falloff * (2.5 + 3.5 * Math.min(2, pwr));
+      const spinKick = randSign * falloff * (2.2 + 2.8 * Math.min(2, pwr));
       other.omega = Math.max(
         -MAX_NORMAL_OMEGA,
         Math.min(MAX_NORMAL_OMEGA, other.omega + spinKick),
@@ -410,10 +368,27 @@ export function stepDiscPhysics(
     }
 
     const ricDir = impactX > width * 0.5 ? -1 : 1;
-    const spinSign = Math.sign(detonator.omega) || ricDir;
-    detonator.vx += spinSign * (280 + 220 * pwr) + ricDir * 140;
-    detonator.vy = Math.min(detonator.vy, -(460 + 260 * pwr));
-    detonator.omega *= 0.58;
+    const hitLeftWall = impactX <= detonator.r * 1.5;
+    const hitRightWall = impactX >= width - detonator.r * 1.5;
+    const hitCeiling = impactY <= detonator.r * 1.5;
+    const sideKick = 240 + 180 * pwr;
+    if (hitLeftWall) {
+      detonator.vx = Math.max(sideKick, Math.abs(detonator.vx) * 0.45);
+    } else if (hitRightWall) {
+      detonator.vx = -Math.max(sideKick, Math.abs(detonator.vx) * 0.45);
+    } else {
+      const spinSign = Math.sign(detonator.omega) || ricDir;
+      detonator.vx += spinSign * (160 + 120 * pwr) + ricDir * 120;
+    }
+    if (hitCeiling) {
+      detonator.vy = Math.max(260 + 160 * pwr, Math.abs(detonator.vy) * 0.5);
+    } else {
+      detonator.vy = Math.min(detonator.vy, -(380 + 220 * pwr));
+    }
+    detonator.omega = Math.max(
+      -MAX_NORMAL_OMEGA,
+      Math.min(MAX_NORMAL_OMEGA, detonator.omega * 0.65),
+    );
     const dc = clampVelocity(detonator.vx, detonator.vy, maxSpeed);
     detonator.vx = dc.vx;
     detonator.vy = dc.vy;
@@ -422,10 +397,17 @@ export function stepDiscPhysics(
       x: impactX,
       y: impactY,
       radius: blastR,
-      intensity: Math.min(2.5, 1.0 + pwr * 0.5),
+      intensity: Math.min(2.5, 1.0 + pwr * 0.45),
       kind: "explosion",
     });
   };
+
+  const canThrowDetonate = (body: DiscBody, impactSpeed: number, normalVel: number) =>
+    !body.grabbed &&
+    Boolean(body.throwArmed) &&
+    (body.blastCooldownMs ?? 0) <= 0 &&
+    (impactSpeed >= tuning.throwThreshold * 0.65 ||
+      Math.abs(normalVel) >= tuning.throwThreshold * 0.5);
 
   const resolvePair = (i: number, j: number, iter: number) => {
     const a = active[i];
@@ -462,6 +444,8 @@ export function stepDiscPhysics(
       b.y += ny * sepScale * b.invMass;
     }
 
+    const preSpeedA = Math.hypot(a.vx, a.vy);
+    const preSpeedB = Math.hypot(b.vx, b.vy);
     const rvx = b.vx - a.vx;
     const rvy = b.vy - a.vy;
     const velAlongNormal = rvx * nx + rvy * ny;
@@ -500,141 +484,28 @@ export function stepDiscPhysics(
       // Skip angular torque during tiny single-frame resting gravity pressure
       if (Math.abs(velAlongNormal) > 18 || Math.abs(relTan) > 20) {
         if (!a.grabbed) {
-          const limit = Math.min(MAX_OMEGA, Math.max(MAX_NORMAL_OMEGA, Math.abs(a.omega)));
           const next = a.omega - ((2 * jt * a.invMass) / Math.max(8, a.r)) * 0.65;
-          a.omega = Math.max(-limit, Math.min(limit, next));
+          a.omega = Math.max(-MAX_NORMAL_OMEGA, Math.min(MAX_NORMAL_OMEGA, next));
         }
         if (!b.grabbed) {
-          const limit = Math.min(MAX_OMEGA, Math.max(MAX_NORMAL_OMEGA, Math.abs(b.omega)));
           const next = b.omega - ((2 * jt * b.invMass) / Math.max(8, b.r)) * 0.65;
-          b.omega = Math.max(-limit, Math.min(limit, next));
+          b.omega = Math.max(-MAX_NORMAL_OMEGA, Math.min(MAX_NORMAL_OMEGA, next));
         }
       }
     }
 
-    // Direct spin-friction contact forces + full-charge explosion (once per pair per step)
+    // High-velocity throw explosion on first solver iteration
     if (iter === 0) {
       const impactX = (a.x + b.x) * 0.5;
       const impactY = (a.y + b.y) * 0.5;
-      let justExploded = false;
+      const speedA = Math.max(preSpeedA, Math.hypot(a.vx, a.vy));
+      const speedB = Math.max(preSpeedB, Math.hypot(b.vx, b.vy));
 
-      if (!a.grabbed && a.armedExplosion) {
-        triggerFullExplosion(a, impactX, impactY);
-        justExploded = true;
+      if (canThrowDetonate(a, speedA, velAlongNormal)) {
+        triggerThrowExplosion(a, impactX, impactY, Math.max(speedA, Math.abs(velAlongNormal)));
       }
-      if (!b.grabbed && b.armedExplosion) {
-        triggerFullExplosion(b, impactX, impactY);
-        justExploded = true;
-      }
-
-      // Direct contact spin-friction forces (both held grinding & free spinning),
-      // regardless of velAlongNormal
-      const tx = -ny;
-      const ty = nx;
-      if (Math.abs(a.omega) > 1.8 && !b.grabbed) {
-        const surfaceSpeed = Math.abs(a.omega) * a.r;
-        const spinSign = Math.sign(a.omega);
-        const kick = Math.min(900, surfaceSpeed * 0.48 * tuning.spinFriction);
-        b.vx += spinSign * tx * kick + nx * kick * 0.28;
-        b.vy += spinSign * ty * kick + ny * kick * 0.28 - Math.min(160, kick * 0.22);
-        const bc = clampVelocity(b.vx, b.vy, maxSpeed);
-        b.vx = bc.vx;
-        b.vy = bc.vy;
-        if (Math.abs(b.omega) <= MAX_NORMAL_OMEGA) {
-          b.omega = Math.max(
-            -MAX_NORMAL_OMEGA,
-            Math.min(
-              MAX_NORMAL_OMEGA,
-              b.omega - spinSign * Math.min(3.5, (kick / Math.max(12, b.r)) * 0.12),
-            ),
-          );
-        }
-        if (!a.grabbed) {
-          a.vx -= spinSign * tx * kick * 0.32;
-          a.vy -= spinSign * ty * kick * 0.32;
-          a.omega *= 0.92;
-          const ac = clampVelocity(a.vx, a.vy, maxSpeed);
-          a.vx = ac.vx;
-          a.vy = ac.vy;
-        }
-      }
-      if (Math.abs(b.omega) > 1.8 && !a.grabbed) {
-        const surfaceSpeed = Math.abs(b.omega) * b.r;
-        const spinSign = Math.sign(b.omega);
-        const kick = Math.min(900, surfaceSpeed * 0.48 * tuning.spinFriction);
-        // B's surface at -r_b * n moves opposite t
-        a.vx += -spinSign * tx * kick - nx * kick * 0.28;
-        a.vy += -spinSign * ty * kick - ny * kick * 0.28 - Math.min(160, kick * 0.22);
-        const ac = clampVelocity(a.vx, a.vy, maxSpeed);
-        a.vx = ac.vx;
-        a.vy = ac.vy;
-        if (Math.abs(a.omega) <= MAX_NORMAL_OMEGA) {
-          a.omega = Math.max(
-            -MAX_NORMAL_OMEGA,
-            Math.min(
-              MAX_NORMAL_OMEGA,
-              a.omega - spinSign * Math.min(3.5, (kick / Math.max(12, a.r)) * 0.12),
-            ),
-          );
-        }
-        if (!b.grabbed) {
-          b.vx -= -spinSign * tx * kick * 0.32;
-          b.vy -= -spinSign * ty * kick * 0.32;
-          b.omega *= 0.92;
-          const bc = clampVelocity(b.vx, b.vy, maxSpeed);
-          b.vx = bc.vx;
-          b.vy = bc.vy;
-        }
-      }
-
-      if (!justExploded) {
-        const aCharged = !a.grabbed && Math.abs(a.omega) > 8.5;
-        const bCharged = !b.grabbed && Math.abs(b.omega) > 8.5;
-        if (aCharged || bCharged) {
-          const spinner = aCharged && (!bCharged || Math.abs(a.omega) >= Math.abs(b.omega)) ? a : b;
-          const target = spinner === a ? b : a;
-          const charge = Math.max(0, Math.min(1, (Math.abs(spinner.omega) - 7) / 19));
-          const snx = spinner === a ? nx : -nx;
-          const sny = spinner === a ? ny : -ny;
-          const stx = -sny;
-          const sty = snx;
-          const spinDir = Math.sign(spinner.omega) || 1;
-          const boost = 340 + charge * 780;
-
-          if (!target.grabbed) {
-            target.vx += snx * boost * 0.72 + stx * spinDir * boost * 0.48;
-            target.vy += sny * boost * 0.72 + sty * spinDir * boost * 0.48 - (120 + charge * 260);
-            const targetLimit = Math.min(
-              MAX_OMEGA,
-              Math.max(MAX_NORMAL_OMEGA, Math.abs(target.omega)),
-            );
-            target.omega = Math.max(
-              -targetLimit,
-              Math.min(targetLimit, target.omega - spinDir * (1.8 + charge * 3.0)),
-            );
-            const tc = clampVelocity(target.vx, target.vy, maxSpeed);
-            target.vx = tc.vx;
-            target.vy = tc.vy;
-          }
-
-          const ricochet = 140 + charge * 260;
-          spinner.vx += -snx * ricochet * 0.55 - stx * spinDir * ricochet * 0.65;
-          spinner.vy += -sny * ricochet * 0.55 - sty * spinDir * ricochet * 0.65 - (95 + charge * 150);
-          const sc = clampVelocity(spinner.vx, spinner.vy, maxSpeed);
-          spinner.vx = sc.vx;
-          spinner.vy = sc.vy;
-
-          let blasted = false;
-          if (charge >= 0.25 && (spinner.blastCooldownMs ?? 0) <= 0) {
-            blasted = true;
-            spinner.blastCooldownMs = 180;
-            const blastR = Math.max(95, spinner.r * (5.2 + charge * 4.5));
-            const blastStr = 420 + charge * 820;
-            triggerRadialBlast(impactX, impactY, blastR, blastStr, charge, spinner);
-          }
-
-          spinner.omega *= blasted ? 0.74 : 0.86;
-        }
+      if (canThrowDetonate(b, speedB, velAlongNormal)) {
+        triggerThrowExplosion(b, impactX, impactY, Math.max(speedB, Math.abs(velAlongNormal)));
       }
     }
   };
@@ -737,75 +608,69 @@ export function stepDiscPhysics(
       const wallRestitution = config.zeroG ? Math.max(0.55, restitution) : restitution;
 
       if (b.x < minX) {
+        const preSpeed = Math.hypot(b.vx, b.vy);
         b.x = minX;
-        if (!b.grabbed && b.armedExplosion) {
-          if (iter === 0) triggerFullExplosion(b, Math.max(0, b.x - b.r), b.y);
+        if (iter === 0 && canThrowDetonate(b, preSpeed, b.vx)) {
+          triggerThrowExplosion(b, Math.max(0, b.x - b.r), b.y, Math.max(preSpeed, Math.abs(b.vx)));
         } else if (b.vx < 0) {
           b.vx = Math.abs(b.vx) < 25 ? 0 : -b.vx * wallRestitution;
           b.vy *= 1 - friction * 0.25;
           if (Math.abs(b.vy) < 18) {
             b.omega *= 0.72;
           } else {
-            const limit = Math.min(MAX_OMEGA, Math.max(MAX_NORMAL_OMEGA, Math.abs(b.omega)));
             const next = b.omega * 0.78 + (-b.vy / Math.max(12, b.r)) * 0.22;
-            b.omega = Math.max(-limit, Math.min(limit, next));
+            b.omega = Math.max(-MAX_NORMAL_OMEGA, Math.min(MAX_NORMAL_OMEGA, next));
           }
         }
       } else if (b.x > maxX) {
+        const preSpeed = Math.hypot(b.vx, b.vy);
         b.x = maxX;
-        if (!b.grabbed && b.armedExplosion) {
-          if (iter === 0) triggerFullExplosion(b, Math.min(width, b.x + b.r), b.y);
+        if (iter === 0 && canThrowDetonate(b, preSpeed, b.vx)) {
+          triggerThrowExplosion(
+            b,
+            Math.min(width, b.x + b.r),
+            b.y,
+            Math.max(preSpeed, Math.abs(b.vx)),
+          );
         } else if (b.vx > 0) {
           b.vx = Math.abs(b.vx) < 25 ? 0 : -b.vx * wallRestitution;
           b.vy *= 1 - friction * 0.25;
           if (Math.abs(b.vy) < 18) {
             b.omega *= 0.72;
           } else {
-            const limit = Math.min(MAX_OMEGA, Math.max(MAX_NORMAL_OMEGA, Math.abs(b.omega)));
             const next = b.omega * 0.78 + (b.vy / Math.max(12, b.r)) * 0.22;
-            b.omega = Math.max(-limit, Math.min(limit, next));
+            b.omega = Math.max(-MAX_NORMAL_OMEGA, Math.min(MAX_NORMAL_OMEGA, next));
           }
         }
       }
 
       if (b.y < minY) {
+        const preSpeed = Math.hypot(b.vx, b.vy);
         b.y = minY;
-        if (!b.grabbed && b.armedExplosion) {
-          if (iter === 0) triggerFullExplosion(b, b.x, Math.max(0, b.y - b.r));
+        if (iter === 0 && canThrowDetonate(b, preSpeed, b.vy)) {
+          triggerThrowExplosion(b, b.x, Math.max(0, b.y - b.r), Math.max(preSpeed, Math.abs(b.vy)));
         } else if (b.vy < 0) {
           b.vy = Math.abs(b.vy) < 25 ? 0 : -b.vy * wallRestitution;
           b.vx *= 1 - friction * 0.2;
         }
       } else if (b.y > maxY) {
+        const preSpeed = Math.hypot(b.vx, b.vy);
         b.y = maxY;
-        if (!b.grabbed && b.armedExplosion) {
-          if (iter === 0) triggerFullExplosion(b, b.x, Math.min(height, b.y + b.r));
-        } else if (!b.grabbed && Math.abs(b.omega) > 8.5) {
-          if (iter === 0) {
-            const charge = Math.max(0, Math.min(1, (Math.abs(b.omega) - 7) / 19));
-            const spinDir = Math.sign(b.omega) || 1;
-            b.vx += spinDir * (420 + charge * 760);
-            b.vy = Math.min(b.vy, -(150 + charge * 220));
-            const clamped = clampVelocity(b.vx, b.vy, maxSpeed);
-            b.vx = clamped.vx;
-            b.vy = clamped.vy;
-            if (charge >= 0.35 && (b.blastCooldownMs ?? 0) <= 0) {
-              b.blastCooldownMs = 180;
-              const blastR = Math.max(95, b.r * (5.2 + charge * 4.5));
-              const blastStr = 420 + charge * 820;
-              triggerRadialBlast(b.x, maxY, blastR, blastStr, charge, b);
-            }
-            b.omega *= 0.72;
-          }
+        if (iter === 0 && canThrowDetonate(b, preSpeed, b.vy)) {
+          triggerThrowExplosion(
+            b,
+            b.x,
+            Math.min(height, b.y + b.r),
+            Math.max(preSpeed, Math.abs(b.vy)),
+          );
         } else if (b.vy > 0) {
           b.vy = Math.abs(b.vy) < 28 ? 0 : -b.vy * wallRestitution;
           b.vx *= 1 - friction * 0.35;
           if (Math.abs(b.vx) < 18) {
             b.omega *= 0.72;
           } else {
-            const limit = Math.min(MAX_OMEGA, Math.max(MAX_NORMAL_OMEGA, Math.abs(b.omega)));
             const next = b.omega * 0.75 + (b.vx / Math.max(10, b.r)) * 0.25;
-            b.omega = Math.max(-limit, Math.min(limit, next));
+            b.omega = Math.max(-MAX_NORMAL_OMEGA, Math.min(MAX_NORMAL_OMEGA, next));
           }
         }
       }
@@ -827,9 +692,7 @@ export function stepDiscPhysics(
   for (let ai = 0; ai < active.length; ai++) {
     const b = active[ai];
     // Reconcile stored velocity with constrained displacement so wedged stacks settle cleanly
-    // Skip while charged/armed so wedged high-spin discs still blast and tear out of the pile
-    const isCharged = Math.abs(b.omega) > MAX_NORMAL_OMEGA || Boolean(b.armedExplosion);
-    if (!config.zeroG && !b.grabbed && !isCharged && dt > 0 && ai < prevX.length) {
+    if (!config.zeroG && !b.grabbed && dt > 0 && ai < prevX.length) {
       const actualVx = (b.x - prevX[ai]) / dt;
       const actualVy = (b.y - prevY[ai]) / dt;
       const actualSpeed = Math.hypot(actualVx, actualVy);
@@ -849,7 +712,10 @@ export function stepDiscPhysics(
       b.omega *= 0.75;
       if (Math.abs(b.omega) < 0.02) b.omega = 0;
     }
-    b.omega = Math.max(-MAX_OMEGA, Math.min(MAX_OMEGA, Number.isFinite(b.omega) ? b.omega : 0));
+    b.omega = Math.max(
+      -MAX_NORMAL_OMEGA,
+      Math.min(MAX_NORMAL_OMEGA, Number.isFinite(b.omega) ? b.omega : 0),
+    );
     if (speed > maxSpeedObserved) maxSpeedObserved = speed;
     kineticEnergy += 0.5 * b.mass * (speed * speed);
     if (speed > SLEEP_SPEED_THRESHOLD || Math.abs(b.omega) > SLEEP_OMEGA_THRESHOLD) {

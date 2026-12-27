@@ -6,6 +6,7 @@ import {
   computeKineticEnergy,
   DEFAULT_GRAVITY_Y,
   DEFAULT_MAX_SPEED,
+  MAX_NORMAL_OMEGA,
   spawnBodiesForCrate,
   stepDiscPhysics,
   type DiscBody,
@@ -279,11 +280,11 @@ describe("discPhysics", () => {
     expect(Math.abs(bodies[1].omega)).toBeLessThan(5);
   });
 
-  it("ramps spin upward while held and preserves charged spin on release", () => {
+  it("damps spin calmly while held and bounds normal vinyl spin within MAX_NORMAL_OMEGA", () => {
     const bounds = { width: 600, height: 420 };
     const bodies: DiscBody[] = [
       {
-        id: "charge-1",
+        id: "held-1",
         releaseId: 1,
         discIdx: 0,
         x: 300,
@@ -292,20 +293,19 @@ describe("discPhysics", () => {
         vy: 0,
         r: 28,
         angle: 0,
-        omega: 0,
+        omega: 5.5,
         mass: 1,
         invMass: 1,
         finishBucket: "Splatter",
         grabbed: true,
         spawnDelayMs: 0,
         spawned: true,
+        throwArmed: true,
       },
     ];
 
     const dt = 1 / 60;
-    let holdSec = 0;
-    for (let i = 0; i < 30; i++) {
-      holdSec += dt;
+    for (let i = 0; i < 60; i++) {
       stepDiscPhysics(
         bodies,
         bounds,
@@ -313,43 +313,17 @@ describe("discPhysics", () => {
           gx: 0,
           gy: DEFAULT_GRAVITY_Y,
           zeroG: false,
-          grabTarget: { id: "charge-1", x: 300, y: 200, holdSec },
+          grabTarget: { id: "held-1", x: 300, y: 200 },
         },
         dt,
       );
     }
-    const omegaAtHalfSec = Math.abs(bodies[0].omega);
-    expect(omegaAtHalfSec).toBeGreaterThan(1.5);
 
-    for (let i = 0; i < 90; i++) {
-      holdSec += dt;
-      stepDiscPhysics(
-        bodies,
-        bounds,
-        {
-          gx: 0,
-          gy: DEFAULT_GRAVITY_Y,
-          zeroG: false,
-          grabTarget: { id: "charge-1", x: 300, y: 200, holdSec },
-        },
-        dt,
-      );
-    }
-    const omegaAtTwoSec = Math.abs(bodies[0].omega);
-    expect(omegaAtTwoSec).toBeGreaterThan(omegaAtHalfSec);
-    expect(omegaAtTwoSec).toBeGreaterThan(10);
-
-    // Releasing must preserve high spin instead of clamping down to 6.5 rad/s
-    stepDiscPhysics(
-      bodies,
-      bounds,
-      { gx: 0, gy: DEFAULT_GRAVITY_Y, zeroG: false, grabTarget: null },
-      dt,
-    );
-    expect(Math.abs(bodies[0].omega)).toBeGreaterThan(10);
+    expect(Math.abs(bodies[0].omega)).toBeLessThan(0.2);
+    expect(bodies[0].throwArmed).toBe(false);
   });
 
-  it("keeps 223 discs strictly in bounds with zero NaN using the spatial hash grid", () => {
+  it("keeps 223 discs strictly in bounds with zero NaN and zero phantom blasts using the spatial hash grid", () => {
     const bounds = { width: 350, height: 380 };
     const r = computeAdaptiveDiscRadius(bounds.width, bounds.height, 223);
     expect(r).toBeGreaterThanOrEqual(9.5);
@@ -364,30 +338,35 @@ describe("discPhysics", () => {
     const bodies = spawnBodiesForCrate(specs, bounds, { seedOffset: 101 });
 
     let elapsedMs = 0;
+    let totalBlasts = 0;
     for (let i = 0; i < 120; i++) {
       elapsedMs += 1000 / 60;
-      stepDiscPhysics(
+      const res = stepDiscPhysics(
         bodies,
         bounds,
         { gx: 0, gy: DEFAULT_GRAVITY_Y, zeroG: false, elapsedMs },
         1 / 60,
       );
+      totalBlasts += res.blasts.length;
     }
 
+    expect(totalBlasts).toBe(0);
     for (const b of bodies) {
       expect(b.spawned).toBe(true);
+      expect(b.throwArmed).toBe(false);
       expect(Number.isFinite(b.x)).toBe(true);
       expect(Number.isFinite(b.y)).toBe(true);
       expect(Number.isFinite(b.vx)).toBe(true);
       expect(Number.isFinite(b.vy)).toBe(true);
       expect(Number.isFinite(b.omega)).toBe(true);
+      expect(Math.abs(b.omega)).toBeLessThanOrEqual(MAX_NORMAL_OMEGA + 0.001);
       expect(b.x).toBeGreaterThanOrEqual(b.r - 0.01);
       expect(b.x).toBeLessThanOrEqual(bounds.width - b.r + 0.01);
       expect(b.y).toBeGreaterThanOrEqual(b.r - 0.01);
       expect(b.y).toBeLessThanOrEqual(bounds.height - b.r + 0.01);
     }
 
-    // Confirm substantial pairwise separation (very few severe overlaps)
+    // Confirm substantial pairwise separation (zero severe overlaps)
     let severeOverlaps = 0;
     for (let i = 0; i < bodies.length; i++) {
       for (let j = i + 1; j < bodies.length; j++) {
@@ -400,231 +379,40 @@ describe("discPhysics", () => {
     expect(severeOverlaps).toBe(0);
   });
 
-  it("blasts resting neighbor, emits shockwave, and burns spin on charged disc-to-disc hit", () => {
-    const bounds = { width: 700, height: 460 };
-    const bodies: DiscBody[] = [
-      {
-        id: "bey-1",
-        releaseId: 1,
+  it("never triggers phantom explosions during passive crate shake", () => {
+    const bounds = { width: 640, height: 420 };
+    const bodies = spawnBodiesForCrate(
+      Array.from({ length: 16 }, (_, i) => ({
+        id: `shake-${i}`,
+        releaseId: i + 1,
         discIdx: 0,
-        x: 300,
-        y: 220,
-        vx: 0,
-        vy: 0,
-        r: 26,
-        angle: 0,
-        omega: 22,
-        mass: 1,
-        invMass: 1,
-        finishBucket: "Splatter",
-        grabbed: false,
-        spawnDelayMs: 0,
-        spawned: true,
-        blastCooldownMs: 0,
-      },
-      {
-        id: "neighbor-1",
-        releaseId: 2,
-        discIdx: 0,
-        x: 350,
-        y: 220,
-        vx: 0,
-        vy: 0,
-        r: 26,
-        angle: 0,
-        omega: 0,
-        mass: 1,
-        invMass: 1,
-        finishBucket: "Solid Colored",
-        grabbed: false,
-        spawnDelayMs: 0,
-        spawned: true,
-        blastCooldownMs: 0,
-      },
-    ];
-
-    const res = stepDiscPhysics(
-      bodies,
+        finishBucket: "Liquid-Filled",
+      })),
       bounds,
-      { gx: 0, gy: DEFAULT_GRAVITY_Y, zeroG: false },
-      1 / 60,
+      { reducedMotion: true, seedOffset: 11 },
     );
 
-    const neighborSpeed = Math.hypot(bodies[1].vx, bodies[1].vy);
-    expect(neighborSpeed).toBeGreaterThan(300);
-    expect(res.blasts.length).toBeGreaterThanOrEqual(1);
-    expect(Math.abs(bodies[0].omega)).toBeLessThan(22);
-    expect(bodies[0].blastCooldownMs).toBeGreaterThan(0);
-
-    // Ensure no NaN or tunneling over subsequent steps
+    applyCrateShake(bodies, 2026);
+    let totalBlasts = 0;
     for (let i = 0; i < 60; i++) {
-      stepDiscPhysics(
+      const res = stepDiscPhysics(
         bodies,
         bounds,
         { gx: 0, gy: DEFAULT_GRAVITY_Y, zeroG: false },
         1 / 60,
       );
+      totalBlasts += res.blasts.length;
     }
-    for (const b of bodies) {
-      expect(Number.isFinite(b.x)).toBe(true);
-      expect(Number.isFinite(b.y)).toBe(true);
-      expect(Number.isFinite(b.vx)).toBe(true);
-      expect(Number.isFinite(b.vy)).toBe(true);
-      expect(Number.isFinite(b.omega)).toBe(true);
-      expect(b.x).toBeGreaterThanOrEqual(b.r - 0.01);
-      expect(b.x).toBeLessThanOrEqual(bounds.width - b.r + 0.01);
-      expect(b.y).toBeGreaterThanOrEqual(b.r - 0.01);
-      expect(b.y).toBeLessThanOrEqual(bounds.height - b.r + 0.01);
-    }
+
+    expect(totalBlasts).toBe(0);
+    expect(bodies.every((b) => !b.throwArmed)).toBe(true);
   });
 
-  it("launches a charged disc sideways when hitting the floor", () => {
-    const bounds = { width: 700, height: 420 };
-    const r = 24;
-    const bodies: DiscBody[] = [
-      {
-        id: "floor-bey",
-        releaseId: 1,
-        discIdx: 0,
-        x: 350,
-        y: bounds.height - r + 1,
-        vx: 0,
-        vy: 140,
-        r,
-        angle: 0,
-        omega: 20,
-        mass: 1,
-        invMass: 1,
-        finishBucket: "Liquid-Filled",
-        grabbed: false,
-        spawnDelayMs: 0,
-        spawned: true,
-        blastCooldownMs: 0,
-      },
-    ];
-
-    const res = stepDiscPhysics(
-      bodies,
-      bounds,
-      { gx: 0, gy: DEFAULT_GRAVITY_Y, zeroG: false },
-      1 / 60,
-    );
-
-    expect(Math.abs(bodies[0].vx)).toBeGreaterThan(250);
-    expect(bodies[0].vx).toBeGreaterThan(250);
-    expect(bodies[0].vy).toBeLessThan(0);
-    expect(res.blasts.length).toBeGreaterThanOrEqual(1);
-    expect(Math.abs(bodies[0].omega)).toBeLessThan(20);
-    expect(Number.isFinite(bodies[0].x)).toBe(true);
-    expect(bodies[0].x).toBeGreaterThanOrEqual(r - 0.01);
-    expect(bodies[0].x).toBeLessThanOrEqual(bounds.width - r + 0.01);
-    expect(bodies[0].y).toBeLessThanOrEqual(bounds.height - r + 0.01);
-  });
-
-  it("preserves mid-air charged spin and prevents resting brake while charged", () => {
-    const bounds = { width: 600, height: 460 };
-    const bodies: DiscBody[] = [
-      {
-        id: "midair",
-        releaseId: 1,
-        discIdx: 0,
-        x: 300,
-        y: 80,
-        vx: 0,
-        vy: 0,
-        r: 22,
-        angle: 0,
-        omega: 18,
-        mass: 1,
-        invMass: 1,
-        finishBucket: "Splatter",
-        grabbed: false,
-        spawnDelayMs: 0,
-        spawned: true,
-        blastCooldownMs: 0,
-      },
-    ];
-
-    // 30 frames (0.5s) in mid-air before hitting the floor: 18 * 0.992^30 ~= 14.1
-    for (let i = 0; i < 30; i++) {
-      stepDiscPhysics(
-        bodies,
-        bounds,
-        { gx: 0, gy: 400, zeroG: false },
-        1 / 60,
-      );
-    }
-    expect(Math.abs(bodies[0].omega)).toBeGreaterThan(13);
-  });
-
-  it("transfers direct tangential spin-friction force from a held spinning disc scaling with spinFriction", () => {
-    const runWithFriction = (spinFriction: number) => {
-      const bounds = { width: 640, height: 420 };
-      const bodies: DiscBody[] = [
-        {
-          id: "held-spinner",
-          releaseId: 1,
-          discIdx: 0,
-          x: 300,
-          y: 200,
-          vx: 0,
-          vy: 0,
-          r: 28,
-          angle: 0,
-          omega: 20,
-          mass: 1,
-          invMass: 1,
-          finishBucket: "Splatter",
-          grabbed: true,
-          spawnDelayMs: 0,
-          spawned: true,
-        },
-        {
-          id: "touching-resting",
-          releaseId: 2,
-          discIdx: 0,
-          x: 355,
-          y: 200,
-          vx: 0,
-          vy: 0,
-          r: 28,
-          angle: 0,
-          omega: 0,
-          mass: 1,
-          invMass: 1,
-          finishBucket: "Solid Colored",
-          grabbed: false,
-          spawnDelayMs: 0,
-          spawned: true,
-        },
-      ];
-
-      stepDiscPhysics(
-        bodies,
-        bounds,
-        {
-          gx: 0,
-          gy: 0,
-          zeroG: true,
-          grabTarget: { id: "held-spinner", x: 300, y: 200, holdSec: 2.0 },
-          tuning: { spinFriction },
-        },
-        1 / 60,
-      );
-      return bodies[1];
-    };
-
-    const low = runWithFriction(0.5);
-    const high = runWithFriction(2.4);
-
-    // Held disc spins clockwise (omega > 0) touching left of resting disc -> pushes resting disc along +t (+y)
-    expect(Math.hypot(low.vx, low.vy)).toBeGreaterThan(80);
-    expect(Math.hypot(high.vx, high.vy)).toBeGreaterThan(Math.hypot(low.vx, low.vy) * 2);
-    expect(high.vy).toBeGreaterThan(low.vy);
-  });
-
-  it("detonates an armed disc on disc or floor impact, disarms it, and scales with explosionPower", () => {
-    const runExplosion = (explosionPower: number, hitFloor: boolean) => {
+  it("detonates a throwArmed disc on disc, floor, or wall impact, disarms it, and scales with explosionPower", () => {
+    const runExplosion = (
+      explosionPower: number,
+      mode: "disc" | "floor" | "wall",
+    ) => {
       const bounds = { width: 720, height: 460 };
       const r = 24;
       const bodies: DiscBody[] = [
@@ -632,28 +420,27 @@ describe("discPhysics", () => {
           id: "bomb",
           releaseId: 1,
           discIdx: 0,
-          x: 360,
-          y: hitFloor ? bounds.height - r + 1 : 220,
-          vx: 0,
-          vy: 200,
+          x: mode === "wall" ? bounds.width - r + 2 : 360,
+          y: mode === "floor" ? bounds.height - r + 2 : 220,
+          vx: mode === "wall" ? 780 : 0,
+          vy: mode === "wall" ? 0 : 760,
           r,
           angle: 0,
-          omega: 26,
+          omega: 3,
           mass: 1,
           invMass: 1,
           finishBucket: "Splatter",
           grabbed: false,
           spawnDelayMs: 0,
           spawned: true,
-          armedExplosion: true,
-          chargeLevel: 1,
+          throwArmed: true,
         },
         {
           id: "bystander-1",
           releaseId: 2,
           discIdx: 0,
-          x: hitFloor ? 430 : 407,
-          y: hitFloor ? bounds.height - r : 220,
+          x: mode === "disc" ? 360 : mode === "wall" ? bounds.width - r * 3.5 : 430,
+          y: mode === "disc" ? 266 : mode === "floor" ? bounds.height - r : 220,
           vx: 0,
           vy: 0,
           r,
@@ -665,13 +452,14 @@ describe("discPhysics", () => {
           grabbed: false,
           spawnDelayMs: 0,
           spawned: true,
+          throwArmed: false,
         },
         {
           id: "bystander-2",
           releaseId: 3,
           discIdx: 0,
-          x: 260,
-          y: hitFloor ? bounds.height - r : 210,
+          x: mode === "wall" ? bounds.width - 140 : 260,
+          y: mode === "floor" ? bounds.height - r : 210,
           vx: 0,
           vy: 0,
           r,
@@ -683,6 +471,7 @@ describe("discPhysics", () => {
           grabbed: false,
           spawnDelayMs: 0,
           spawned: true,
+          throwArmed: false,
         },
       ];
 
@@ -693,72 +482,120 @@ describe("discPhysics", () => {
           gx: 0,
           gy: DEFAULT_GRAVITY_Y,
           zeroG: false,
-          tuning: { explosionPower },
+          tuning: { explosionPower, throwThreshold: 500 },
         },
         1 / 60,
       );
-      return { res, bomb: bodies[0], far: bodies[2] };
+      return { res, bomb: bodies[0], far: bodies[2], near: bodies[1] };
     };
 
-    const soft = runExplosion(0.5, false);
-    const huge = runExplosion(2.5, false);
-    const floorHit = runExplosion(1.5, true);
+    const soft = runExplosion(0.5, "disc");
+    const huge = runExplosion(2.5, "disc");
+    const floorHit = runExplosion(1.5, "floor");
+    const wallHit = runExplosion(1.5, "wall");
 
     expect(soft.res.blasts.some((b) => b.kind === "explosion")).toBe(true);
-    expect(soft.bomb.armedExplosion).toBe(false);
-    expect(soft.bomb.chargeLevel).toBe(0);
+    expect(soft.bomb.throwArmed).toBe(false);
+    expect(soft.bomb.blastCooldownMs).toBeGreaterThan(0);
+    expect(Math.abs(soft.near.omega)).toBeLessThanOrEqual(MAX_NORMAL_OMEGA + 0.001);
 
     expect(huge.res.blasts.some((b) => b.kind === "explosion")).toBe(true);
-    expect(huge.bomb.armedExplosion).toBe(false);
+    expect(huge.bomb.throwArmed).toBe(false);
     const softSpeed = Math.hypot(soft.far.vx, soft.far.vy);
     const hugeSpeed = Math.hypot(huge.far.vx, huge.far.vy);
     expect(hugeSpeed).toBeGreaterThan(softSpeed * 1.4);
 
     expect(floorHit.res.blasts.some((b) => b.kind === "explosion")).toBe(true);
-    expect(floorHit.bomb.armedExplosion).toBe(false);
-    expect(floorHit.bomb.vy).toBeLessThan(-400);
+    expect(floorHit.bomb.throwArmed).toBe(false);
+    expect(floorHit.bomb.vy).toBeLessThan(-350);
+
+    expect(wallHit.res.blasts.some((b) => b.kind === "explosion")).toBe(true);
+    expect(wallHit.bomb.throwArmed).toBe(false);
+    expect(wallHit.bomb.vx).toBeLessThan(0);
   });
 
-  it("scales charge speed and arms explosion at high charge", () => {
-    const runCharge = (chargeSpeed: number) => {
-      const bounds = { width: 600, height: 420 };
-      const body: DiscBody = {
-        id: "c",
-        releaseId: 1,
-        discIdx: 0,
-        x: 300,
-        y: 200,
-        vx: 0,
-        vy: 0,
-        r: 26,
-        angle: 0,
-        omega: 0,
-        mass: 1,
-        invMass: 1,
-        finishBucket: "Splatter",
-        grabbed: true,
-        spawnDelayMs: 0,
-        spawned: true,
-      };
-      stepDiscPhysics(
-        [body],
-        bounds,
-        {
-          gx: 0,
-          gy: 0,
-          zeroG: true,
-          grabTarget: { id: "c", x: 300, y: 200, holdSec: 1.0 },
-          tuning: { chargeSpeed },
-        },
-        1 / 60,
-      );
-      return body;
+  it("auto-disarms throwArmed discs when speed drops below 0.55x throwThreshold", () => {
+    const bounds = { width: 720, height: 460 };
+    const slowBody: DiscBody = {
+      id: "slow-armed",
+      releaseId: 1,
+      discIdx: 0,
+      x: 360,
+      y: 220,
+      vx: 240,
+      vy: 0,
+      r: 24,
+      angle: 0,
+      omega: 0,
+      mass: 1,
+      invMass: 1,
+      finishBucket: "Splatter",
+      grabbed: false,
+      spawnDelayMs: 0,
+      spawned: true,
+      throwArmed: true,
+    };
+    const neighbor: DiscBody = {
+      id: "slow-neighbor",
+      releaseId: 2,
+      discIdx: 0,
+      x: 406,
+      y: 220,
+      vx: 0,
+      vy: 0,
+      r: 24,
+      angle: 0,
+      omega: 0,
+      mass: 1,
+      invMass: 1,
+      finishBucket: "Solid Colored",
+      grabbed: false,
+      spawnDelayMs: 0,
+      spawned: true,
+      throwArmed: false,
     };
 
-    const slow = runCharge(0.6);
-    const fast = runCharge(2.8);
-    expect(fast.chargeLevel ?? 0).toBeGreaterThan(slow.chargeLevel ?? 0);
-    expect(fast.armedExplosion).toBe(true);
-    expect(slow.armedExplosion).toBe(false);
+    // 240 < 500 * 0.55 (= 275) => disarms immediately before collision
+    const res = stepDiscPhysics(
+      [slowBody, neighbor],
+      bounds,
+      { gx: 0, gy: 0, zeroG: true, tuning: { throwThreshold: 500 } },
+      1 / 60,
+    );
+    expect(slowBody.throwArmed).toBe(false);
+    expect(res.blasts).toHaveLength(0);
+
+    // Disc flung upward fast disarms near the apex as gravity slows it below 0.55 * threshold
+    const lobbed: DiscBody = {
+      id: "lob",
+      releaseId: 3,
+      discIdx: 0,
+      x: 200,
+      y: 420,
+      vx: 0,
+      vy: -600,
+      r: 22,
+      angle: 0,
+      omega: 0,
+      mass: 1,
+      invMass: 1,
+      finishBucket: "Liquid-Filled",
+      grabbed: false,
+      spawnDelayMs: 0,
+      spawned: true,
+      throwArmed: true,
+    };
+    let lobBlasts = 0;
+    for (let i = 0; i < 60; i++) {
+      const r = stepDiscPhysics(
+        [lobbed],
+        bounds,
+        { gx: 0, gy: DEFAULT_GRAVITY_Y, zeroG: false, tuning: { throwThreshold: 500 } },
+        1 / 60,
+      );
+      lobBlasts += r.blasts.length;
+    }
+    expect(lobbed.throwArmed).toBe(false);
+    expect(lobBlasts).toBe(0);
   });
 });

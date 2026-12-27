@@ -16,6 +16,7 @@ import {
   clampVelocity,
   DEFAULT_CRATE_TUNING,
   DEFAULT_GRAVITY_Y,
+  MAX_NORMAL_OMEGA,
   spawnBodiesForCrate,
   stepDiscPhysics,
   toggleZeroGImpulse,
@@ -115,25 +116,6 @@ type OrientationPermissionCtor = {
 
 type DiscMode = "hero" | "all";
 
-function getChargeArcColor(charge: number): string {
-  const c = Math.max(0, Math.min(1, charge));
-  let r: number;
-  let g: number;
-  let b: number;
-  if (c < 0.5) {
-    const t = c * 2;
-    r = Math.round(214 + (244 - 214) * t);
-    g = Math.round(160 + (184 - 160) * t);
-    b = Math.round(84 + (96 - 84) * t);
-  } else {
-    const t = (c - 0.5) * 2;
-    r = Math.round(244 + (242 - 244) * t);
-    g = Math.round(184 + (139 - 184) * t);
-    b = Math.round(96 + (102 - 96) * t);
-  }
-  return `rgb(${r},${g},${b})`;
-}
-
 export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCrateProps) {
   const [discMode, setDiscMode] = useState<DiscMode>("all");
   const [includeBlack, setIncludeBlack] = useState(true);
@@ -165,8 +147,6 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
   const tuningRef = useRef<CrateTuningParams>(tuning);
   const selectedIdRef = useRef<string | null>(null);
   const hoveredIdRef = useRef<string | null>(null);
-  const grabStartMsRef = useRef<number>(0);
-  const grabHoldSecRef = useRef<number>(0);
   const grabTargetRef = useRef<{ id: string; x: number; y: number } | null>(null);
   const dragStateRef = useRef<{
     pointerId: number | null;
@@ -352,7 +332,6 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
     const hovId = hoveredIdRef.current;
     const selectedReleaseId = selId ? (entryMap.get(selId)?.item.release_id ?? null) : null;
     const hoveredReleaseId = hovId ? (entryMap.get(hovId)?.item.release_id ?? null) : null;
-    const holdSec = grabHoldSecRef.current;
     let grabbedBody: DiscBody | null = null;
     let selectedBody: DiscBody | null = null;
     const siblingBodies: DiscBody[] = [];
@@ -389,17 +368,17 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
         card.style.opacity = "0";
         card.style.pointerEvents = "none";
       } else {
-        const cardW = card.offsetWidth || 280;
+        const cardW = card.offsetWidth || 288;
         const cardH = card.offsetHeight || 56;
-        const discDrawR = selectedBody.grabbed ? selectedBody.r * 1.12 : selectedBody.r;
+        const discDrawR = selectedBody.r * 1.12;
         const isGrabbingSel = Boolean(
           grabTargetRef.current && grabTargetRef.current.id === selId,
         );
 
-        let cardY = selectedBody.y - discDrawR - cardH - 18;
+        let cardY = selectedBody.y - discDrawR - cardH - 20;
         const flippedBelow = cardY < 8;
         if (flippedBelow) {
-          cardY = Math.min(height - cardH - 8, selectedBody.y + discDrawR + 18);
+          cardY = Math.min(height - cardH - 8, selectedBody.y + discDrawR + 20);
         }
         const cardX = Math.max(8, Math.min(width - cardW - 8, selectedBody.x - cardW / 2));
 
@@ -413,13 +392,13 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
         const dx = anchorX - selectedBody.x;
         const dy = anchorY - selectedBody.y;
         const dist = Math.hypot(dx, dy);
-        if (dist > discDrawR + 4) {
+        if (dist > discDrawR + 6) {
           tether = {
-            sx: selectedBody.x + (dx / dist) * (discDrawR + 1.5),
-            sy: selectedBody.y + (dy / dist) * (discDrawR + 1.5),
+            sx: selectedBody.x + (dx / dist) * (discDrawR + 4.5),
+            sy: selectedBody.y + (dy / dist) * (discDrawR + 4.5),
             anchorX,
             anchorY,
-            color: isGrabbingSel ? "rgba(214,160,84,0.22)" : "rgba(214,160,84,0.68)",
+            color: isGrabbingSel ? "rgba(244,194,107,0.22)" : "rgba(244,194,107,0.78)",
           };
         }
       }
@@ -539,22 +518,62 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
       }
     }
 
-    const renderBody = (body: DiscBody) => {
+    const renderBody = (
+      body: DiscBody,
+      options?: { scaleOverride?: number; spotlight?: "primary" | "sibling" },
+    ) => {
       const entry = entryMap.get(body.id);
       if (!entry) return;
-      const scale = body.grabbed ? 1.12 : 1;
+      const scale = options?.scaleOverride ?? (body.grabbed ? 1.12 : 1);
       const drawR = body.r * scale;
+      const isHotThrow = !body.grabbed && Boolean(body.throwArmed);
+
+      // Subtle crisp comet streak tail behind armed high-velocity thrown discs (zero blur)
+      if (isHotThrow) {
+        const speed = Math.hypot(body.vx, body.vy);
+        if (speed > 60) {
+          const ux = body.vx / speed;
+          const uy = body.vy / speed;
+          const px = -uy;
+          const py = ux;
+          const tailLen = Math.min(drawR * 2.8, 12 + speed * 0.032);
+          ctx.lineCap = "round";
+
+          ctx.beginPath();
+          ctx.moveTo(body.x - ux * drawR * 0.4, body.y - uy * drawR * 0.4);
+          ctx.lineTo(body.x - ux * (drawR * 0.5 + tailLen), body.y - uy * (drawR * 0.5 + tailLen));
+          ctx.strokeStyle = "rgba(242,109,91,0.82)";
+          ctx.lineWidth = 2.6;
+          ctx.stroke();
+
+          for (const side of [-1, 1] as const) {
+            const ox = px * drawR * 0.55 * side;
+            const oy = py * drawR * 0.55 * side;
+            ctx.beginPath();
+            ctx.moveTo(body.x + ox - ux * drawR * 0.2, body.y + oy - uy * drawR * 0.2);
+            ctx.lineTo(
+              body.x + ox - ux * (drawR * 0.3 + tailLen * 0.72),
+              body.y + oy - uy * (drawR * 0.3 + tailLen * 0.72),
+            );
+            ctx.strokeStyle = "rgba(244,194,107,0.68)";
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+          }
+          ctx.lineCap = "butt";
+        }
+      }
 
       // Crisp dark offset disc shadow (zero blur)
       ctx.beginPath();
       ctx.arc(
-        body.x + (body.grabbed ? 4 : 2),
-        body.y + (body.grabbed ? 6 : 3),
+        body.x + (body.grabbed || options?.spotlight ? 4 : 2),
+        body.y + (body.grabbed || options?.spotlight ? 6 : 3),
         drawR,
         0,
         Math.PI * 2,
       );
-      ctx.fillStyle = body.grabbed ? "rgba(0,0,0,0.44)" : "rgba(0,0,0,0.32)";
+      ctx.fillStyle =
+        body.grabbed || options?.spotlight ? "rgba(0,0,0,0.48)" : "rgba(0,0,0,0.32)";
       ctx.fill();
 
       const sprite = getDiscSprite(
@@ -580,84 +599,51 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
       }
       ctx.restore();
 
-      // Spin-motion streaks on released high-spin discs (zero blur)
-      if (!body.grabbed && Math.abs(body.omega) > 7.5) {
-        const streakR = drawR + 2.5;
-        const hot = Math.abs(body.omega) > 16;
-        const arcSpan = hot ? 1.15 : 0.85;
-        const streakColor = hot ? "#f28b66" : "rgba(244,184,96,0.75)";
-        ctx.lineWidth = 2;
-        ctx.lineCap = "round";
-        ctx.strokeStyle = streakColor;
-
+      // Armed high-velocity coral-gold rim (zero blur)
+      if (isHotThrow) {
         ctx.beginPath();
-        ctx.arc(body.x, body.y, streakR, body.angle, body.angle + arcSpan);
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(
-          body.x,
-          body.y,
-          streakR,
-          body.angle + Math.PI,
-          body.angle + Math.PI + arcSpan,
-        );
-        ctx.stroke();
-        ctx.lineCap = "butt";
-      }
-
-      // Active / grabbed ring & hold-to-charge spin arc (non-grabbed highlight rings drawn in overlay pass)
-      if (body.grabbed) {
-        ctx.beginPath();
-        ctx.arc(body.x, body.y, drawR + 1.5, 0, Math.PI * 2);
-        ctx.strokeStyle = "#d6a054";
+        ctx.arc(body.x, body.y, drawR + 1.8, 0, Math.PI * 2);
+        ctx.strokeStyle = "#f26d5b";
         ctx.lineWidth = 2.6;
         ctx.stroke();
 
         ctx.beginPath();
-        ctx.arc(body.x, body.y, drawR + 3.2, 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(242,236,225,0.75)";
-        ctx.lineWidth = 1;
+        ctx.arc(body.x, body.y, drawR + 3.4, 0, Math.PI * 2);
+        ctx.strokeStyle = "#f4c26b";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      } else if (options?.spotlight) {
+        const isPrimary = options.spotlight === "primary";
+        // Triple crisp spotlight halo (zero blur)
+        ctx.beginPath();
+        ctx.arc(body.x, body.y, drawR + 3.1, 0, Math.PI * 2);
+        ctx.strokeStyle = "#120f0c";
+        ctx.lineWidth = 3.6;
         ctx.stroke();
 
-        // Crisp hold-to-charge spin arc (zero blur)
-        const charge = body.chargeLevel ?? 0;
-        if (holdSec >= 0.1 || charge > 0) {
-          const armed = Boolean(body.armedExplosion);
-          const arcR = drawR + 4.5;
-          ctx.beginPath();
-          ctx.arc(body.x, body.y, arcR, 0, Math.PI * 2);
-          ctx.strokeStyle = "rgba(242,236,225,0.16)";
-          ctx.lineWidth = 2.4;
-          ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(body.x, body.y, drawR + 1.8, 0, Math.PI * 2);
+        ctx.strokeStyle = "#f4c26b";
+        ctx.lineWidth = isPrimary ? 3.0 : 2.6;
+        ctx.stroke();
 
-          ctx.beginPath();
-          ctx.arc(
-            body.x,
-            body.y,
-            arcR,
-            -Math.PI / 2,
-            -Math.PI / 2 + charge * Math.PI * 2,
-          );
-          ctx.strokeStyle = armed ? "#f26d5b" : getChargeArcColor(charge);
-          ctx.lineWidth = armed ? 3.5 : 3;
-          ctx.lineCap = "round";
-          ctx.stroke();
-          ctx.lineCap = "butt";
+        ctx.beginPath();
+        ctx.arc(body.x, body.y, drawR + 0.4, 0, Math.PI * 2);
+        ctx.strokeStyle = "#f2ece1";
+        ctx.lineWidth = isPrimary ? 1.4 : 1.1;
+        ctx.stroke();
+      } else if (body.grabbed) {
+        ctx.beginPath();
+        ctx.arc(body.x, body.y, drawR + 1.8, 0, Math.PI * 2);
+        ctx.strokeStyle = "#f4c26b";
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
 
-          if (armed) {
-            const pulseR = drawR + 8.5 + Math.sin(performance.now() * 0.018) * 1.6;
-            ctx.save();
-            ctx.setLineDash([5, 4]);
-            ctx.beginPath();
-            ctx.arc(body.x, body.y, pulseR, 0, Math.PI * 2);
-            ctx.strokeStyle = "#f26d5b";
-            ctx.lineWidth = 1.9;
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.restore();
-          }
-        }
+        ctx.beginPath();
+        ctx.arc(body.x, body.y, drawR + 3.4, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(242,236,225,0.82)";
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
       }
     };
 
@@ -666,78 +652,128 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
       renderBody(body);
     }
 
-    // Crisp overlay pass for hovered & sibling highlight rings so neighbor shadows never clip them
+    // Spotlight dimming veil when an album is selected (dismissed via X -> 0 veil)
+    if (selectedBody !== null) {
+      ctx.fillStyle = "rgba(15, 12, 10, 0.36)";
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    // Crisp hover ring for non-selected albums
     if (hoveredReleaseId !== null && hoveredReleaseId !== selectedReleaseId) {
       for (const body of bodies) {
         if (!body.spawned || body.grabbed || body.releaseId !== hoveredReleaseId) continue;
         ctx.beginPath();
         ctx.arc(body.x, body.y, body.r + 1.2, 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(242,236,225,0.68)";
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "rgba(242,236,225,0.72)";
+        ctx.lineWidth = 1.6;
         ctx.stroke();
       }
     }
 
-    // Dashed brass constellation connectors linking primary selected disc to sibling LPs
+    // Album Spotlight Overlay Pass on top of dimming veil
+    const anchorDots: Array<{ x: number; y: number }> = [];
     if (selectedBody && siblingBodies.length > 0) {
-      const primR = selectedBody.grabbed ? selectedBody.r * 1.12 : selectedBody.r;
+      const primDrawR = selectedBody.r * 1.12;
       ctx.save();
-      ctx.setLineDash([4, 4]);
-      ctx.strokeStyle = "rgba(214,160,84,0.45)";
-      ctx.lineWidth = 1.25;
+      ctx.lineCap = "round";
       for (const sib of siblingBodies) {
-        const sibR = sib.grabbed ? sib.r * 1.12 : sib.r;
+        const sibDrawR = sib.r * 1.08;
         const dx = sib.x - selectedBody.x;
         const dy = sib.y - selectedBody.y;
         const dist = Math.hypot(dx, dy);
-        if (dist > primR + sibR + 4) {
+        if (dist > primDrawR + sibDrawR + 2) {
+          const ux = dx / dist;
+          const uy = dy / dist;
+          const x1 = selectedBody.x + ux * (primDrawR + 2);
+          const y1 = selectedBody.y + uy * (primDrawR + 2);
+          const x2 = sib.x - ux * (sibDrawR + 2);
+          const y2 = sib.y - uy * (sibDrawR + 2);
+
+          // Dark contrast casing line
+          ctx.setLineDash([]);
+          ctx.strokeStyle = "rgba(15, 12, 10, 0.88)";
+          ctx.lineWidth = 5.5;
           ctx.beginPath();
-          ctx.moveTo(
-            selectedBody.x + (dx / dist) * (primR + 2),
-            selectedBody.y + (dy / dist) * (primR + 2),
-          );
-          ctx.lineTo(
-            sib.x - (dx / dist) * (sibR + 2),
-            sib.y - (dy / dist) * (sibR + 2),
-          );
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
           ctx.stroke();
+
+          // Luminous dashed brass-gold core line
+          ctx.setLineDash([7, 4]);
+          ctx.strokeStyle = "#f4c26b";
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          if (dist > primDrawR + sibDrawR + 8) {
+            anchorDots.push({ x: x1, y: y1 }, { x: x2, y: y2 });
+          }
         }
       }
       ctx.setLineDash([]);
       ctx.restore();
     }
 
+    // Re-render full-brightness popped album discs + bold triple halos
     for (const sib of siblingBodies) {
       if (sib.grabbed) continue;
-      ctx.beginPath();
-      ctx.arc(sib.x, sib.y, sib.r + 1.4, 0, Math.PI * 2);
-      ctx.strokeStyle = "#d6a054";
-      ctx.lineWidth = 2.0;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(sib.x, sib.y, sib.r + 3.0, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(242,236,225,0.45)";
-      ctx.lineWidth = 1;
-      ctx.stroke();
+      renderBody(sib, { scaleOverride: 1.08, spotlight: "sibling" });
     }
 
     if (selectedBody && !selectedBody.grabbed) {
-      ctx.beginPath();
-      ctx.arc(selectedBody.x, selectedBody.y, selectedBody.r + 1.5, 0, Math.PI * 2);
-      ctx.strokeStyle = "#d6a054";
-      ctx.lineWidth = 2.4;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(selectedBody.x, selectedBody.y, selectedBody.r + 3.2, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(242,236,225,0.75)";
-      ctx.lineWidth = 1;
-      ctx.stroke();
+      renderBody(selectedBody, { scaleOverride: 1.12, spotlight: "primary" });
     }
 
     if (grabbedBody) {
-      renderBody(grabbedBody);
+      renderBody(grabbedBody, {
+        scaleOverride: 1.12,
+        spotlight:
+          selectedReleaseId !== null && grabbedBody.releaseId === selectedReleaseId
+            ? grabbedBody.id === selId
+              ? "primary"
+              : "sibling"
+            : undefined,
+      });
+    }
+
+    // Solid brass anchor dots capping constellation lines
+    for (const dot of anchorDots) {
+      ctx.beginPath();
+      ctx.arc(dot.x, dot.y, 3.6, 0, Math.PI * 2);
+      ctx.fillStyle = "#f4c26b";
+      ctx.fill();
+      ctx.strokeStyle = "#120f0c";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
+    // Crisp LP index badges (1, 2, 3...) for multi-disc albums
+    if (selectedBody && siblingBodies.length > 0) {
+      const albumBodies = [...siblingBodies, selectedBody];
+      ctx.save();
+      ctx.font = "bold 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const body of albumBodies) {
+        const scale = body.id === selectedBody.id || body.grabbed ? 1.12 : 1.08;
+        const drawR = body.r * scale;
+        const bx = Math.max(9, Math.min(width - 9, body.x + drawR * 0.78));
+        const by = Math.max(9, Math.min(height - 9, body.y - drawR * 0.78));
+        ctx.beginPath();
+        ctx.arc(bx, by, 7.5, 0, Math.PI * 2);
+        ctx.fillStyle = "#19140f";
+        ctx.fill();
+        ctx.strokeStyle = "#f4c26b";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.fillStyle = "#f2ece1";
+        ctx.fillText(String(body.discIdx + 1), bx, by + 0.5);
+      }
+      ctx.restore();
     }
 
     if (tether) {
@@ -745,7 +781,7 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
       ctx.moveTo(tether.sx, tether.sy);
       ctx.lineTo(tether.anchorX, tether.anchorY);
       ctx.strokeStyle = tether.color;
-      ctx.lineWidth = 1.25;
+      ctx.lineWidth = 1.5;
       ctx.stroke();
 
       ctx.beginPath();
@@ -770,8 +806,6 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
 
       const { width, height } = boundsRef.current;
       const activeGrab = grabTargetRef.current;
-      const holdSec = activeGrab ? Math.max(0, (nowMs - grabStartMsRef.current) / 1000) : 0;
-      grabHoldSecRef.current = holdSec;
 
       const result = stepDiscPhysics(
         bodiesRef.current,
@@ -780,7 +814,7 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
           gx: gravityRef.current.gx,
           gy: gravityRef.current.gy,
           zeroG: zeroGRef.current,
-          grabTarget: activeGrab ? { ...activeGrab, holdSec } : null,
+          grabTarget: activeGrab,
           elapsedMs: nowMs - dropStartMsRef.current,
           tuning: tuningRef.current,
         },
@@ -867,7 +901,6 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
       ripplesRef.current = [];
       dropStartMsRef.current = performance.now();
       grabTargetRef.current = null;
-      grabHoldSecRef.current = 0;
       drawFrameRef.current();
       if (!prefersReducedMotion() || zeroGRef.current) {
         startLoopRef.current();
@@ -880,9 +913,22 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
     setSelectedId((cur) => {
       if (cur && visibleEntries.some((e) => e.id === cur)) return cur;
       if (cur === null && userDismissedRef.current) return null;
+      if (discMode === "all") {
+        const counts = new Map<number, number>();
+        for (const entry of visibleEntries) {
+          counts.set(entry.item.release_id, (counts.get(entry.item.release_id) ?? 0) + 1);
+        }
+        const threeDisc = visibleEntries.find(
+          (e) => (counts.get(e.item.release_id) ?? 0) >= 3,
+        );
+        const multiDisc =
+          threeDisc ??
+          visibleEntries.find((e) => (counts.get(e.item.release_id) ?? 0) >= 2);
+        if (multiDisc) return multiDisc.id;
+      }
       return visibleEntries[0]?.id ?? null;
     });
-  }, [visibleEntries]);
+  }, [visibleEntries, discMode]);
 
   useEffect(() => {
     selectedIdRef.current = selectedId;
@@ -1077,10 +1123,9 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
           samples: [{ x: pt.x, y: pt.y, t: now }],
           lastRippleMs: 0,
         };
-        grabStartMsRef.current = now;
-        grabHoldSecRef.current = 0;
         grabTargetRef.current = { id: hit.id, x: pt.x, y: pt.y };
         hit.grabbed = true;
+        hit.throwArmed = false;
         userDismissedRef.current = false;
         setSelectedId(hit.id);
         startLoopRef.current();
@@ -1114,8 +1159,8 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
         if (d > ds.moved) ds.moved = d;
         grabTargetRef.current = { id: ds.bodyId, x: pt.x, y: pt.y };
         ds.samples.push({ x: pt.x, y: pt.y, t: now });
-        // Keep ~60ms velocity rolling window
-        while (ds.samples.length > 2 && now - ds.samples[0].t > 65) {
+        // Keep ~90ms velocity rolling window for snappy mobile thumb flicks
+        while (ds.samples.length > 2 && now - ds.samples[0].t > 90) {
           ds.samples.shift();
         }
         startLoopRef.current();
@@ -1153,15 +1198,15 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
       if (ds.kind === "disc" && ds.bodyId) {
         const body = bodiesRef.current.find((b) => b.id === ds.bodyId);
         grabTargetRef.current = null;
-        grabHoldSecRef.current = 0;
         if (body) {
           body.grabbed = false;
           const elapsed = performance.now() - ds.startTime;
           const isQuickTap = !cancelled && ds.moved < 7 && elapsed < 280;
 
           if (isQuickTap) {
+            body.throwArmed = false;
             body.vy -= 140;
-            body.omega += 4;
+            body.omega = Math.max(-MAX_NORMAL_OMEGA, Math.min(MAX_NORMAL_OMEGA, body.omega + 4));
             startLoopRef.current();
             if (ds.wasAlreadySelected) {
               const entry = entryMapRef.current.get(body.id);
@@ -1179,8 +1224,15 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
             );
             body.vx = clamped.vx;
             body.vy = clamped.vy;
-            body.omega += clamped.vx * 0.008;
+            body.omega = Math.max(
+              -MAX_NORMAL_OMEGA,
+              Math.min(MAX_NORMAL_OMEGA, body.omega + clamped.vx * 0.008),
+            );
+            body.throwArmed =
+              Math.hypot(clamped.vx, clamped.vy) >= tuningRef.current.throwThreshold;
             startLoopRef.current();
+          } else {
+            body.throwArmed = false;
           }
         }
       }
@@ -1230,7 +1282,7 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
             Pressing Crate
           </h2>
           <p className="mt-0.5 font-mono text-[10.5px] text-muted">
-            Hold to charge (full red ring = explosive throw) · Grind spinning disc into pile
+            Fling fast to explode · Drag &amp; toss discs · Tap to inspect
           </p>
         </div>
 
@@ -1333,26 +1385,7 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
           aria-label="Pressing Crate physics tuning"
           className="rounded-[2px] border border-ink/[0.12] bg-[#16120e] px-3 py-2.5"
         >
-          <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-center">
-            <label className="min-w-0 space-y-1">
-              <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
-                <span className="truncate text-muted">Spin Friction</span>
-                <span className="shrink-0 text-accent tabular-nums">
-                  {tuning.spinFriction.toFixed(1)}×
-                </span>
-              </div>
-              <input
-                type="range"
-                aria-label="Spin Friction"
-                min={0.2}
-                max={3.5}
-                step={0.1}
-                value={tuning.spinFriction}
-                onChange={(e) => updateTuning("spinFriction", Number(e.target.value))}
-                className="h-1.5 w-full cursor-pointer accent-[#d6a054]"
-              />
-            </label>
-
+          <div className="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-center">
             <label className="min-w-0 space-y-1">
               <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
                 <span className="truncate text-muted">Explosion Power</span>
@@ -1374,19 +1407,19 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
 
             <label className="min-w-0 space-y-1">
               <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
-                <span className="truncate text-muted">Charge Speed</span>
+                <span className="truncate text-muted">Fling Threshold</span>
                 <span className="shrink-0 text-accent tabular-nums">
-                  {tuning.chargeSpeed.toFixed(1)}×
+                  {Math.round(tuning.throwThreshold)} px/s
                 </span>
               </div>
               <input
                 type="range"
-                aria-label="Charge Speed"
-                min={0.5}
-                max={3.0}
-                step={0.1}
-                value={tuning.chargeSpeed}
-                onChange={(e) => updateTuning("chargeSpeed", Number(e.target.value))}
+                aria-label="Fling Threshold"
+                min={250}
+                max={1000}
+                step={25}
+                value={tuning.throwThreshold}
+                onChange={(e) => updateTuning("throwThreshold", Number(e.target.value))}
                 className="h-1.5 w-full cursor-pointer accent-[#d6a054]"
               />
             </label>
@@ -1410,7 +1443,7 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
               />
             </label>
 
-            <div className="col-span-2 flex justify-end lg:col-span-1">
+            <div className="flex justify-end sm:col-span-3 lg:col-span-1">
               <button
                 type="button"
                 onClick={resetTuning}
@@ -1525,7 +1558,7 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
       <div className="my-3 py-1">
         <div
           ref={containerRef}
-          className="relative h-[380px] w-full overflow-hidden rounded-[3px] border-2 border-[#5a4632]/75 bg-[#120f0c] sm:h-[460px] lg:h-[500px]"
+          className="relative h-[430px] w-full overflow-hidden rounded-[3px] border-2 border-[#5a4632]/75 bg-[#120f0c] sm:h-[470px] lg:h-[500px]"
         >
           {/* Inner brass/walnut corner rail accent */}
           <div
@@ -1555,7 +1588,7 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
 
           {!selectedEntry && visibleEntries.length > 0 && (
             <div className="pointer-events-none absolute bottom-2 left-2.5 z-10 font-mono text-[9.5px] tracking-[0.04em] text-dim/75">
-              Tap any disc to inspect · Hold to spin
+              Tap any disc to inspect · Fling fast to explode
             </div>
           )}
 
@@ -1570,7 +1603,7 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
                 pointerEvents: "none",
                 transition: "opacity 120ms ease",
               }}
-              className="absolute left-0 top-0 z-20 flex w-[280px] max-w-[calc(100%-16px)] items-center gap-2 rounded-[3px] border border-[#d6a054]/50 bg-[#19140f] p-1.5 shadow-[0_6px_0_rgba(0,0,0,0.35)] sm:w-[304px]"
+              className="absolute left-0 top-0 z-20 flex w-[288px] max-w-[calc(100%-16px)] items-center gap-2 rounded-[3px] border border-[#f4c26b]/55 bg-[#19140f] p-1.5 shadow-[0_6px_0_rgba(0,0,0,0.35)] sm:w-[336px]"
             >
               <div className="h-9 w-9 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep">
                 <CoverArt
@@ -1592,9 +1625,9 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
                   />
                   <span className="truncate">{selectedEntry.disc.label}</span>
                   {(selectedEntry.badge || siblingCount > 1) && (
-                    <span className="shrink-0 rounded-[1px] border border-accent/40 bg-accent/10 px-1 py-0 text-[8px] uppercase tracking-[0.04em] text-accent tabular-nums">
+                    <span className="shrink-0 whitespace-nowrap rounded-[1px] border border-accent/40 bg-accent/10 px-1 py-0 text-[8px] uppercase tracking-[0.04em] text-accent tabular-nums">
                       {siblingCount > 1
-                        ? `${selectedEntry.badge ?? "LP"} · ${siblingCount} lit`
+                        ? `${selectedEntry.badge ?? `${siblingCount}LP`} · ${siblingCount}-disc set`
                         : selectedEntry.badge}
                     </span>
                   )}
