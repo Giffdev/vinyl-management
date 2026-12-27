@@ -12,6 +12,16 @@ from pathlib import Path
 from typing import Any
 
 from app.db import VinylStore, utc_now_iso
+from app.services.cover_service import (
+    ALLOWED_THUMB_WIDTHS,
+    effective_cover_url,
+    ensure_cover_thumbnail,
+)
+from app.services.palette import (
+    TRUE_PALETTES_CACHE_NAME,
+    extract_true_cover_colors,
+    load_true_palettes_cache,
+)
 from app.services.preview_service import (
     infer_external_listen_label,
     is_valid_external_listen_url,
@@ -420,8 +430,10 @@ def build_showcase_payload(
     editions_map = store.list_release_editions()
     series_map = store.list_release_series()
     palettes = store.list_cover_palettes()
+    true_palettes = load_true_palettes_cache(covers_dir.parent / TRUE_PALETTES_CACHE_NAME)
     previews_map = store.list_all_track_previews()
     meta_map = store.list_release_preview_meta()
+    thumbs_dir = covers_dir / "thumbs"
 
     items: list[dict[str, Any]] = []
     covers_to_sync: dict[str, Path] = {}
@@ -475,6 +487,9 @@ def build_showcase_payload(
         discogs_thumb = str(rel.get("thumb") or discogs_cover or "").strip() or None
         cover_url = discogs_cover
         thumb_url = discogs_thumb
+        cover_thumb_512: str | None = None
+        cover_thumb_160: str | None = None
+        local_src_path: Path | None = None
 
         override = cover_overrides.get(rid)
         if override:
@@ -487,17 +502,56 @@ def build_showcase_payload(
                 except ValueError:
                     src_path = Path()
                 if src_path.is_file():
+                    local_src_path = src_path
                     updated = str(override.get("updated_at") or "")
                     version = re.sub(r"[^0-9A-Za-z]", "", updated) or "1"
                     local_url = f"./covers/{safe_fname}?v={version}"
                     cover_url = local_url
                     thumb_url = local_url
                     covers_to_sync[safe_fname] = src_path
+                    t512 = ensure_cover_thumbnail(src_path, thumbs_dir, 512)
+                    t160 = ensure_cover_thumbnail(src_path, thumbs_dir, 160)
+                    cover_thumb_512 = (
+                        f"./covers/thumbs/{t512[0].name}?v={version}" if t512 is not None else None
+                    )
+                    cover_thumb_160 = (
+                        f"./covers/thumbs/{t160[0].name}?v={version}" if t160 is not None else None
+                    )
             elif override.get("source_url"):
                 override_url = str(override["source_url"]).strip()
                 if override_url.startswith(("https://", "http://")):
                     cover_url = override_url
                     thumb_url = override_url
+
+        expected_source_key, _src = effective_cover_url(rid, discogs_cover, override)
+        tp_candidate = true_palettes.get(str(rid))
+        tp: dict[str, Any] | None = (
+            tp_candidate
+            if expected_source_key
+            and tp_candidate
+            and tp_candidate.get("source_key") == expected_source_key
+            else None
+        )
+        if tp is None and local_src_path is not None:
+            try:
+                tp = extract_true_cover_colors(local_src_path.read_bytes())
+            except OSError:
+                tp = None
+        if tp is not None:
+            if cover_palette is not None:
+                cover_palette["raw_primary"] = str(tp["raw_primary"])
+                cover_palette["raw_secondary"] = str(tp["raw_secondary"])
+                cover_palette["raw_accent"] = str(tp["raw_accent"])
+            else:
+                cover_palette = {
+                    "primary": str(tp["raw_primary"]),
+                    "secondary": str(tp["raw_secondary"]),
+                    "accent": str(tp["raw_accent"]),
+                    "is_monochrome": bool(tp.get("is_monochrome", False)),
+                    "raw_primary": str(tp["raw_primary"]),
+                    "raw_secondary": str(tp["raw_secondary"]),
+                    "raw_accent": str(tp["raw_accent"]),
+                }
 
         raw_year = rel.get("year")
         year: int | None = None
@@ -547,6 +601,8 @@ def build_showcase_payload(
                 "formats": formats,
                 "cover_image": cover_url,
                 "thumb": thumb_url,
+                "cover_thumb_512": cover_thumb_512,
+                "cover_thumb_160": cover_thumb_160,
                 "cover_palette": cover_palette,
                 "series": series_tag,
                 "pressing_override": pressing_override,
@@ -678,6 +734,24 @@ class ShowcaseExporter:
                     existing.unlink()
                 except OSError:
                     pass
+
+        src_thumbs_dir = self.covers_dir / "thumbs"
+        thumbs_dst = covers_dst / "thumbs"
+        expected_thumbs: set[str] = set()
+        for src_path in covers_to_sync.values():
+            for width in sorted(ALLOWED_THUMB_WIDTHS):
+                thumb = ensure_cover_thumbnail(src_path, src_thumbs_dir, width)
+                if thumb is not None:
+                    thumb_path, _ct = thumb
+                    _atomic_copy_file(thumb_path, thumbs_dst / thumb_path.name)
+                    expected_thumbs.add(thumb_path.name)
+        if thumbs_dst.is_dir():
+            for existing in list(thumbs_dst.iterdir()):
+                if existing.is_file() and existing.name not in expected_thumbs:
+                    try:
+                        existing.unlink()
+                    except OSError:
+                        pass
         return len(covers_to_sync)
 
     def _sync_release_stubs(self, target_dir: Path, payload: dict[str, Any]) -> int:

@@ -45,12 +45,23 @@ import {
   type VinylDiscSpec,
   type VinylFinish,
 } from "../lib/vinylPressing";
-import type { ReleaseSummary } from "../types";
+import type { FormatInfo, PressingOverrideRecord } from "../types";
+
+export interface PressingCrateItem {
+  release_id: number;
+  title: string;
+  artists: string[];
+  year?: number | null;
+  cover_image: string | null;
+  formats: FormatInfo[];
+  pressing_override?: PressingOverrideRecord | null;
+}
 
 interface PhysicsPressingCrateProps {
-  items: ReleaseSummary[];
+  items: PressingCrateItem[];
   onOpenRelease: (el: HTMLElement | null, releaseId: number) => void;
   paused?: boolean;
+  formatCoverSrc?: (url: string | null) => string | null;
 }
 
 const FINISH_ORDER = [
@@ -102,7 +113,7 @@ const FINISH_PRIORITY: Record<FinishBucket, number> = {
 
 interface CrateDiscEntry {
   id: string;
-  item: ReleaseSummary;
+  item: PressingCrateItem;
   disc: VinylDiscSpec;
   discIdx: number;
   bucket: FinishBucket;
@@ -142,7 +153,12 @@ export function PhysicsPressingCrate({
   items,
   onOpenRelease,
   paused = false,
+  formatCoverSrc,
 }: PhysicsPressingCrateProps) {
+  const resolveCoverSrc = useCallback(
+    (url: string | null) => (formatCoverSrc ? formatCoverSrc(url) : url),
+    [formatCoverSrc],
+  );
   const [discMode, setDiscMode] = useState<DiscMode>("all");
   const [includeBlack, setIncludeBlack] = useState(true);
   const [finishFilter, setFinishFilter] = useState<"ALL" | FinishBucket>("ALL");
@@ -310,7 +326,7 @@ export function PhysicsPressingCrate({
           releaseId: item.release_id,
           discIdx: idx,
           disc,
-          coverSrc: item.cover_image,
+          coverSrc: resolveCoverSrc(item.cover_image),
         };
         all.push({
           id: `${item.release_id}-${idx}`,
@@ -334,7 +350,7 @@ export function PhysicsPressingCrate({
         releaseId: item.release_id,
         discIdx: bestIdx,
         disc: heroDisc,
-        coverSrc: item.cover_image,
+        coverSrc: resolveCoverSrc(item.cover_image),
       };
       heroes.push({
         id: `${item.release_id}-${bestIdx}`,
@@ -355,7 +371,7 @@ export function PhysicsPressingCrate({
           a.discIdx - b.discIdx,
       );
     return { heroPool: sortEntries(heroes), allLpsPool: sortEntries(all) };
-  }, [items]);
+  }, [items, resolveCoverSrc]);
 
   const activePool = discMode === "hero" ? heroPool : allLpsPool;
 
@@ -708,7 +724,7 @@ export function PhysicsPressingCrate({
           releaseId: entry.item.release_id,
           discIdx: entry.discIdx,
           disc: entry.disc,
-          coverSrc: entry.item.cover_image,
+          coverSrc: resolveCoverSrc(entry.item.cover_image),
           cacheKey: entry.spriteKey,
           fallbackKey: entry.fallbackKey,
         },
@@ -926,7 +942,7 @@ export function PhysicsPressingCrate({
     }
 
     ctx.restore();
-  }, [handleSpriteReady]);
+  }, [handleSpriteReady, resolveCoverSrc]);
 
   drawFrameRef.current = drawFrame;
 
@@ -1893,7 +1909,7 @@ export function PhysicsPressingCrate({
             >
               <div className="h-9 w-9 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep">
                 <CoverArt
-                  src={selectedEntry.item.cover_image}
+                  src={resolveCoverSrc(selectedEntry.item.cover_image)}
                   title={selectedEntry.item.title}
                   className="h-full w-full"
                   eager

@@ -1,4 +1,3 @@
-import { withCoverWidth } from "./coverUrl";
 import { renderStaticLiquidFrame } from "./liquidSim";
 import type { VinylDiscSpec } from "./vinylPressing";
 import {
@@ -311,7 +310,7 @@ function startAsyncUpgrade(key: string, req: DiscSpriteRequest): void {
   }
 
   if (req.disc.finish === "picture") {
-    const picSrc = withCoverWidth(req.coverSrc, 160);
+    const picSrc = req.coverSrc ?? null;
     if (!picSrc) return;
     // Display-only canvas (never calls toDataURL/getImageData), so omit crossOrigin
     // to render Discogs/CDN picture discs without CORS console errors.

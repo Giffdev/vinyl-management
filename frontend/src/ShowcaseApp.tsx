@@ -12,7 +12,16 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   FloatingVinylPuck,
@@ -41,6 +50,7 @@ import {
 import {
   cancelPendingReleaseReveal,
   findVisibleReleaseOrigin,
+  prepareTransitionFromElement,
 } from "./lib/transitionOrigin";
 import { prefersReducedMotion } from "./lib/useAnimatedMount";
 import { useSlidingPill } from "./lib/useSlidingPill";
@@ -52,6 +62,10 @@ import type {
   ShowcaseSortKey,
 } from "./showcaseTypes";
 import type { CollectionGroupMode, ReleaseTransitionOrigin, SeriesMediaType } from "./types";
+
+const ShowcaseDnaView = lazy(() => import("./components/ShowcaseDnaView"));
+
+type ShowcaseTab = "shelf" | "dna";
 
 const VARIOUS_ARTIST_NAMES = new Set(["various", "various artists"]);
 const MEDIA_TYPE_PILLS: Array<{ value: "ALL" | SeriesMediaType; label: string }> = [
@@ -86,7 +100,10 @@ function getIsMobileViewport(): boolean {
   return window.innerWidth < 640;
 }
 
-function parseReleaseHash(): number | null {
+function parseShowcaseHash(currentTab: ShowcaseTab = "shelf"): {
+  tab: ShowcaseTab;
+  releaseId: number | null;
+} {
   const parts = window.location.hash
     .replace(/^#\/?/, "")
     .split("?")[0]
@@ -95,10 +112,13 @@ function parseReleaseHash(): number | null {
   if (parts[0] === "release" && parts[1]) {
     const parsed = Number.parseInt(parts[1], 10);
     if (Number.isInteger(parsed) && parsed > 0 && String(parsed) === parts[1]) {
-      return parsed;
+      return { tab: currentTab, releaseId: parsed };
     }
   }
-  return null;
+  if (parts[0] === "dna" || (parts[0] === "stats" && parts[1] === "dna")) {
+    return { tab: "dna", releaseId: null };
+  }
+  return { tab: "shelf", releaseId: null };
 }
 
 export function ShowcaseApp() {
@@ -128,11 +148,13 @@ export function ShowcaseApp() {
   const [isShelfTransitioning, setIsShelfTransitioning] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
 
-  const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(() =>
-    parseReleaseHash(),
+  const initialRoute = useMemo(() => parseShowcaseHash("shelf"), []);
+  const [activeTab, setActiveTab] = useState<ShowcaseTab>(initialRoute.tab);
+  const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(
+    initialRoute.releaseId,
   );
   const [overlayState, setOverlayState] = useState<"closed" | "opening" | "open" | "closing">(
-    () => (parseReleaseHash() !== null ? "open" : "closed"),
+    initialRoute.releaseId !== null ? "open" : "closed",
   );
   const [transitionOrigin, setTransitionOrigin] = useState<ReleaseTransitionOrigin | null>(null);
   const [discFocused, setDiscFocused] = useState(false);
@@ -153,6 +175,8 @@ export function ShowcaseApp() {
   const activeShelfTransitionRef = useRef<ShelfTransitionHandle | null>(null);
   const pendingOriginRef = useRef<ReleaseTransitionOrigin | null>(null);
   const lastWrittenHashRef = useRef<string | null>(null);
+  const activeTabRef = useRef<ShowcaseTab>(activeTab);
+  activeTabRef.current = activeTab;
   const selectedReleaseIdRef = useRef<number | null>(selectedReleaseId);
   selectedReleaseIdRef.current = selectedReleaseId;
   const overlayStateRef = useRef(overlayState);
@@ -188,6 +212,26 @@ export function ShowcaseApp() {
   }, []);
 
   const items = data?.items ?? [];
+
+  const { formatShelfCoverSrc, formatSmallCoverSrc } = useMemo(() => {
+    const map512 = new Map<string, string>();
+    const map160 = new Map<string, string>();
+    for (const item of data?.items ?? []) {
+      if (item.cover_image && item.cover_thumb_512) {
+        map512.set(item.cover_image, item.cover_thumb_512);
+      }
+      if (item.cover_image && item.cover_thumb_160) {
+        map160.set(item.cover_image, item.cover_thumb_160);
+      }
+      if (item.thumb && item.cover_thumb_160) {
+        map160.set(item.thumb, item.cover_thumb_160);
+      }
+    }
+    return {
+      formatShelfCoverSrc: (url: string | null) => (url ? (map512.get(url) ?? url) : null),
+      formatSmallCoverSrc: (url: string | null) => (url ? (map160.get(url) ?? url) : null),
+    };
+  }, [data?.items]);
 
   useEffect(() => {
     if (items.length === 0) return;
@@ -226,7 +270,7 @@ export function ShowcaseApp() {
     onScroll();
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
-  }, [overlayState]);
+  }, [overlayState, activeTab]);
 
   const setHashSilently = useCallback((path: string) => {
     if (window.location.hash === path) return;
@@ -252,8 +296,29 @@ export function ShowcaseApp() {
   const requestCloseRelease = useCallback(() => {
     if (selectedReleaseIdRef.current === null || overlayStateRef.current === "closing") return;
     setOverlayState("closing");
-    setHashSilently("#/");
+    setHashSilently(activeTabRef.current === "dna" ? "#/dna" : "#/");
   }, [setHashSilently]);
+
+  const handleTabSwitch = useCallback(
+    (nextTab: ShowcaseTab) => {
+      setFilterOpen(false);
+      setMobileSearchOpen(false);
+      if (selectedReleaseIdRef.current !== null || overlayStateRef.current !== "closed") {
+        lastWrittenHashRef.current = null;
+        pendingOriginRef.current = null;
+        setDiscFocused(false);
+        setSelectedReleaseId(null);
+        setOverlayState("closed");
+        setTransitionOrigin(null);
+      }
+      activeTabRef.current = nextTab;
+      setActiveTab(nextTab);
+      setHashSilently(nextTab === "dna" ? "#/dna" : "#/");
+      const scrollEl = scrollContainerRef.current;
+      if (scrollEl) scrollEl.scrollTop = 0;
+    },
+    [setHashSilently],
+  );
 
   const finishCloseRelease = useCallback(() => {
     lastWrittenHashRef.current = null;
@@ -275,12 +340,14 @@ export function ShowcaseApp() {
       lastWrittenHashRef.current = null;
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
-      const nextId = parseReleaseHash();
-      if (nextId !== null) {
+      const next = parseShowcaseHash(activeTabRef.current);
+      if (next.releaseId !== null) {
         setOverlayState(selectedReleaseIdRef.current === null ? "opening" : "open");
-        setSelectedReleaseId(nextId);
+        setSelectedReleaseId(next.releaseId);
         return;
       }
+      activeTabRef.current = next.tab;
+      setActiveTab(next.tab);
       if (overlayStateRef.current !== "closing") {
         setDiscFocused(false);
         setOverlayState("closed");
@@ -394,7 +461,7 @@ export function ShowcaseApp() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (selectedReleaseIdRef.current !== null) return;
+      if (selectedReleaseIdRef.current !== null || activeTabRef.current !== "shelf") return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setMobileSearchOpen(true);
@@ -674,6 +741,16 @@ export function ShowcaseApp() {
     pendingOriginRef.current = origin;
   }, []);
 
+  const handleOpenDnaRelease = useCallback(
+    (el: HTMLElement | null, releaseId: number) => {
+      if (el) {
+        prepareTransitionFromElement(el, releaseId, guardedPrepareTransition);
+      }
+      openRelease(releaseId);
+    },
+    [guardedPrepareTransition, openRelease],
+  );
+
   const handleRandomSpin = useCallback(() => {
     if (isShelfTransitioningRef.current || filtered.length === 0) return;
     const pickedId = pickRandomReleaseId(
@@ -937,6 +1014,12 @@ export function ShowcaseApp() {
       ? rawGithubUrl
       : null;
 
+  const {
+    containerRef: navPillRef,
+    setItemRef: setNavItemRef,
+    pill: navPill,
+  } = useSlidingPill<ShowcaseTab>(activeTab, [Boolean(safeGithubUrl), Boolean(data)]);
+
   return (
     <div className="listening-stage relative flex h-[100dvh] flex-col overflow-hidden text-[#f2ece1]">
       <div
@@ -955,30 +1038,95 @@ export function ShowcaseApp() {
             data-immersive={immersiveHeader ? "true" : "false"}
             className="relative z-30 px-4 transition-colors duration-300 sm:px-9"
           >
-            <div className="mx-auto flex max-w-[1160px] items-baseline justify-between gap-4 border-b border-[rgba(242,236,225,0.13)] pb-3 pt-4 transition-colors duration-300 md:pb-3.5 md:pt-5">
-              <button
-                type="button"
-                onClick={() => {
-                  clearFilters();
-                  setGroupBy("none");
-                  setMobileSearchOpen(false);
-                  if (selectedReleaseId !== null) requestCloseRelease();
-                  scrollContainerRef.current?.scrollTo?.({ top: 0, behavior: "smooth" });
-                }}
-                className="whitespace-nowrap font-serif text-[23px] font-medium tracking-[-0.012em] text-[#f2ece1] transition hover:text-[#d6a054] md:text-[25px]"
-              >
-                {data?.title || "Vinyl Archive"}
-              </button>
-              <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+            <div className="mx-auto flex max-w-[1160px] items-baseline justify-between gap-3 border-b border-[rgba(242,236,225,0.13)] pb-3 pt-4 transition-colors duration-300 sm:gap-4 md:pb-3.5 md:pt-5">
+              <div className="flex min-w-0 items-baseline gap-3 sm:gap-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearFilters();
+                    setGroupBy("none");
+                    setMobileSearchOpen(false);
+                    setFilterOpen(false);
+                    activeTabRef.current = "shelf";
+                    setActiveTab("shelf");
+                    if (selectedReleaseIdRef.current !== null) {
+                      requestCloseRelease();
+                    } else {
+                      setHashSilently("#/");
+                    }
+                    scrollContainerRef.current?.scrollTo?.({ top: 0, behavior: "smooth" });
+                  }}
+                  className="truncate whitespace-nowrap font-serif text-[20px] font-medium tracking-[-0.012em] text-[#f2ece1] transition hover:text-[#d6a054] sm:text-[23px] md:text-[25px]"
+                >
+                  {data?.title || "Vinyl Archive"}
+                </button>
                 {data && (
                   <div
-                    className={`truncate font-mono text-[10.5px] tracking-[0.05em] tabular-nums transition-colors duration-300 ${
+                    className={`hidden shrink-0 font-mono text-[10.5px] tracking-[0.05em] tabular-nums transition-colors duration-300 sm:block ${
                       immersiveHeader ? "text-[rgba(246,241,232,0.72)]" : "text-[#a39686]"
                     }`}
                   >
                     {data.total_records} Records · {data.total_discs} LPs
                   </div>
                 )}
+              </div>
+              <div className="flex shrink-0 items-center gap-3 sm:gap-5">
+                <nav
+                  ref={navPillRef}
+                  aria-label="Primary"
+                  className="relative flex items-center gap-3 sm:gap-5"
+                >
+                  {navPill.width > 0 && (
+                    <span
+                      aria-hidden="true"
+                      data-testid="showcase-nav-pill"
+                      className="nav-pill-indicator pointer-events-none absolute -bottom-[3px] left-0 h-[1.5px] bg-[#d6a054]"
+                      style={{
+                        width: `${navPill.width}px`,
+                        transform: `translate3d(${navPill.left}px, 0, 0)`,
+                        transition: navPill.ready
+                          ? "transform 280ms cubic-bezier(0.32, 0.72, 0, 1), width 280ms cubic-bezier(0.32, 0.72, 0, 1)"
+                          : "none",
+                      }}
+                    />
+                  )}
+                  <button
+                    ref={setNavItemRef("shelf")}
+                    type="button"
+                    aria-current={activeTab === "shelf" ? "page" : undefined}
+                    onClick={() => handleTabSwitch("shelf")}
+                    className={`relative z-10 whitespace-nowrap py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] transition active:scale-[0.97] sm:text-[10.5px] sm:tracking-[0.08em] ${
+                      activeTab === "shelf"
+                        ? immersiveHeader
+                          ? "text-[#f6f1e8]"
+                          : "text-[#f2ece1]"
+                        : immersiveHeader
+                          ? "text-[rgba(246,241,232,0.68)] hover:text-[#f6f1e8]"
+                          : "text-[#a39686] hover:text-[#f2ece1]"
+                    }`}
+                  >
+                    Shelf
+                  </button>
+                  <button
+                    ref={setNavItemRef("dna")}
+                    type="button"
+                    aria-label="Collector DNA"
+                    aria-current={activeTab === "dna" ? "page" : undefined}
+                    onClick={() => handleTabSwitch("dna")}
+                    className={`relative z-10 whitespace-nowrap py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] transition active:scale-[0.97] sm:text-[10.5px] sm:tracking-[0.08em] ${
+                      activeTab === "dna"
+                        ? immersiveHeader
+                          ? "text-[#f6f1e8]"
+                          : "text-[#f2ece1]"
+                        : immersiveHeader
+                          ? "text-[rgba(246,241,232,0.68)] hover:text-[#f6f1e8]"
+                          : "text-[#a39686] hover:text-[#f2ece1]"
+                    }`}
+                  >
+                    <span className="sm:hidden">DNA</span>
+                    <span className="hidden sm:inline">Collector DNA</span>
+                  </button>
+                </nav>
                 {safeGithubUrl && (
                   <a
                     href={safeGithubUrl}
@@ -1031,7 +1179,31 @@ export function ShowcaseApp() {
               </div>
             )}
 
-            <div className="space-y-6">
+            {activeTab === "dna" ? (
+              loading ? (
+                <div className="py-24 text-center font-serif italic text-base text-[#a39686]">
+                  Loading collection…
+                </div>
+              ) : (
+                <Suspense
+                  fallback={
+                    <div className="py-24 text-center font-serif italic text-base text-[#a39686]">
+                      Loading Collector DNA…
+                    </div>
+                  }
+                >
+                  <ShowcaseDnaView
+                    items={items}
+                    totalRecords={data?.total_records ?? items.length}
+                    totalDiscs={data?.total_discs ?? items.reduce((s, r) => s + r.disc_count, 0)}
+                    overlayOpen={overlayState !== "closed"}
+                    onOpenRelease={handleOpenDnaRelease}
+                    formatCoverSrc={formatSmallCoverSrc}
+                  />
+                </Suspense>
+              )
+            ) : (
+              <div className="space-y-6">
               <div
                 data-testid="collection-utility-bar"
                 className="sticky-utility-bar sticky top-0 z-10 -mx-4 -mt-4 flex flex-col gap-2 border-b border-[rgba(242,236,225,0.10)] px-4 pb-2 pt-2 sm:-mx-9 sm:-mt-5 sm:gap-2.5 sm:px-9 sm:pb-2.5 sm:pt-4 md:flex-row md:items-center md:justify-between md:gap-5"
@@ -1353,6 +1525,7 @@ export function ShowcaseApp() {
                               onPrepareTransition={guardedPrepareTransition}
                               interactionLocked={isShelfTransitioning}
                               captionMode="showcase"
+                              formatCoverSrc={formatShelfCoverSrc}
                             />
                           ) : (
                             <ReleaseTable
@@ -1361,6 +1534,7 @@ export function ShowcaseApp() {
                               onPrepareTransition={guardedPrepareTransition}
                               interactionLocked={isShelfTransitioning}
                               showcase
+                              formatCoverSrc={formatSmallCoverSrc}
                             />
                           )}
                         </section>
@@ -1399,6 +1573,7 @@ export function ShowcaseApp() {
                                   onPrepareTransition={guardedPrepareTransition}
                                   interactionLocked={isShelfTransitioning}
                                   captionMode="showcase"
+                                  formatCoverSrc={formatShelfCoverSrc}
                                 />
                               ) : (
                                 <ReleaseTable
@@ -1407,6 +1582,7 @@ export function ShowcaseApp() {
                                   onPrepareTransition={guardedPrepareTransition}
                                   interactionLocked={isShelfTransitioning}
                                   showcase
+                                  formatCoverSrc={formatSmallCoverSrc}
                                 />
                               )}
                             </div>
@@ -1422,6 +1598,7 @@ export function ShowcaseApp() {
                       onPrepareTransition={guardedPrepareTransition}
                       interactionLocked={isShelfTransitioning}
                       captionMode="showcase"
+                      formatCoverSrc={formatShelfCoverSrc}
                     />
                   ) : (
                     <ReleaseTable
@@ -1430,11 +1607,13 @@ export function ShowcaseApp() {
                       onPrepareTransition={guardedPrepareTransition}
                       interactionLocked={isShelfTransitioning}
                       showcase
+                      formatCoverSrc={formatSmallCoverSrc}
                     />
                   )}
                 </div>
               )}
-            </div>
+              </div>
+            )}
             {safeGithubUrl && !loading && (
               <footer className="mt-14 flex flex-wrap items-center justify-between gap-3 border-t border-[rgba(242,236,225,0.09)] pt-5 font-mono text-[10px] tracking-[0.06em] text-[#796d5e]">
                 <span>Static read-only showcase · Self-hosted vinyl archive</span>
@@ -1462,7 +1641,7 @@ export function ShowcaseApp() {
             <main className="min-h-full">
               <ShowcaseReleaseDetail
                 release={selectedRelease}
-                navReleases={filtered}
+                navReleases={activeTab === "dna" ? items : filtered}
                 transitionOrigin={transitionOrigin}
                 isClosing={overlayState === "closing"}
                 baseScrollRef={scrollContainerRef}
@@ -1474,12 +1653,16 @@ export function ShowcaseApp() {
                 onDiscFocusChange={setDiscFocused}
                 onSelectRelease={openRelease}
                 onFilterSeries={(name) => {
+                  activeTabRef.current = "shelf";
+                  setActiveTab("shelf");
                   requestCloseRelease();
                   setSeriesFilter(name);
                   setArtistFilter("ALL");
                   setGroupBy("none");
                 }}
                 onFilterArtist={(artist) => {
+                  activeTabRef.current = "shelf";
+                  setActiveTab("shelf");
                   requestCloseRelease();
                   setArtistFilter(artist);
                   setSeriesFilter("ALL");

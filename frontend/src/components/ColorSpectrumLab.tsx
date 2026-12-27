@@ -1,15 +1,24 @@
 import { ArrowRight, ChevronLeft, ChevronRight, Palette, Shuffle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CoverArt } from "./CoverArt";
-import { withCoverWidth } from "../lib/coverUrl";
 import { extractCleanArtists } from "../lib/format";
-import type { CoverPaletteInfo, CoverPaletteMap, ReleaseSummary } from "../types";
+import type { CoverPaletteInfo, CoverPaletteMap } from "../types";
+
+export interface ColorSpectrumItem {
+  release_id: number;
+  title: string;
+  artists: string[];
+  year?: number | null;
+  cover_image: string | null;
+  thumb?: string | null;
+}
 
 interface ColorSpectrumLabProps {
-  items: ReleaseSummary[];
+  items: ColorSpectrumItem[];
   palettes: CoverPaletteMap;
   paletteStatus: "loading" | "ready" | "error";
   onOpenRelease: (el: HTMLElement | null, releaseId: number) => void;
+  formatCoverSrc?: (url: string | null) => string | null;
 }
 
 type FaceMode = "color" | "cover";
@@ -22,7 +31,7 @@ interface HslColor {
 }
 
 interface SpectrumEntry {
-  item: ReleaseSummary;
+  item: ColorSpectrumItem;
   palette: CoverPaletteInfo | null;
   swatchHex: string;
   wheelHex: string;
@@ -423,7 +432,12 @@ export function ColorSpectrumLab({
   palettes,
   paletteStatus,
   onOpenRelease,
+  formatCoverSrc,
 }: ColorSpectrumLabProps) {
+  const resolveCoverSrc = useCallback(
+    (url: string | null) => (formatCoverSrc ? formatCoverSrc(url) : url),
+    [formatCoverSrc],
+  );
   const [faceMode, setFaceMode] = useState<FaceMode>("color");
   const [hueSource, setHueSource] = useState<HueSource>("accent");
   const [coverShuffleSeed, setCoverShuffleSeed] = useState(0);
@@ -1024,7 +1038,7 @@ export function ColorSpectrumLab({
       coverWheelCells.map((cell) => {
         const relId = cell.entry.item.release_id;
         const coverUrl = cell.entry.item.cover_image;
-        const thumbUrl = coverUrl ? withCoverWidth(coverUrl, 160) : null;
+        const thumbUrl = coverUrl ? resolveCoverSrc(coverUrl) : null;
         const canShowCover = Boolean(coverUrl && thumbUrl && !failedImages.has(coverUrl));
         return (
           <g key={`wcell-${relId}`}>
@@ -1064,7 +1078,7 @@ export function ColorSpectrumLab({
           </g>
         );
       }),
-    [coverWheelCells, failedImages, markImageFailed],
+    [coverWheelCells, failedImages, markImageFailed, resolveCoverSrc],
   );
 
   const clientToSvgPoint = useCallback(
@@ -1683,7 +1697,10 @@ export function ColorSpectrumLab({
                         {activeEntry.item.cover_image &&
                         !failedImages.has(activeEntry.item.cover_image) ? (
                           <image
-                            href={activeEntry.item.cover_image}
+                            href={
+                              resolveCoverSrc(activeEntry.item.cover_image) ??
+                              activeEntry.item.cover_image
+                            }
                             x={WHEEL_CENTER - innerHubR}
                             y={WHEEL_CENTER - innerHubR}
                             width={innerHubR * 2}
@@ -1819,7 +1836,7 @@ export function ColorSpectrumLab({
                       !failedImages.has(activeWheelCell.entry.item.cover_image) ? (
                         <image
                           href={
-                            withCoverWidth(activeWheelCell.entry.item.cover_image, 160) ??
+                            resolveCoverSrc(activeWheelCell.entry.item.cover_image) ??
                             activeWheelCell.entry.item.cover_image
                           }
                           x={activeWheelCell.cx - activeWheelCell.tileR}
@@ -1890,7 +1907,7 @@ export function ColorSpectrumLab({
               <div className="flex items-start gap-4">
                 <div className="h-28 w-28 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep">
                   <CoverArt
-                    src={activeEntry.item.cover_image}
+                    src={resolveCoverSrc(activeEntry.item.cover_image)}
                     title={activeEntry.item.title}
                     className="h-full w-full"
                     eager
@@ -2008,7 +2025,7 @@ export function ColorSpectrumLab({
               >
                 <div className="h-12 w-12 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep">
                   <CoverArt
-                    src={activeEntry.item.cover_image}
+                    src={resolveCoverSrc(activeEntry.item.cover_image)}
                     title={activeEntry.item.title}
                     className="h-full w-full"
                     eager

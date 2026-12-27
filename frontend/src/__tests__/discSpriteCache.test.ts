@@ -80,7 +80,7 @@ describe("discSpriteCache", () => {
     expect(a!.height).toBe(0);
   });
 
-  it("requests uncached textures, revokes temporary blob URLs, and uses ?w=160 for picture discs", async () => {
+  it("requests uncached textures, revokes temporary blob URLs, and loads pre-formatted coverSrc directly for picture discs", async () => {
     installMockCanvas();
     const texSpy = vi
       .spyOn(vinylTexture, "requestVinylDiscTextureUrl")
@@ -128,10 +128,19 @@ describe("discSpriteCache", () => {
         releaseId: 20,
         discIdx: 0,
         disc: PICTURE_DISC,
-        coverSrc: "/api/covers/20/image?v=123",
+        coverSrc: "/api/covers/20/image?v=123&w=160",
       });
       await new Promise((resolve) => setTimeout(resolve, 10));
       expect(loadedSrcs).toContain("/api/covers/20/image?v=123&w=160");
+
+      getDiscSprite({
+        releaseId: 21,
+        discIdx: 0,
+        disc: PICTURE_DISC,
+        coverSrc: "./covers/thumbs/21_w160.jpg?v=9",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(loadedSrcs).toContain("./covers/thumbs/21_w160.jpg?v=9");
     } finally {
       vi.stubGlobal("Image", origImage);
     }

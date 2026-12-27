@@ -2,10 +2,19 @@ from __future__ import annotations
 
 import colorsys
 import io
+import json
+import logging
 import math
+import os
+import tempfile
+from pathlib import Path
 from typing import Any
 
 from PIL import Image, UnidentifiedImageError
+
+logger = logging.getLogger(__name__)
+
+TRUE_PALETTES_CACHE_NAME = "true_palettes_cache.json"
 
 _MONOCHROME_PRIMARY = "#232b3c"
 _MONOCHROME_SECONDARY = "#151a25"
@@ -263,3 +272,53 @@ def extract_true_cover_colors(image_bytes: bytes) -> dict[str, Any] | None:
         "raw_accent": _visible_cluster_hex(accent_src),
         "is_monochrome": False,
     }
+
+
+def load_true_palettes_cache(path: Path) -> dict[str, dict[str, Any]]:
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    clean: dict[str, dict[str, Any]] = {}
+    for key, val in raw.items():
+        if (
+            isinstance(key, str)
+            and isinstance(val, dict)
+            and isinstance(val.get("raw_primary"), str)
+            and isinstance(val.get("raw_secondary"), str)
+            and isinstance(val.get("raw_accent"), str)
+        ):
+            clean[key] = {
+                "source_key": str(val.get("source_key") or ""),
+                "raw_primary": val["raw_primary"],
+                "raw_secondary": val["raw_secondary"],
+                "raw_accent": val["raw_accent"],
+                "is_monochrome": bool(val.get("is_monochrome", False)),
+            }
+    return clean
+
+
+def save_true_palettes_cache(path: Path, cache: dict[str, dict[str, Any]]) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=".true_palettes_",
+            suffix=".tmp",
+            dir=str(path.parent),
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(cache, fh, separators=(",", ":"), sort_keys=True)
+            os.replace(tmp_name, path)
+        except BaseException:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+    except OSError:
+        logger.debug("Could not persist true palettes cache at %s", path, exc_info=True)

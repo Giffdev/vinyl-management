@@ -1656,4 +1656,113 @@ describe("ShowcaseApp", () => {
     expect(screen.queryByRole("button", { name: /Save Edition/i })).not.toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("supports Shelf / Collector DNA tabs, #/dna & #/stats/dna deep links, static thumbnails, and price-free breakdowns", async () => {
+    const dnaData: ShowcaseCollectionData = {
+      ...MOCK_DATA,
+      items: [
+        {
+          ...MOCK_DATA.items[0],
+          cover_image: "./covers/301.jpg?v=1",
+          thumb: "./covers/301.jpg?v=1",
+          cover_thumb_512: "./covers/thumbs/301_w512.jpg?v=1",
+          cover_thumb_160: "./covers/thumbs/301_w160.jpg?v=1",
+          cover_palette: {
+            primary: "#5a3242",
+            secondary: "#211924",
+            accent: "#d6a054",
+            is_monochrome: false,
+            raw_primary: "#9b2c5a",
+            raw_secondary: "#2a1628",
+            raw_accent: "#f4a261",
+          },
+          edition: { edition_number: "0012", edition_total: 500 },
+        },
+        {
+          ...MOCK_DATA.items[1],
+          cover_image: "./covers/302.jpg?v=2",
+          thumb: "./covers/302.jpg?v=2",
+          cover_thumb_512: "./covers/thumbs/302_w512.jpg?v=2",
+          cover_thumb_160: "./covers/thumbs/302_w160.jpg?v=2",
+        },
+      ],
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => dnaData,
+    } as Response);
+
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+
+    // Shelf cards use cover_thumb_512
+    const shelfCard301 = container.querySelector('[data-release-card="301"] img');
+    expect(shelfCard301).toHaveAttribute("src", "./covers/thumbs/301_w512.jpg?v=1");
+
+    // Table rows use cover_thumb_160
+    await user.click(screen.getByRole("button", { name: "Table view" }));
+    const tableRow301 = container.querySelector('tr[data-release-card="301"] img');
+    expect(tableRow301).toHaveAttribute("src", "./covers/thumbs/301_w160.jpg?v=1");
+
+    // Switch to Collector DNA tab -> hash becomes #/dna, zero extra fetches
+    const primaryNav = screen.getByRole("navigation", { name: "Primary" });
+    const dnaTab = within(primaryNav).getByRole("button", { name: "Collector DNA" });
+    const shelfTab = within(primaryNav).getByRole("button", { name: "Shelf" });
+    expect(shelfTab).toHaveAttribute("aria-current", "page");
+
+    await user.click(dnaTab);
+    expect(window.location.hash).toBe("#/dna");
+    expect(dnaTab).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("heading", { name: "RGB Color Wheel" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Pressing Crate" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Pressing & Variant Breakdowns" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Vinyl Finish Mix")).toBeInTheDocument();
+    expect(screen.getByText("Disc Configurations")).toBeInTheDocument();
+    expect(screen.getByText("Collector Traits")).toBeInTheDocument();
+    expect(screen.getByText("Numbered")).toBeInTheDocument();
+    expect(screen.queryByText(/spend_usd|value_usd|\$\d/i)).not.toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Wheel hub image uses cover_thumb_160
+    const wheelImages = Array.from(container.querySelectorAll("svg image")).map((el) =>
+      el.getAttribute("href"),
+    );
+    expect(wheelImages.some((src) => src?.includes("./covers/thumbs/301_w160.jpg?v=1"))).toBe(true);
+
+    // Open release from Collector DNA -> Back returns to #/dna
+    await user.click(screen.getByRole("button", { name: /Open Record/i }));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Clair Obscur OST" }),
+    ).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/release/301");
+    await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("layout-overlay-scroll")).not.toBeInTheDocument(),
+    );
+    expect(window.location.hash).toBe("#/dna");
+    expect(dnaTab).toHaveAttribute("aria-current", "page");
+
+    // Clicking Franchise link inside release detail opened from #/dna switches back to Shelf (#/)
+    await user.click(screen.getByRole("button", { name: /Open Record/i }));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Clair Obscur OST" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Expedition 33/i }));
+    await waitFor(() => expect(window.location.hash).toBe("#/"));
+    expect(shelfTab).toHaveAttribute("aria-current", "page");
+
+    // Hash deep-link alias #/stats/dna activates Collector DNA tab
+    act(() => {
+      window.location.hash = "#/stats/dna";
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    expect(await screen.findByRole("heading", { name: "RGB Color Wheel" })).toBeInTheDocument();
+    expect(dnaTab).toHaveAttribute("aria-current", "page");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
+  });
 });

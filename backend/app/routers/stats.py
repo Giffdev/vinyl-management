@@ -1,10 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-import os
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -12,68 +9,25 @@ from fastapi import APIRouter, Query, Request
 
 from app.models import PortfolioStats
 from app.services.cover_service import CoverError, CoverFetchError, effective_cover_url
-from app.services.palette import extract_true_cover_colors
+from app.services.palette import (
+    TRUE_PALETTES_CACHE_NAME,
+    extract_true_cover_colors,
+    load_true_palettes_cache,
+    save_true_palettes_cache,
+)
 from app.services.valuation import compute_portfolio_stats
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/stats", tags=["stats"])
 
-_TRUE_PALETTES_CACHE_NAME = "true_palettes_cache.json"
+_TRUE_PALETTES_CACHE_NAME = TRUE_PALETTES_CACHE_NAME
+_load_true_palettes_cache = load_true_palettes_cache
+_save_true_palettes_cache = save_true_palettes_cache
 
 
 def _cache_path(request: Request) -> Path:
     return Path(request.app.state.settings.data_dir) / _TRUE_PALETTES_CACHE_NAME
-
-
-def _load_true_palettes_cache(path: Path) -> dict[str, dict[str, Any]]:
-    if not path.is_file():
-        return {}
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return {}
-    if not isinstance(raw, dict):
-        return {}
-    clean: dict[str, dict[str, Any]] = {}
-    for key, val in raw.items():
-        if (
-            isinstance(key, str)
-            and isinstance(val, dict)
-            and isinstance(val.get("raw_primary"), str)
-            and isinstance(val.get("raw_secondary"), str)
-            and isinstance(val.get("raw_accent"), str)
-        ):
-            clean[key] = {
-                "source_key": str(val.get("source_key") or ""),
-                "raw_primary": val["raw_primary"],
-                "raw_secondary": val["raw_secondary"],
-                "raw_accent": val["raw_accent"],
-                "is_monochrome": bool(val.get("is_monochrome", False)),
-            }
-    return clean
-
-
-def _save_true_palettes_cache(path: Path, cache: dict[str, dict[str, Any]]) -> None:
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(
-            prefix=".true_palettes_",
-            suffix=".tmp",
-            dir=str(path.parent),
-        )
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(cache, fh, separators=(",", ":"), sort_keys=True)
-            os.replace(tmp_name, path)
-        except BaseException:
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
-            raise
-    except OSError:
-        logger.debug("Could not persist true palettes cache at %s", path, exc_info=True)
 
 
 def _release_source_key(

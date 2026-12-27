@@ -17,6 +17,7 @@ import {
 import { ColorSpectrumLab } from "../components/ColorSpectrumLab";
 import { CoverArt } from "../components/CoverArt";
 import { PhysicsPressingCrate } from "../components/PhysicsPressingCrate";
+import { PressingBreakdownSection } from "../components/PressingBreakdownSection";
 import { api } from "../lib/api";
 import { withCoverWidth } from "../lib/coverUrl";
 import { formatPct, formatUsd } from "../lib/format";
@@ -53,25 +54,7 @@ const TOOLTIP_STYLE = {
   color: "#f2ece1",
 };
 
-const FINISH_ORDER = [
-  "Liquid-Filled",
-  "Picture Disc",
-  "Splatter",
-  "Marble / Swirl / Galaxy",
-  "Translucent / Clear",
-  "Solid Colored",
-  "Classic Black",
-] as const;
-
-const FINISH_COLORS: Record<string, string> = {
-  "Liquid-Filled": "#6eb5c0",
-  "Picture Disc": "#c49cd8",
-  Splatter: "#d98276",
-  "Marble / Swirl / Galaxy": "#9b89c4",
-  "Translucent / Clear": "#89b4c4",
-  "Solid Colored": "#d6a054",
-  "Classic Black": "#4a423a",
-};
+const formatDnaCoverSrc = (url: string | null) => withCoverWidth(url, 160);
 
 const RARITY_PREVIEW_LIMIT = 5;
 
@@ -297,23 +280,6 @@ export const StatsPage = memo(function StatsPage({
   const hasPressingBreakdown = Boolean(
     pressingBreakdown && pressingBreakdown.by_finish.length > 0,
   );
-  const orderedFinishes = pressingBreakdown
-    ? [...pressingBreakdown.by_finish].sort((a, b) => {
-        const ai = FINISH_ORDER.indexOf(a.label as (typeof FINISH_ORDER)[number]);
-        const bi = FINISH_ORDER.indexOf(b.label as (typeof FINISH_ORDER)[number]);
-        return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
-      })
-    : [];
-  const finishReleaseTotal = pressingBreakdown
-    ? pressingBreakdown.colored_count + pressingBreakdown.standard_black_count
-    : 0;
-  const coloredPct =
-    pressingBreakdown && finishReleaseTotal > 0
-      ? Math.round((pressingBreakdown.colored_count / finishReleaseTotal) * 100)
-      : 0;
-  const maxDiscConfigCount = pressingBreakdown
-    ? Math.max(1, ...pressingBreakdown.by_disc_config.map((b) => b.count))
-    : 1;
 
   return (
     <div className="space-y-5 pb-12 sm:space-y-8">
@@ -905,12 +871,14 @@ export const StatsPage = memo(function StatsPage({
                 palettes={palettes}
                 paletteStatus={paletteStatus === "ready" || paletteStatus === "error" ? paletteStatus : "loading"}
                 onOpenRelease={handleOpenLabRelease}
+                formatCoverSrc={formatDnaCoverSrc}
               />
 
               <PhysicsPressingCrate
                 items={items}
                 onOpenRelease={handleOpenLabRelease}
                 paused={overlayOpen}
+                formatCoverSrc={formatDnaCoverSrc}
               />
             </>
           )}
@@ -1052,131 +1020,7 @@ export const StatsPage = memo(function StatsPage({
 
           {/* Pressing & Variant Breakdowns */}
           {hasPressingBreakdown && pressingBreakdown ? (
-            <section className="space-y-6 border-t border-ink/[0.12] pt-6">
-              <div className="flex flex-wrap items-end justify-between gap-2">
-                <div>
-                  <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
-                    Pressing &amp; Variant Breakdowns
-                  </h2>
-                  <p className="mt-0.5 font-mono text-[11px] text-muted tabular-nums">
-                    {pressingBreakdown.total_discs.toLocaleString()} total discs ·{" "}
-                    {coloredPct}% colored ({pressingBreakdown.colored_count}/
-                    {finishReleaseTotal})
-                  </p>
-                </div>
-                <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim tabular-nums">
-                  {pressingBreakdown.standard_black_count} classic black
-                </span>
-              </div>
-
-              {/* Vinyl Finish Mix bar + legend */}
-              <div>
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <h3 className="font-serif text-base font-medium text-ink">
-                    Vinyl Finish Mix
-                  </h3>
-                  <span className="font-mono text-[10px] text-dim tabular-nums">
-                    {finishReleaseTotal} releases
-                  </span>
-                </div>
-                <div
-                  className="flex h-4 w-full overflow-hidden rounded-[2px] border border-ink/[0.12] bg-canvas-deep"
-                  role="img"
-                  aria-label="Vinyl finish mix bar"
-                >
-                  {orderedFinishes.map((bucket) => {
-                    const widthPct =
-                      finishReleaseTotal > 0
-                        ? (bucket.count / finishReleaseTotal) * 100
-                        : 0;
-                    const color = FINISH_COLORS[bucket.label] ?? "#4a423a";
-                    return (
-                      <div
-                        key={bucket.label}
-                        style={{ width: `${widthPct}%`, backgroundColor: color }}
-                        title={`${bucket.label}: ${bucket.count} (${bucket.pct.toFixed(1)}%)`}
-                        className="h-full border-r border-canvas/50 last:border-r-0"
-                      />
-                    );
-                  })}
-                </div>
-                <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
-                  {orderedFinishes.map((bucket) => {
-                    const color = FINISH_COLORS[bucket.label] ?? "#4a423a";
-                    return (
-                      <div
-                        key={bucket.label}
-                        className="flex items-center gap-1.5 text-xs text-ink/90"
-                      >
-                        <span
-                          className="h-2.5 w-2.5 shrink-0 rounded-[1px] ring-1 ring-ink/15"
-                          style={{ backgroundColor: color }}
-                          aria-hidden="true"
-                        />
-                        <span>{bucket.label}</span>
-                        <span className="font-mono text-[10px] text-muted tabular-nums">
-                          {bucket.count} ({bucket.pct.toFixed(1)}%)
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-                {/* Disc Configurations */}
-                {pressingBreakdown.by_disc_config.length > 0 && (
-                  <div>
-                    <h3 className="mb-3 font-serif text-base font-medium text-ink">
-                      Disc Configurations
-                    </h3>
-                    <div className="space-y-2.5">
-                      {pressingBreakdown.by_disc_config.map((bucket) => {
-                        const barPct = (bucket.count / maxDiscConfigCount) * 100;
-                        return (
-                          <div key={bucket.label} className="flex items-center gap-3">
-                            <span className="w-20 shrink-0 font-mono text-[11px] text-ink/90">
-                              {bucket.label}
-                            </span>
-                            <div className="h-2.5 flex-1 overflow-hidden rounded-[1px] bg-canvas-deep">
-                              <div
-                                className="h-full rounded-[1px] bg-accent"
-                                style={{ width: `${barPct}%` }}
-                              />
-                            </div>
-                            <span className="w-20 shrink-0 text-right font-mono text-[10px] text-muted tabular-nums">
-                              {bucket.count} ({bucket.pct.toFixed(0)}%)
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Collector Traits */}
-                {pressingBreakdown.by_edition_trait.length > 0 && (
-                  <div>
-                    <h3 className="mb-3 font-serif text-base font-medium text-ink">
-                      Collector Traits
-                    </h3>
-                    <div className="flex flex-wrap gap-2">
-                      {pressingBreakdown.by_edition_trait.map((trait) => (
-                        <div
-                          key={trait.label}
-                          className="flex items-center gap-2 rounded-[2px] border border-ink/[0.12] bg-canvas-deep/70 px-2.5 py-1 text-xs"
-                        >
-                          <span className="text-ink/90">{trait.label}</span>
-                          <span className="font-mono text-[10px] font-semibold text-accent tabular-nums">
-                            {trait.count}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </section>
+            <PressingBreakdownSection breakdown={pressingBreakdown} />
           ) : (
             <section className="border-t border-ink/[0.12] pt-6">
               <h3 className="mb-3 font-serif text-base font-medium text-ink">

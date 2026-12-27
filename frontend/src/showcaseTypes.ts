@@ -31,6 +31,8 @@ export interface ShowcaseRelease {
   formats: FormatInfo[];
   cover_image: string | null;
   thumb: string | null;
+  cover_thumb_512?: string | null;
+  cover_thumb_160?: string | null;
   cover_palette: CoverPaletteInfo | null;
   series: ShowcaseSeriesTag | null;
   pressing_override: PressingOverrideRecord | null;

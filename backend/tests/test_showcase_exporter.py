@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from app.config import Settings
 from app.db import VinylStore
 from app.main import create_app
+from app.services.cover_service import effective_cover_url
 from app.services.showcase_exporter import ShowcaseExporter, build_showcase_payload
 
 
@@ -430,3 +433,139 @@ def test_showcase_api_endpoints(tmp_path: Path) -> None:
     with TestClient(disabled_app) as client:
         assert client.get("/api/showcase/status").json()["enabled"] is False
         assert client.post("/api/showcase/export").status_code == 400
+
+
+def _make_jpeg_bytes(size: int, color: tuple[int, int, int]) -> bytes:
+    buf = io.BytesIO()
+    img = Image.new("RGB", (size, size), color=color)
+    img.save(buf, format="JPEG", quality=92)
+    return buf.getvalue()
+
+
+def test_showcase_true_palettes_and_thumbnails(tmp_path: Path) -> None:
+    store, covers_dir, dist_dir, export_dir = _seed_store(tmp_path)
+    data_dir = covers_dir.parent
+
+    # Replace 101.jpg with a real >600px red JPEG and add a second local override (202)
+    # without any row in cover_palettes or true_palettes_cache.json to test fallback extraction.
+    (covers_dir / "101.jpg").write_bytes(_make_jpeg_bytes(700, (220, 40, 60)))
+    (covers_dir / "202.jpg").write_bytes(_make_jpeg_bytes(640, (20, 140, 210)))
+    override_202 = store.upsert_cover_override(
+        202,
+        source="itunes",
+        source_url="https://example.invalid/hd-202.jpg",
+        local_filename="202.jpg",
+        content_type="image/jpeg",
+        width=640,
+        height=640,
+    )
+    override_101 = store.get_cover_override(101)
+    assert override_101 is not None
+    source_key_101, _ = effective_cover_url(
+        101,
+        "https://example.invalid/discogs-101.jpg",
+        override_101,
+    )
+    assert source_key_101 is not None
+
+    cache_path = data_dir / "true_palettes_cache.json"
+    cache_payload = {
+        "101": {
+            "source_key": source_key_101,
+            "raw_primary": "#cc2244",
+            "raw_secondary": "#221118",
+            "raw_accent": "#ff4466",
+            "is_monochrome": False,
+        }
+    }
+    cache_path.write_text(json.dumps(cache_payload), encoding="utf-8")
+    before_cache = cache_path.read_text(encoding="utf-8")
+
+    # Seed a stale thumbnail to verify pruning during export sync
+    stale_thumb_dir = export_dir / "covers" / "thumbs"
+    stale_thumb_dir.mkdir(parents=True)
+    (stale_thumb_dir / "stale_w160.jpg").write_bytes(b"stale-thumb")
+
+    payload, covers = build_showcase_payload(store, covers_dir=covers_dir, title="My Shelf")
+    # covers_to_sync must keep ONLY top-level cover filenames
+    assert sorted(covers.keys()) == ["101.jpg", "202.jpg"]
+    # build_showcase_payload must NOT mutate true_palettes_cache.json
+    assert cache_path.read_text(encoding="utf-8") == before_cache
+
+    by_id = {item["release_id"]: item for item in payload["items"]}
+    item_101 = by_id[101]
+    item_202 = by_id[202]
+
+    # 101 merges raw_* from cache while keeping ambient primary/secondary/accent intact
+    assert item_101["cover_palette"] == {
+        "primary": "#274e6c",
+        "secondary": "#1a2836",
+        "accent": "#d6a054",
+        "is_monochrome": False,
+        "raw_primary": "#cc2244",
+        "raw_secondary": "#221118",
+        "raw_accent": "#ff4466",
+    }
+    assert item_101["cover_image"].startswith("./covers/101.jpg?v=")
+    assert item_101["cover_thumb_512"].startswith("./covers/thumbs/101_w512.jpg?v=")
+    assert item_101["cover_thumb_160"].startswith("./covers/thumbs/101_w160.jpg?v=")
+
+    # 202 uses in-memory fallback extraction from real local JPEG bytes
+    assert item_202["cover_palette"] is not None
+    assert item_202["cover_palette"]["raw_primary"].startswith("#")
+    assert item_202["cover_palette"]["raw_accent"].startswith("#")
+    assert item_202["cover_palette"]["primary"] == item_202["cover_palette"]["raw_primary"]
+    assert item_202["cover_thumb_512"].startswith("./covers/thumbs/202_w512.jpg?v=")
+    assert item_202["cover_thumb_160"].startswith("./covers/thumbs/202_w160.jpg?v=")
+
+    # Mismatched source_key in cache must be ignored (falls back to live image extraction)
+    cache_payload["101"]["source_key"] = "/api/covers/101/image?v=stale"
+    cache_path.write_text(json.dumps(cache_payload), encoding="utf-8")
+    payload_stale, _ = build_showcase_payload(store, covers_dir=covers_dir, title="My Shelf")
+    stale_101 = next(i for i in payload_stale["items"] if i["release_id"] == 101)
+    assert stale_101["cover_palette"]["raw_primary"] != "#cc2244"
+    assert override_202["local_filename"] == "202.jpg"
+
+    # Full export syncs thumbnails and prunes stale thumbnail files
+    exporter = ShowcaseExporter(
+        store,
+        covers_dir=covers_dir,
+        dist_dir=dist_dir,
+        export_dir=export_dir,
+        title="My Shelf",
+    )
+    status = exporter.export_now()
+    assert status["cover_count"] == 2
+    assert status["last_error"] is None
+    assert (export_dir / "covers" / "thumbs" / "101_w160.jpg").is_file()
+    assert (export_dir / "covers" / "thumbs" / "101_w512.jpg").is_file()
+    assert (export_dir / "covers" / "thumbs" / "202_w160.jpg").is_file()
+    assert (export_dir / "covers" / "thumbs" / "202_w512.jpg").is_file()
+    assert not (export_dir / "covers" / "thumbs" / "stale_w160.jpg").exists()
+
+    # Zero forbidden keys leaked on enriched payload
+    forbidden_keys = {
+        "purchase",
+        "valuation",
+        "lowest_price",
+        "num_for_sale",
+        "price_updated_at",
+        "price_history",
+        "receipts",
+        "receipt_count",
+        "notes",
+        "notes_text",
+        "edition_note",
+        "rating",
+        "date_added",
+        "media_condition",
+        "sleeve_condition",
+        "folder_id",
+        "instance_id",
+        "community",
+        "wantlist",
+        "preorders",
+        "retailers",
+    }
+    for item in payload["items"]:
+        assert forbidden_keys.isdisjoint(item.keys())

@@ -8,9 +8,10 @@ import type { ReleaseSummary } from "../types";
 
 const cancelCleanupSpy = vi.fn();
 const scheduleCleanupSpy = vi.fn();
+const getDiscSpriteSpy = vi.fn((_req: unknown, _onReady?: unknown) => null);
 
 vi.mock("../lib/discSpriteCache", () => ({
-  getDiscSprite: () => null,
+  getDiscSprite: (req: unknown, onReady?: unknown) => getDiscSpriteSpy(req, onReady),
   buildDiscSpriteKey: (req: { releaseId: number; discIdx: number }) =>
     `${req.releaseId}-${req.discIdx}`,
   buildDiscFallbackKey: (disc: { finish: string; base: string }) =>
@@ -351,5 +352,70 @@ describe("PhysicsPressingCrate", () => {
     expect(card.style.pointerEvents).toBe("auto");
     expect(screen.getByRole("button", { name: "Close disc details" })).toBeInTheDocument();
     expect(rafQueue).toHaveLength(0);
+  });
+
+  it("applies formatCoverSrc to picture-disc sprite requests and the floating detail banner CoverArt", () => {
+    vi.spyOn(useAnimatedMount, "prefersReducedMotion").mockReturnValue(true);
+    getDiscSpriteSpy.mockClear();
+
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const mockCtx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      setTransform: vi.fn(),
+      createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+      fillRect: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      arc: vi.fn(),
+      stroke: vi.fn(),
+      fill: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      drawImage: vi.fn(),
+      setLineDash: vi.fn(),
+      fillText: vi.fn(),
+      clip: vi.fn(),
+      strokeStyle: "",
+      fillStyle: "",
+      lineWidth: 1,
+      lineCap: "butt",
+      font: "",
+      textAlign: "left",
+      textBaseline: "alphabetic",
+    } as unknown as CanvasRenderingContext2D;
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation((kind: string) =>
+      kind === "2d" ? mockCtx : origGetContext.call(document.createElement("canvas"), kind),
+    );
+
+    const items = [
+      {
+        ...makeRelease(42, "Picture Pressing", "Picture Disc"),
+        cover_image: "./covers/42.jpg?v=1",
+      },
+    ];
+    const formatCoverSrc = vi.fn((url: string | null) =>
+      url === "./covers/42.jpg?v=1" ? "./covers/thumbs/42_w160.jpg?v=1" : url,
+    );
+
+    render(
+      <PhysicsPressingCrate
+        items={items}
+        onOpenRelease={vi.fn()}
+        formatCoverSrc={formatCoverSrc}
+      />,
+    );
+
+    expect(formatCoverSrc).toHaveBeenCalledWith("./covers/42.jpg?v=1");
+    expect(getDiscSpriteSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        releaseId: 42,
+        coverSrc: "./covers/thumbs/42_w160.jpg?v=1",
+      }),
+      expect.any(Function),
+    );
+    const img = screen.getByRole("img", { name: "Picture Pressing" });
+    expect(img).toHaveAttribute("src", "./covers/thumbs/42_w160.jpg?v=1");
   });
 });
