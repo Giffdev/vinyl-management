@@ -70,6 +70,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
       - name: Extract image metadata
@@ -104,6 +107,8 @@ jobs:
             uvicorn app.main:app --host 127.0.0.1 --port 18000
           trap 'docker rm -f vinyl-ci || true' EXIT
           BASE_URL=http://127.0.0.1:18000 python3 tests/integration/test_container.py
+      - name: Run Day-0 Docker Compose & Browser E2E test
+        run: IMAGE_TAG=vinyl-management:ci python3 tests/integration/test_day0_e2e.py --mode compose
       - name: Log in to GitHub Container Registry
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         uses: docker/login-action@v3
