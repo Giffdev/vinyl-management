@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Camera,
   Check,
   ChevronDown,
   ChevronUp,
@@ -91,6 +92,8 @@ interface DraftInlineEdit {
 }
 
 const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
+const MAX_CAMERA_RAW_BYTES = 25 * 1024 * 1024;
+const CAMERA_MAX_DIM = 2200;
 const MAX_PDF_BYTES = 15 * 1024 * 1024;
 const MAX_BATCH_FILES = 20;
 const MAX_REQUEST_IMAGES = 3;
@@ -232,6 +235,101 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
+function estimateDataUrlBytes(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(",");
+  if (commaIdx === -1) return 0;
+  const b64 = dataUrl.slice(commaIdx + 1);
+  return Math.floor((b64.length * 3) / 4);
+}
+
+function ensureJpgExtension(filename: string): string {
+  const trimmed = filename.trim();
+  if (!trimmed) return "receipt-photo.jpg";
+  if (/\.jpe?g$/i.test(trimmed)) return trimmed;
+  const dotIdx = trimmed.lastIndexOf(".");
+  if (dotIdx > 0) return `${trimmed.slice(0, dotIdx)}.jpg`;
+  return `${trimmed}.jpg`;
+}
+
+function resizeDataUrlToJpeg(dataUrl: string, maxDim = CAMERA_MAX_DIM): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const srcW = img.naturalWidth || img.width;
+        const srcH = img.naturalHeight || img.height;
+        if (!srcW || !srcH) {
+          reject(new Error("Invalid image dimensions"));
+          return;
+        }
+        const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+        const dstW = Math.max(1, Math.round(srcW * scale));
+        const dstH = Math.max(1, Math.round(srcH * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = dstW;
+        canvas.height = dstH;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("Canvas 2D context unavailable"));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, dstW, dstH);
+        const out = canvas.toDataURL("image/jpeg", 0.86);
+        if (!out.startsWith("data:image/jpeg;base64,")) {
+          reject(new Error("JPEG encoding unavailable"));
+          return;
+        }
+        resolve(out);
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error("Failed to resize camera photo"));
+      }
+    };
+    img.onerror = () => reject(new Error("Could not decode image"));
+    img.src = dataUrl;
+  });
+}
+
+async function normalizeImageDataUrlForUpload(
+  file: File,
+  fallbackIndex: number,
+  fromCamera: boolean,
+): Promise<{ filename: string; dataUrl: string }> {
+  const defaultName = fromCamera ? "receipt-photo.jpg" : `receipt-${fallbackIndex}`;
+  const rawName = (file.name || "").trim() || defaultName;
+  if (isPdfFile(file)) {
+    let url = await readFileAsDataUrl(file);
+    if (!url.toLowerCase().startsWith("data:application/pdf;")) {
+      const commaIdx = url.indexOf(",");
+      if (commaIdx !== -1) {
+        url = `data:application/pdf;base64,${url.slice(commaIdx + 1)}`;
+      }
+    }
+    return { filename: rawName, dataUrl: url };
+  }
+
+  const rawUrl = await readFileAsDataUrl(file);
+  const needsResize = file.size > 2_500_000 || !ALLOWED_IMAGE_TYPES.has(file.type);
+  if (needsResize) {
+    try {
+      const resizedUrl = await resizeDataUrlToJpeg(rawUrl, CAMERA_MAX_DIM);
+      if (estimateDataUrlBytes(resizedUrl) > MAX_SCREENSHOT_BYTES) {
+        throw new Error("exceeds the 10 MB limit after resizing.");
+      }
+      return { filename: ensureJpgExtension(rawName), dataUrl: resizedUrl };
+    } catch (err) {
+      if (
+        ALLOWED_IMAGE_TYPES.has(file.type) &&
+        file.size <= MAX_SCREENSHOT_BYTES
+      ) {
+        return { filename: rawName, dataUrl: rawUrl };
+      }
+      throw err instanceof Error ? err : new Error("Could not process camera image.");
+    }
+  }
+
+  return { filename: rawName, dataUrl: rawUrl };
+}
+
 function chunkUploadImages(
   images: Array<{ filename: string; image_data_url: string }>,
 ): Array<Array<{ filename: string; image_data_url: string }>> {
@@ -277,6 +375,7 @@ export function ReceiptScannerPanel({
   onPrepareTransition,
 }: ReceiptScannerPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const prevConfidenceRef = useRef<Map<number, TriageConfidence>>(new Map());
   const prevDraftUpdatedRef = useRef<Map<number, string>>(new Map());
   const highlightTimerRef = useRef<number | null>(null);
@@ -607,8 +706,9 @@ export function ReceiptScannerPanel({
   };
 
   const handleScanFiles = useCallback(
-    async (fileList: File[]) => {
+    async (fileList: File[], options?: { fromCamera?: boolean }) => {
       if (!llmConfigured || uploading || fileList.length === 0) return;
+      const fromCamera = Boolean(options?.fromCamera);
       const errors: string[] = [];
       let queue = fileList;
       if (queue.length > MAX_BATCH_FILES) {
@@ -618,15 +718,23 @@ export function ReceiptScannerPanel({
 
       const validFiles: File[] = [];
       for (const file of queue) {
-        const label = file.name || "receipt";
-        if (!isAllowedReceiptFile(file)) {
+        const label = file.name || (fromCamera ? "receipt-photo.jpg" : "receipt");
+        const allowed = fromCamera
+          ? file.type.startsWith("image/") || isAllowedReceiptFile(file)
+          : isAllowedReceiptFile(file);
+        if (!allowed) {
           errors.push(`${label}: unsupported format (use PNG, JPEG, WebP, or PDF).`);
           continue;
         }
         const pdf = isPdfFile(file);
-        const maxBytes = pdf ? MAX_PDF_BYTES : MAX_SCREENSHOT_BYTES;
+        const maxBytes = pdf
+          ? MAX_PDF_BYTES
+          : fromCamera
+            ? MAX_CAMERA_RAW_BYTES
+            : MAX_SCREENSHOT_BYTES;
         if (file.size > maxBytes) {
-          errors.push(`${label}: exceeds the ${pdf ? "15" : "10"} MB limit.`);
+          const limitMb = pdf ? "15" : fromCamera ? "25" : "10";
+          errors.push(`${label}: exceeds the ${limitMb} MB limit.`);
           continue;
         }
         validFiles.push(file);
@@ -637,6 +745,9 @@ export function ReceiptScannerPanel({
         if (fileInputRef.current) {
           fileInputRef.current.value = "";
         }
+        if (cameraInputRef.current) {
+          cameraInputRef.current.value = "";
+        }
         return;
       }
 
@@ -646,32 +757,28 @@ export function ReceiptScannerPanel({
         const encoded: Array<{ filename: string; image_data_url: string }> = [];
         for (let i = 0; i < validFiles.length; i += 1) {
           const file = validFiles[i];
-          const label = file.name || `receipt-${i + 1}`;
+          const label = file.name || (fromCamera ? "receipt-photo.jpg" : `receipt-${i + 1}`);
           try {
-            let url = await readFileAsDataUrl(file);
-            if (isPdfFile(file) && !url.toLowerCase().startsWith("data:application/pdf;")) {
-              const commaIdx = url.indexOf(",");
-              if (commaIdx !== -1) {
-                url = `data:application/pdf;base64,${url.slice(commaIdx + 1)}`;
-              }
-            }
-            encoded.push({ filename: label, image_data_url: url });
+            const normalized = await normalizeImageDataUrlForUpload(file, i + 1, fromCamera);
+            encoded.push({ filename: normalized.filename, image_data_url: normalized.dataUrl });
           } catch (err) {
             errors.push(`${label}: ${err instanceof Error ? err.message : "Could not read file"}`);
           }
         }
 
-        const chunks = chunkUploadImages(encoded);
-        for (const chunk of chunks) {
-          try {
-            const nextState = await api.enqueueTriageScreenshots(chunk, scanScope);
-            if (isValidQueueResponse(nextState)) {
-              onQueueStateChange(nextState);
+        if (encoded.length > 0) {
+          const chunks = chunkUploadImages(encoded);
+          for (const chunk of chunks) {
+            try {
+              const nextState = await api.enqueueTriageScreenshots(chunk, scanScope);
+              if (isValidQueueResponse(nextState)) {
+                onQueueStateChange(nextState);
+              }
+            } catch (err) {
+              errors.push(
+                err instanceof Error ? err.message : "Failed to enqueue screenshots for scanning",
+              );
             }
-          } catch (err) {
-            errors.push(
-              err instanceof Error ? err.message : "Failed to enqueue screenshots for scanning",
-            );
           }
         }
 
@@ -684,6 +791,9 @@ export function ReceiptScannerPanel({
         }
         if (fileInputRef.current) {
           fileInputRef.current.value = "";
+        }
+        if (cameraInputRef.current) {
+          cameraInputRef.current.value = "";
         }
       }
     },
@@ -1610,7 +1720,7 @@ export function ReceiptScannerPanel({
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -1621,6 +1731,18 @@ export function ReceiptScannerPanel({
                   onChange={(e) => {
                     const files = Array.from(e.target.files ?? []);
                     if (files.length > 0) void handleScanFiles(files);
+                  }}
+                />
+                <input
+                  ref={cameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  aria-label="Capture receipt photo with camera"
+                  className="hidden"
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? []);
+                    if (files.length > 0) void handleScanFiles(files, { fromCamera: true });
                   }}
                 />
                 <button
@@ -1640,6 +1762,15 @@ export function ReceiptScannerPanel({
                       Upload Screenshots / PDFs
                     </>
                   )}
+                </button>
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => cameraInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-accent/45 bg-canvas-deep px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-accent transition hover:bg-accent/15 disabled:opacity-50"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  Open Camera
                 </button>
                 {hasQueueContent && (
                   <button

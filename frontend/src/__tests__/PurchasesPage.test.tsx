@@ -1777,4 +1777,53 @@ describe("PurchasesPage", () => {
       });
     });
   });
+
+  it("renders Open Camera capture button and enqueues captured receipt photos", async () => {
+    let enqueueBody: { images?: Array<{ filename: string; image_data_url: string }>; scope?: string } | null =
+      null;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/purchases/triage/queue" && (!init?.method || init.method === "GET")) {
+        return new Response(JSON.stringify(emptyQueueResponse()), { status: 200 });
+      }
+      if (url === "/api/purchases/triage/queue" && init?.method === "POST") {
+        enqueueBody = JSON.parse(String(init.body ?? "{}"));
+        return new Response(JSON.stringify(emptyQueueResponse()), { status: 202 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    render(
+      <PurchasesPage
+        inbox={[]}
+        preorders={[]}
+        unassigned={[]}
+        releases={RELEASES}
+        retailers={["Xianyu"]}
+        onRefresh={vi.fn()}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    const cameraBtn = await screen.findByRole("button", { name: "Open Camera" });
+    expect(cameraBtn).toBeInTheDocument();
+
+    const cameraInput = screen.getByLabelText("Capture receipt photo with camera") as HTMLInputElement;
+    expect(cameraInput).toHaveAttribute("accept", "image/*");
+    expect(cameraInput).toHaveAttribute("capture", "environment");
+
+    const photo = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], "camera-receipt.jpg", {
+      type: "image/jpeg",
+    });
+    await user.upload(cameraInput, photo);
+
+    await waitFor(() => {
+      expect(enqueueBody?.scope).toBe("missing_receipts");
+      expect(enqueueBody?.images).toHaveLength(1);
+      expect(enqueueBody?.images?.[0]?.filename).toBe("camera-receipt.jpg");
+      expect(enqueueBody?.images?.[0]?.image_data_url).toMatch(/^data:image\/jpeg;base64,/);
+    });
+  });
 });
