@@ -839,4 +839,194 @@ describe("CollectionPage", () => {
     const tableRow = screen.getByText("Tracked Numbered LP").closest("tr")!;
     expect(tableRow.querySelector("[data-edition-badge]")).toHaveTextContent("#1311 / 2000");
   });
+
+  it("renders Day-0 onboarding checklist when collection is empty and token is missing", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/showcase/status") {
+        return new Response(
+          JSON.stringify({
+            enabled: false,
+            bundle_synced: false,
+            record_count: 0,
+            cover_count: 0,
+            last_exported_at: null,
+            last_error: null,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const user = userEvent.setup();
+      const onTriggerSync = vi.fn();
+      const onOpenSettings = vi.fn();
+
+      render(
+        <CollectionPage
+          items={[]}
+          facets={FACETS}
+          stats={null}
+          inboxCount={0}
+          loading={false}
+          syncStatus={{
+            progress: {
+              running: false,
+              job_type: null,
+              phase: null,
+              current: 0,
+              total: 0,
+              started_at: null,
+              message: "",
+            },
+            last_run: null,
+            discogs_configured: false,
+            discogs_username: "",
+            scheduler_active: false,
+            timezone: "UTC",
+            settings: {
+              price_floor_usd: 1,
+              fx_rates: { USD: 1 },
+              daily_sync_hour: 4,
+              daily_sync_minute: 0,
+              price_refresh_mode: "daily",
+              price_refresh_weekday: 0,
+              rolling_batch_size: 25,
+              scheduler_enabled: true,
+              wantlist_monitor_enabled: true,
+              wantlist_high_interval_minutes: 5,
+              wantlist_normal_interval_minutes: 30,
+              wantlist_drop_pct_threshold: 15,
+              wantlist_alert_cooldown_hours: 24,
+            },
+          }}
+          onTriggerSync={onTriggerSync}
+          onOpenSettings={onOpenSettings}
+          onSelectRelease={vi.fn()}
+          onOpenInbox={vi.fn()}
+        />,
+      );
+
+      expect(screen.getByTestId("first-run-onboarding")).toBeInTheDocument();
+      expect(screen.getByText("Welcome to Vinyl Archive")).toBeInTheDocument();
+      expect(screen.queryByText("No matching pressings")).not.toBeInTheDocument();
+      expect(screen.getByText(/DISCOGS_TOKEN=<your-token>/i)).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /discogs\.com\/settings\/developers/i })).toHaveAttribute(
+        "href",
+        "https://www.discogs.com/settings/developers",
+      );
+      expect(screen.getByRole("button", { name: "Full Sync + Prices" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Light Sync" })).toBeDisabled();
+      expect(screen.getByText(/SHOWCASE_EXPORT_DIR=\/data\/showcase-site/i)).toBeInTheDocument();
+      expect(screen.getByText(/docker compose --profile showcase up -d/i)).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Open Settings" }));
+      expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows connected state and triggers full sync when collection is empty and token is configured", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/showcase/status") {
+        return new Response(
+          JSON.stringify({
+            enabled: true,
+            bundle_synced: true,
+            record_count: 0,
+            cover_count: 0,
+            last_exported_at: null,
+            last_error: null,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const user = userEvent.setup();
+      const onTriggerSync = vi.fn();
+
+      render(
+        <CollectionPage
+          items={[]}
+          facets={FACETS}
+          stats={null}
+          inboxCount={0}
+          loading={false}
+          syncStatus={{
+            progress: {
+              running: false,
+              job_type: null,
+              phase: null,
+              current: 0,
+              total: 0,
+              started_at: null,
+              message: "",
+            },
+            last_run: null,
+            discogs_configured: true,
+            discogs_username: "demo_collector",
+            scheduler_active: true,
+            timezone: "UTC",
+            settings: {
+              price_floor_usd: 1,
+              fx_rates: { USD: 1 },
+              daily_sync_hour: 4,
+              daily_sync_minute: 0,
+              price_refresh_mode: "daily",
+              price_refresh_weekday: 0,
+              rolling_batch_size: 25,
+              scheduler_enabled: true,
+              wantlist_monitor_enabled: true,
+              wantlist_high_interval_minutes: 5,
+              wantlist_normal_interval_minutes: 30,
+              wantlist_drop_pct_threshold: 15,
+              wantlist_alert_cooldown_hours: 24,
+            },
+          }}
+          onTriggerSync={onTriggerSync}
+          onSelectRelease={vi.fn()}
+          onOpenInbox={vi.fn()}
+        />,
+      );
+
+      expect(screen.getByText(/Connected · demo_collector/i)).toBeInTheDocument();
+      expect(await screen.findByText("Export Enabled")).toBeInTheDocument();
+
+      const fullSyncBtn = screen.getByRole("button", { name: "Full Sync + Prices" });
+      expect(fullSyncBtn).toBeEnabled();
+      await user.click(fullSyncBtn);
+      expect(onTriggerSync).toHaveBeenCalledWith("full");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps 'No matching pressings' empty state when collection has records but filters match none", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <CollectionPage
+        items={SAMPLE_ITEMS}
+        facets={FACETS}
+        stats={null}
+        inboxCount={0}
+        loading={false}
+        onSelectRelease={vi.fn()}
+        onOpenInbox={vi.fn()}
+      />,
+    );
+
+    await user.type(screen.getByPlaceholderText(/Search title/i), "definitely-no-match-zzz");
+    expect(screen.getByText("No matching pressings")).toBeInTheDocument();
+    expect(screen.queryByTestId("first-run-onboarding")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Reset filters" }));
+    expect(screen.getByText("The Odyssey OST")).toBeInTheDocument();
+  });
 });

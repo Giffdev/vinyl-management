@@ -10,6 +10,7 @@ import type {
   PriceRefreshMode,
   SyncRunRecord,
   SyncStatus,
+  TriageStatusResponse,
 } from "../types";
 
 interface SettingsPageProps {
@@ -45,6 +46,7 @@ export function SettingsPage({
   const [error, setError] = useState<string | null>(null);
   const [showcaseStatus, setShowcaseStatus] = useState<ShowcaseStatusResponse | null>(null);
   const [exportingShowcase, setExportingShowcase] = useState(false);
+  const [triageStatus, setTriageStatus] = useState<TriageStatusResponse | null>(null);
   const [previewStatus, setPreviewStatus] = useState<PreviewStatusResponse | null>(null);
   const [startingPreviewScan, setStartingPreviewScan] = useState(false);
   const [previewNotice, setPreviewNotice] = useState<string | null>(null);
@@ -95,6 +97,14 @@ export function SettingsPage({
       .getPreviewStatus()
       .then((res) => {
         if (active) setPreviewStatus(res);
+      })
+      .catch(() => {
+        // Ignore if unavailable in older mock environments
+      });
+    api
+      .getTriageStatus()
+      .then((res) => {
+        if (active) setTriageStatus(res);
       })
       .catch(() => {
         // Ignore if unavailable in older mock environments
@@ -261,6 +271,98 @@ export function SettingsPage({
             </div>
           </div>
         )}
+      </section>
+
+      {/* Keyless Core vs. Optional AI */}
+      <section
+        data-testid="keyless-vs-ai-panel"
+        className="border-b border-ink/[0.12] pb-5 sm:pb-7"
+      >
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
+              Keyless Core vs. Optional AI
+            </h2>
+            <p className="mt-1 text-xs text-muted">
+              Every core listening-room feature runs with only a Discogs token — LLM keys are strictly opt-in.
+            </p>
+          </div>
+          {triageStatus?.llm_configured ? (
+            <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-gain/35 bg-gain/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.05em] text-gain">
+              <Check className="h-3 w-3" />
+              Configured ({triageStatus.llm_model})
+            </span>
+          ) : (
+            <span className="inline-flex items-center rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.05em] text-muted">
+              Optional — Not Configured
+            </span>
+          )}
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          <div className="rounded-[2px] border border-gain/25 bg-surface/45 px-4 py-3.5">
+            <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-gain">
+              Included with Discogs Token Only (Zero AI Keys)
+            </p>
+            <ul className="mt-2.5 space-y-1.5 text-xs text-ink/90">
+              <li className="flex items-start gap-2">
+                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gain" />
+                <span>Collection sync &amp; walnut shelves</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gain" />
+                <span>Gatefold vinyl physics &amp; pressing overrides</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gain" />
+                <span>Numbered editions tracking</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gain" />
+                <span>Deterministic HD cover search (iTunes, Deezer, Discogs Master)</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gain" />
+                <span>Apple Music 30s/90s track previews</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gain" />
+                <span>Wantlist price monitor &amp; restock alerts</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gain" />
+                <span>Manual ledger &amp; direct receipt archiving</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gain" />
+                <span>Zero-API static showcase export</span>
+              </li>
+            </ul>
+          </div>
+          <div className="rounded-[2px] border border-ink/[0.12] bg-surface/45 px-4 py-3.5">
+            <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-accent">
+              Optional AI Add-ons (LLM_API_KEY)
+            </p>
+            <ul className="mt-2.5 space-y-1.5 text-xs text-ink/90">
+              <li className="flex items-start gap-2">
+                <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+                <span>AI Receipt Intake &amp; Pre-order OCR</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+                <span>AI Franchise Auto-Tagging</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+                <span>AI Preview Fallback</span>
+              </li>
+            </ul>
+            <p className="mt-3 border-t border-ink/[0.08] pt-2.5 font-mono text-[10px] leading-relaxed text-dim">
+              Supports OpenRouter, any OpenAI-compatible API, or local Ollama via{" "}
+              <span className="text-muted">LLM_BASE_URL</span> &amp;{" "}
+              <span className="text-muted">LLM_MODEL</span>.
+            </p>
+          </div>
+        </div>
       </section>
 
       {/* Settings Form */}

@@ -132,25 +132,39 @@ flowchart LR
 
 ---
 
+## Keyless Core vs. Optional AI Add-ons
+
+A **Discogs Personal Access Token** is the only credential required to run Vinyl Archive. No LLM or AI API key is needed for core shelves, covers, audio previews, wantlist alerts, or the public static showcase.
+
+| Tier | Features | Credentials |
+| :--- | :--- | :--- |
+| **Core (Keyless — zero AI keys)** | Collection sync & walnut shelves · Gatefold vinyl physics & pressing overrides · Numbered editions tracking · Deterministic HD cover search (iTunes, Deezer, Discogs Master) · Apple Music 30s/90s track previews · Wantlist price monitor & restock alerts · Manual ledger & direct receipt archiving · Zero-API static showcase export | `DISCOGS_TOKEN` only |
+| **Optional AI Add-ons** | AI receipt intake & pre-order OCR · AI franchise auto-tagging · AI preview fallback | `LLM_API_KEY` (OpenRouter, any OpenAI-compatible endpoint, or local Ollama via `LLM_BASE_URL` & `LLM_MODEL`) |
+
+---
+
 ## Configuration
 
-All secrets and paths are supplied at runtime via environment variables or mounted `.env` files. See [.env.example](.env.example).
+All secrets and paths are supplied at runtime via environment variables or optional read-only mounted `.env` files. See [.env.example](.env.example).
 
 | Variable | Description | Default |
 | :--- | :--- | :--- |
-| `DISCOGS_TOKEN` | Discogs Personal Access Token | — |
-| `DISCOGS_ENV_FILE` | Path to read-only `.env` file providing `DISCOGS_TOKEN` | — |
+| `DISCOGS_TOKEN` | Discogs Personal Access Token (recommended for quickstart) | — |
+| `DISCOGS_ENV_FILE` | Optional path to read-only `.env` file providing `DISCOGS_TOKEN` | — |
 | `DISCOGS_USERNAME` | Optional Discogs username (auto-discovered via `/oauth/identity` if omitted) | auto |
 | `DISCOGS_API_BASE` | Optional Discogs API base URL (override for testing) | `https://api.discogs.com` |
 | `DATA_DIR` | Directory holding `vinyl.db`, cached `covers/`, `receipts/`, and optional showcase export | `./data` |
+| `DATA_HOST_DIR` | Host directory bind-mounted to `/data` in Docker Compose | `./data` |
 | `LEGACY_VINYL_DIR` | Optional read-only path to legacy JSON/JSONL files for one-time auto-import | — |
 | `IMAGE_TAG` | Container image reference | `ghcr.io/wiiasd/vinyl-management:latest` |
 | `PORT` | Host port mapped to container port `8000` | `7577` |
 | `TZ` | Timezone for scheduled syncs | `UTC` |
 | `ENABLE_SCHEDULER` | Enable background daily sync scheduler | `true` |
-| `SHOWCASE_EXPORT_DIR` | Enable automatic zero-API static showcase export to this directory (e.g. `/data/showcase-site`) | disabled |
+| `SHOWCASE_EXPORT_DIR` | Enable automatic zero-API static showcase export (e.g. `/data/showcase-site`) | disabled |
+| `SHOWCASE_PORT` | Host port mapped to the optional `vinyl-showcase` Nginx sidecar | `7578` |
 | `SHOWCASE_TITLE` | Heading title shown in the static public showcase | `Vinyl Archive` |
 | `SHOWCASE_GITHUB_URL` | Optional `https://` GitHub repository or profile link shown in the static showcase header/footer | — |
+| `SHOWCASE_PUBLIC_URL` | Optional canonical public `https://` URL for static showcase share cards | — |
 | `SHOWCASE_DIST_DIR` | Built static showcase template directory inside the container | `/app/showcase-dist` |
 | `VINYL_AUTH_ENV_FILE` | Optional `.env` file supplying `VINYL_AUTH_*` values | — |
 | `VINYL_AUTH_USERNAME` | Username for optional session login | `admin` |
@@ -164,36 +178,34 @@ All secrets and paths are supplied at runtime via environment variables or mount
 | `VINYL_READ_ONLY` | Block all state-mutating API endpoints with HTTP `403` | `false` |
 | `VINYL_CSRF_TRUSTED_ORIGINS` | Comma-separated extra trusted origins for CSRF checks | — |
 | `LLM_ENV_FILE` | Optional `.env` file providing `LLM_API_KEY` or `OPENROUTER_API_KEY` | — |
-| `LLM_API_KEY` | API key for OpenAI-compatible LLM provider (falls back to `OPENROUTER_API_KEY`) | — |
-| `LLM_BASE_URL` | API base URL (falls back to `OPENROUTER_API_URL`) | `https://openrouter.ai/api/v1` |
-| `LLM_MODEL` | Vision-capable model ID for receipt intake & franchise tagging | `google/gemini-2.5-flash-lite` |
+| `LLM_API_KEY` | Optional API key for OpenRouter, OpenAI-compatible API, or local Ollama (falls back to `OPENROUTER_API_KEY`) | — |
+| `LLM_BASE_URL` | Optional OpenAI-compatible API base URL (e.g. `http://host.docker.internal:11434/v1` for Ollama) | `https://openrouter.ai/api/v1` |
+| `LLM_MODEL` | Optional model ID for AI receipt intake, franchise tagging & preview fallback | `google/gemini-2.5-flash-lite` |
 | `LLM_TIMEOUT_SECONDS` | Request timeout in seconds for LLM API calls | `45` |
 
 ---
 
 ## Deployment
 
-### Docker Compose
-```bash
-cp .env.example .env
-# Edit .env with DATA_HOST_DIR, DISCOGS_ENV_PATH, and TZ
-docker compose up -d
-```
+### 5-Minute Quickstart (Docker Compose)
 
-To publish the zero-API static showcase alongside your private dashboard, set `SHOWCASE_EXPORT_DIR=/data/showcase-site` (and optionally `SHOWCASE_GITHUB_URL`) on `vinyl-dashboard`, and add a minimal read-only `nginx:alpine` sidecar mounting only the exported `showcase-site` directory `:ro`:
+1. Copy the example environment file:
+   ```bash
+   cp .env.example .env
+   ```
+2. Set `DISCOGS_TOKEN` in `.env` (generate a Personal Access Token at [discogs.com/settings/developers](https://www.discogs.com/settings/developers)).
+3. Start the dashboard:
+   ```bash
+   docker compose up -d
+   ```
+   Open `http://localhost:7577` and follow the Day-0 Getting Started checklist to run your first sync.
+4. *(Optional)* Publish the **zero-API static showcase** alongside your dashboard: uncomment `SHOWCASE_EXPORT_DIR=/data/showcase-site` in `.env`, then run:
+   ```bash
+   docker compose --profile showcase up -d
+   ```
+   Open `http://localhost:7578`. The `vinyl-showcase` sidecar (`nginx:alpine`) mounts only `${DATA_HOST_DIR}/showcase-site` read-only — with zero database, secrets, or API access.
 
-```yaml
-  vinyl-showcase:
-    image: nginx:alpine
-    container_name: vinyl-showcase
-    restart: unless-stopped
-    security_opt:
-      - "no-new-privileges:true"
-    ports:
-      - "7578:80"
-    volumes:
-      - ./data/showcase-site:/usr/share/nginx/html:ro
-```
+> Prefer mounted read-only secret files (`DISCOGS_ENV_FILE`, `LLM_ENV_FILE`, `VINYL_AUTH_ENV_FILE`) over inline `.env` values? Create the host files first, then uncomment the matching lines in both `.env` and `docker-compose.yml`.
 
 ---
 

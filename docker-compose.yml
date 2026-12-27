@@ -3,19 +3,46 @@ services:
     image: ${IMAGE_TAG:-ghcr.io/wiiasd/vinyl-management:latest}
     container_name: ${CONTAINER_NAME:-vinyl-dashboard}
     restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     ports:
       - "${PORT:-7577}:8000"
     environment:
-      - DISCOGS_ENV_FILE=/run/secrets/discogs.env
+      - DISCOGS_TOKEN=${DISCOGS_TOKEN:-}
       - DISCOGS_USERNAME=${DISCOGS_USERNAME:-}
       - DATA_DIR=/data
       - TZ=${TZ:-UTC}
       - ENABLE_SCHEDULER=${ENABLE_SCHEDULER:-true}
       - VINYL_READ_ONLY=${VINYL_READ_ONLY:-false}
       - VINYL_CSRF_TRUSTED_ORIGINS=${VINYL_CSRF_TRUSTED_ORIGINS:-}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - LLM_BASE_URL=${LLM_BASE_URL:-https://openrouter.ai/api/v1}
       - LLM_MODEL=${LLM_MODEL:-google/gemini-2.5-flash-lite}
+      - SHOWCASE_EXPORT_DIR=${SHOWCASE_EXPORT_DIR:-}
+      - SHOWCASE_TITLE=${SHOWCASE_TITLE:-Vinyl Archive}
+      - SHOWCASE_GITHUB_URL=${SHOWCASE_GITHUB_URL:-}
+      - SHOWCASE_PUBLIC_URL=${SHOWCASE_PUBLIC_URL:-}
+      # Optional: uncomment if mounting read-only secret files instead of inline env vars:
+      # - DISCOGS_ENV_FILE=/run/secrets/discogs.env
+      # - LLM_ENV_FILE=/run/secrets/llm.env
+      # - VINYL_AUTH_ENV_FILE=/run/secrets/vinyl-auth.env
     volumes:
       - ${DATA_HOST_DIR:-./data}:/data
-      - ${DISCOGS_ENV_PATH:-./discogs.env}:/run/secrets/discogs.env:ro
+      # Optional: uncomment after creating the matching host files (never mount a missing path):
+      # - ./discogs.env:/run/secrets/discogs.env:ro
+      # - ./llm.env:/run/secrets/llm.env:ro
+      # - ./vinyl-auth.env:/run/secrets/vinyl-auth.env:ro
+
+  vinyl-showcase:
+    image: nginx:alpine
+    container_name: ${SHOWCASE_CONTAINER_NAME:-vinyl-showcase}
+    profiles: ["showcase"]
+    restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    ports:
+      - "${SHOWCASE_PORT:-7578}:80"
+    volumes:
+      - ${DATA_HOST_DIR:-./data}/showcase-site:/usr/share/nginx/html:ro

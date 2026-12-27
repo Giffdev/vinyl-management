@@ -3,13 +3,17 @@ import {
   ArrowDownWideNarrow,
   ArrowLeft,
   ArrowUpNarrowWide,
+  Check,
   ChevronDown,
   ChevronRight,
+  ExternalLink,
   Grid3x3,
   ImagePlus,
   Layers,
   List,
+  RefreshCw,
   Search,
+  Settings,
   Shuffle,
   SlidersHorizontal,
   Sparkles,
@@ -48,6 +52,8 @@ import {
   cancelPendingReleaseReveal,
   findVisibleReleaseOrigin,
 } from "../lib/transitionOrigin";
+import { api } from "../lib/api";
+import type { ShowcaseStatusResponse } from "../showcaseTypes";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type {
@@ -57,10 +63,12 @@ import type {
   CollectionPurchaseFilter,
   CollectionSortKey,
   CollectionViewState,
+  JobType,
   PortfolioStats,
   ReleaseSummary,
   ReleaseTransitionOrigin,
   SeriesMediaType,
+  SyncStatus,
 } from "../types";
 
 export const DEFAULT_COLLECTION_VIEW_STATE: CollectionViewState = {
@@ -89,6 +97,10 @@ interface CollectionPageProps {
   stats: PortfolioStats | null;
   inboxCount: number;
   loading: boolean;
+  syncStatus?: SyncStatus | null;
+  readOnly?: boolean;
+  onTriggerSync?: (jobType: JobType) => void;
+  onOpenSettings?: () => void;
   viewState?: CollectionViewState;
   onViewStateChange?: (updater: (prev: CollectionViewState) => CollectionViewState) => void;
   onVisibleOrderChange?: (releaseIds: number[]) => void;
@@ -144,6 +156,10 @@ export function CollectionPage({
   facets,
   inboxCount,
   loading,
+  syncStatus = null,
+  readOnly = false,
+  onTriggerSync,
+  onOpenSettings,
   viewState: controlledViewState,
   onViewStateChange,
   onVisibleOrderChange,
@@ -238,6 +254,7 @@ export function CollectionPage({
   const [coverAuditOpen, setCoverAuditOpen] = useState(false);
   const [seriesModalOpen, setSeriesModalOpen] = useState(false);
   const [seriesModalFocus, setSeriesModalFocus] = useState<string | null>(null);
+  const [showcaseStatus, setShowcaseStatus] = useState<ShowcaseStatusResponse | null>(null);
   const [tableSwitchDir, setTableSwitchDir] = useState<"left" | "right" | "none">("none");
   const [isShelfTransitioning, setIsShelfTransitioning] = useState(false);
   const searchBarRef = useRef<HTMLDivElement>(null);
@@ -754,6 +771,29 @@ export function CollectionPage({
       viewMode: s.viewMode,
     }));
   };
+
+  const discogsConfigured = Boolean(syncStatus?.discogs_configured);
+  const syncRunning = Boolean(syncStatus?.progress.running);
+  const syncPct =
+    syncRunning && syncStatus?.progress.total
+      ? Math.round((syncStatus.progress.current / syncStatus.progress.total) * 100)
+      : 0;
+
+  useEffect(() => {
+    if (loading || items.length > 0) return;
+    let active = true;
+    api
+      .getShowcaseStatus()
+      .then((res) => {
+        if (active) setShowcaseStatus(res);
+      })
+      .catch(() => {
+        // Ignore in minimal test environments without showcase API mock
+      });
+    return () => {
+      active = false;
+    };
+  }, [loading, items.length]);
 
   useEffect(() => {
     if (!onVisibleOrderChange) return;
@@ -1406,21 +1446,254 @@ export function CollectionPage({
             Loading shelves…
           </div>
         ) : filtered.length === 0 ? (
-          <div className="shelf-empty-state border-b border-[rgba(242,236,225,0.08)] py-16 text-center">
-            <p className="font-serif text-xl text-[#f2ece1]">No matching pressings</p>
-            <p className="mt-1 text-xs text-[#a39686]">
-              Try clearing your search or active filter selection.
-            </p>
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="mt-4 rounded-[2px] bg-[#d6a054] px-4 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#161310]"
-              >
-                Reset filters
-              </button>
-            )}
-          </div>
+          items.length === 0 ? (
+            <section
+              data-testid="first-run-onboarding"
+              aria-label="Getting started checklist"
+              className="mx-auto max-w-3xl rounded-[3px] border border-ink/[0.12] bg-surface/60 px-5 py-6 sm:px-8 sm:py-8"
+            >
+              <div className="border-b border-ink/[0.1] pb-5">
+                <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-accent">
+                  Day-0 Setup
+                </p>
+                <h2 className="mt-1.5 font-serif text-2xl font-medium text-ink sm:text-[28px]">
+                  Welcome to Vinyl Archive
+                </h2>
+                <p className="mt-1.5 text-sm text-muted">
+                  Four quick steps to turn your Discogs collection into an interactive listening room.
+                </p>
+              </div>
+
+              <ol className="divide-y divide-ink/[0.08]">
+                {/* Step 1: Connect Discogs Token */}
+                <li className="flex items-start gap-3.5 py-5 sm:gap-4">
+                  <span
+                    className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] border font-mono text-[11px] font-semibold ${
+                      discogsConfigured
+                        ? "border-gain/40 bg-gain/10 text-gain"
+                        : "border-accent/45 bg-accent/10 text-accent"
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {discogsConfigured ? <Check className="h-3.5 w-3.5" /> : "1"}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-serif text-[17px] font-medium text-ink">
+                        Connect Discogs Token
+                      </h3>
+                      {discogsConfigured ? (
+                        <span className="inline-flex items-center gap-1 rounded-[2px] border border-gain/35 bg-gain/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-gain">
+                          Connected
+                          {syncStatus?.discogs_username
+                            ? ` · ${syncStatus.discogs_username}`
+                            : ""}
+                        </span>
+                      ) : (
+                        <span className="rounded-[2px] border border-accent/35 bg-accent/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-accent">
+                          Required
+                        </span>
+                      )}
+                    </div>
+                    {discogsConfigured ? (
+                      <p className="mt-1 text-xs leading-relaxed text-muted">
+                        Your Discogs Personal Access Token is active. You are ready to pull your collection and marketplace prices.
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-xs leading-relaxed text-muted">
+                        Generate a Personal Access Token at{" "}
+                        <a
+                          href="https://www.discogs.com/settings/developers"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-accent underline decoration-accent/40 underline-offset-2 hover:text-ink"
+                        >
+                          discogs.com/settings/developers
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                        , set{" "}
+                        <code className="rounded-[2px] border border-ink/[0.12] bg-canvas-deep px-1.5 py-0.5 font-mono text-[11px] text-ink">
+                          DISCOGS_TOKEN=&lt;your-token&gt;
+                        </code>{" "}
+                        in{" "}
+                        <code className="rounded-[2px] border border-ink/[0.12] bg-canvas-deep px-1.5 py-0.5 font-mono text-[11px] text-ink">
+                          .env
+                        </code>
+                        , and restart the container.
+                      </p>
+                    )}
+                  </div>
+                </li>
+
+                {/* Step 2: Run Your First Sync */}
+                <li className="flex items-start gap-3.5 py-5 sm:gap-4">
+                  <span
+                    className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] border font-mono text-[11px] font-semibold ${
+                      syncRunning
+                        ? "border-accent/45 bg-accent/10 text-accent"
+                        : "border-ink/[0.16] bg-canvas-deep text-muted"
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {syncRunning ? (
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      "2"
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-serif text-[17px] font-medium text-ink">
+                      Run Your First Sync
+                    </h3>
+                    <p className="mt-1 text-xs leading-relaxed text-muted">
+                      Import your releases, tracklists, formats, and baseline marketplace valuations into local SQLite storage.
+                    </p>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!discogsConfigured || readOnly || syncRunning || !onTriggerSync}
+                        onClick={() => onTriggerSync?.("full")}
+                        className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-3.5 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-canvas transition hover:bg-[#e0ae66] disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${syncRunning ? "animate-spin" : ""}`} />
+                        Full Sync + Prices
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!discogsConfigured || readOnly || syncRunning || !onTriggerSync}
+                        onClick={() => onTriggerSync?.("light")}
+                        className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-3 py-1.5 font-mono text-[11px] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        Light Sync
+                      </button>
+                    </div>
+                    {readOnly && (
+                      <p className="mt-2 font-mono text-[10px] text-dim">
+                        Read-only mode is enabled (VINYL_READ_ONLY=true); sync controls are disabled.
+                      </p>
+                    )}
+                    {syncRunning && (
+                      <div className="mt-3 border-l-2 border-accent bg-canvas-deep/80 px-3.5 py-2.5">
+                        <div className="mb-1 flex items-center justify-between gap-2 text-xs text-ink">
+                          <span className="truncate">
+                            {syncStatus?.progress.message || "Syncing collection..."}
+                          </span>
+                          <span className="shrink-0 font-mono text-[11px] text-accent tabular-nums">
+                            {syncStatus?.progress.current ?? 0}/{syncStatus?.progress.total ?? 0} ({syncPct}%)
+                          </span>
+                        </div>
+                        <div className="h-[2px] w-full overflow-hidden bg-ink/[0.12]">
+                          <div
+                            className="h-full bg-accent transition-all duration-300"
+                            style={{ width: `${syncPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </li>
+
+                {/* Step 3: Enrich Covers & Audio Previews (Keyless) */}
+                <li className="flex items-start gap-3.5 py-5 sm:gap-4">
+                  <span
+                    className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] border border-ink/[0.16] bg-canvas-deep font-mono text-[11px] font-semibold text-muted"
+                    aria-hidden="true"
+                  >
+                    3
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-serif text-[17px] font-medium text-ink">
+                        Enrich Covers &amp; Audio Previews
+                      </h3>
+                      <span className="rounded-[2px] border border-gain/30 bg-gain/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-gain">
+                        Keyless
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted">
+                      HD cover upgrades (iTunes, Deezer, Discogs Master) and 30s/90s Apple Music track previews work out of the box with{" "}
+                      <span className="text-ink">zero AI keys</span>.
+                    </p>
+                    {onOpenSettings && (
+                      <button
+                        type="button"
+                        onClick={onOpenSettings}
+                        className="mt-3 inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-3 py-1.5 font-mono text-[11px] text-ink/90 transition hover:border-accent/50 hover:text-accent"
+                      >
+                        <Settings className="h-3.5 w-3.5" />
+                        Open Settings
+                      </button>
+                    )}
+                  </div>
+                </li>
+
+                {/* Step 4: Optional Static Showcase */}
+                <li className="flex items-start gap-3.5 pt-5 sm:gap-4">
+                  <span
+                    className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] border font-mono text-[11px] font-semibold ${
+                      showcaseStatus?.enabled
+                        ? "border-gain/40 bg-gain/10 text-gain"
+                        : "border-ink/[0.16] bg-canvas-deep text-muted"
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {showcaseStatus?.enabled ? <Check className="h-3.5 w-3.5" /> : "4"}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-serif text-[17px] font-medium text-ink">
+                        Publish Zero-API Static Showcase
+                      </h3>
+                      {showcaseStatus?.enabled ? (
+                        <span className="rounded-[2px] border border-gain/35 bg-gain/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-gain">
+                          Export Enabled
+                        </span>
+                      ) : (
+                        <span className="rounded-[2px] border border-ink/[0.14] px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                          Optional
+                        </span>
+                      )}
+                    </div>
+                    {showcaseStatus?.enabled ? (
+                      <p className="mt-1 text-xs leading-relaxed text-muted">
+                        Static export is active ({showcaseStatus.record_count} records · Bundle{" "}
+                        {showcaseStatus.bundle_synced ? "synced" : "pending"}). Prices, notes, and receipts are stripped automatically.
+                      </p>
+                    ) : (
+                      <div className="mt-1 space-y-2 text-xs leading-relaxed text-muted">
+                        <p>
+                          Share a public, read-only catalog with zero database, secrets, or API endpoints exposed. Uncomment{" "}
+                          <code className="rounded-[2px] border border-ink/[0.12] bg-canvas-deep px-1.5 py-0.5 font-mono text-[11px] text-ink">
+                            SHOWCASE_EXPORT_DIR=/data/showcase-site
+                          </code>{" "}
+                          in <code className="font-mono text-[11px] text-ink">.env</code> and run:
+                        </p>
+                        <pre className="overflow-x-auto rounded-[2px] border border-ink/[0.1] bg-canvas-deep px-3 py-2 font-mono text-[11px] text-ink/90">
+                          docker compose --profile showcase up -d
+                        </pre>
+                      </div>
+                    )}
+                  </div>
+                </li>
+              </ol>
+            </section>
+          ) : (
+            <div className="shelf-empty-state border-b border-[rgba(242,236,225,0.08)] py-16 text-center">
+              <p className="font-serif text-xl text-[#f2ece1]">No matching pressings</p>
+              <p className="mt-1 text-xs text-[#a39686]">
+                Try clearing your search or active filter selection.
+              </p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="mt-4 rounded-[2px] bg-[#d6a054] px-4 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#161310]"
+                >
+                  Reset filters
+                </button>
+              )}
+            </div>
+          )
         ) : groupBy === "series" && taggedCount === 0 ? (
           <div className="shelf-empty-state border-b border-[rgba(242,236,225,0.08)] py-16 text-center">
             <Sparkles className="mx-auto h-6 w-6 text-[#d6a054]" />

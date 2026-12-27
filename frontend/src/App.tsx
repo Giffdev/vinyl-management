@@ -864,6 +864,10 @@ export function App() {
               stats={stats}
               inboxCount={inbox.length}
               loading={loading}
+              syncStatus={syncStatus}
+              readOnly={Boolean(authStatus?.read_only)}
+              onTriggerSync={handleTriggerSync}
+              onOpenSettings={() => navigate("settings")}
               viewState={collectionViewState}
               onViewStateChange={setCollectionViewState}
               onVisibleOrderChange={setCollectionNavIds}
