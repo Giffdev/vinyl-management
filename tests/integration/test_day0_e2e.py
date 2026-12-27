@@ -75,7 +75,9 @@ def make_solid_png(
     )
 
 
-def build_mock_fixtures(cover_base_url: str) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
+def build_mock_fixtures(
+    cover_base_url: str,
+) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
     """Return 3 diverse mock releases (2LP colored OST, numbered LP, 7\" single)."""
     collection = [
         {

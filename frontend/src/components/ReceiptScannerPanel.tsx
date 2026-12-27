@@ -127,6 +127,17 @@ const GENERIC_RETAILER_PLACEHOLDERS = new Set([
   "retail (original)",
 ]);
 
+function defaultUpdatePurchaseFlag(match: ScreenshotDateMatch): boolean {
+  const existingRetailerNorm = (match.existing_retailer ?? match.retailer ?? "")
+    .trim()
+    .toLowerCase();
+  return GENERIC_RETAILER_PLACEHOLDERS.has(existingRetailerNorm);
+}
+
+function defaultMatchSelected(match: ScreenshotDateMatch): boolean {
+  return match.confidence === "high" || match.confidence === "medium";
+}
+
 function getMatchPurchaseDiff(match: ScreenshotDateMatch): {
   hasDiff: boolean;
   priceDiff: boolean;
@@ -471,13 +482,8 @@ export function ReceiptScannerPanel({
         nextPricesPatch[match.release_id] = defaultPrice != null ? defaultPrice.toFixed(2) : "";
         nextRetailersPatch[match.release_id] =
           match.retailer_detected || match.existing_retailer || match.retailer || "";
-        const existingRetailerNorm = (match.existing_retailer ?? match.retailer ?? "")
-          .trim()
-          .toLowerCase();
-        nextUpdateFlagsPatch[match.release_id] =
-          GENERIC_RETAILER_PLACEHOLDERS.has(existingRetailerNorm);
-        nextSelectedPatch[match.release_id] =
-          match.confidence === "high" || match.confidence === "medium";
+        nextUpdateFlagsPatch[match.release_id] = defaultUpdatePurchaseFlag(match);
+        nextSelectedPatch[match.release_id] = defaultMatchSelected(match);
       }
     }
     for (const oldId of prevConf.keys()) {
@@ -1334,7 +1340,7 @@ export function ReceiptScannerPanel({
     };
     const shouldUpdatePurchase =
       !isUnpriced &&
-      Boolean(updatePurchaseFlags[match.release_id]) &&
+      (updatePurchaseFlags[match.release_id] ?? defaultUpdatePurchaseFlag(match)) &&
       getMatchPurchaseDiff(match).hasDiff;
     if (isUnpriced) {
       const parsedPrice = parseMatchPriceUsd(match);
@@ -1502,7 +1508,7 @@ export function ReceiptScannerPanel({
 
   const selectedMatchList = useMemo(() => {
     return scanMatches.filter((m) => {
-      if (!selectedMatches[m.release_id]) return false;
+      if (!(selectedMatches[m.release_id] ?? defaultMatchSelected(m))) return false;
       const dateValue = (matchDates[m.release_id] ?? m.purchase_date).trim();
       if (!dateValue) return false;
       if (m.has_purchase === false) {
@@ -1538,7 +1544,7 @@ export function ReceiptScannerPanel({
           ).trim();
           if (retailerVal) base.retailer = retailerVal;
         } else if (
-          Boolean(updatePurchaseFlags[match.release_id]) &&
+          (updatePurchaseFlags[match.release_id] ?? defaultUpdatePurchaseFlag(match)) &&
           getMatchPurchaseDiff(match).hasDiff
         ) {
           const parsedPrice = parseMatchPriceUsd(match);
@@ -2466,7 +2472,8 @@ export function ReceiptScannerPanel({
               {scanMatches.map((match) => {
                 const isUnpriced = match.has_purchase === false;
                 const purchaseDiff = getMatchPurchaseDiff(match);
-                const updatePurchaseChecked = Boolean(updatePurchaseFlags[match.release_id]);
+                const updatePurchaseChecked =
+                  updatePurchaseFlags[match.release_id] ?? defaultUpdatePurchaseFlag(match);
                 const dateVal = matchDates[match.release_id] ?? match.purchase_date;
                 const defaultPriceVal = match.suggested_price_usd ?? match.existing_price_usd;
                 const priceInputVal =
@@ -2479,7 +2486,7 @@ export function ReceiptScannerPanel({
                   match.retailer ??
                   "";
                 const parsedPrice = isUnpriced ? parseMatchPriceUsd(match) : null;
-                const isChecked = Boolean(selectedMatches[match.release_id]);
+                const isChecked = selectedMatches[match.release_id] ?? defaultMatchSelected(match);
                 const isApplying = savingKey === `scan-${match.release_id}`;
                 const isDismissing = savingKey === `dismiss-${match.release_id}`;
                 const isEditing = editingMatchId === match.release_id;
