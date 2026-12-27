@@ -22,6 +22,7 @@ import {
 import { ReleaseTable } from "./components/ReleaseTable";
 import { ShowcaseReleaseDetail } from "./components/ShowcaseReleaseDetail";
 import { WalnutShelfGrid } from "./components/WalnutShelfGrid";
+import { mergeIdenticalArtistGroups } from "./lib/artistGroups";
 import {
   extractCleanArtists,
   extractFormatTags,
@@ -597,7 +598,10 @@ export function ShowcaseApp() {
       }
     }
 
-    const allGroups = Array.from(bucketMap.values()).sort(
+    const buckets = Array.from(bucketMap.values());
+    const mergedBuckets =
+      groupBy === "artist" ? mergeIdenticalArtistGroups(buckets) : buckets;
+    const allGroups = mergedBuckets.sort(
       (a, b) => b.items.length - a.items.length || a.title.localeCompare(b.title),
     );
     const visibleGroups: GroupedSection[] = [];
@@ -1326,7 +1330,12 @@ export function ShowcaseApp() {
                                   setSeriesFilter(group.title);
                                   setArtistFilter("ALL");
                                 } else {
-                                  setArtistFilter(group.title);
+                                  const targetArtist = group.key.includes("|")
+                                    ? (extractCleanArtists(group.items[0]?.artists).find(
+                                        (a) => a.toLowerCase() === group.key.split("|")[0],
+                                      ) ?? group.title)
+                                    : group.title;
+                                  setArtistFilter(targetArtist);
                                   setSeriesFilter("ALL");
                                 }
                                 setGroupBy("none");

@@ -32,6 +32,7 @@ import { CoverAuditModal } from "../components/CoverAuditModal";
 import { ReleaseTable } from "../components/ReleaseTable";
 import { SeriesManagerModal } from "../components/SeriesManagerModal";
 import { WalnutShelfGrid } from "../components/WalnutShelfGrid";
+import { mergeIdenticalArtistGroups } from "../lib/artistGroups";
 import {
   extractCleanArtists,
   extractFormatTags,
@@ -694,7 +695,10 @@ export function CollectionPage({
       }
     }
 
-    const allGroups = Array.from(bucketMap.values()).sort(
+    const buckets = Array.from(bucketMap.values());
+    const mergedBuckets =
+      groupBy === "artist" ? mergeIdenticalArtistGroups(buckets) : buckets;
+    const allGroups = mergedBuckets.sort(
       (a, b) =>
         b.items.length - a.items.length ||
         b.totalValue - a.totalValue ||
@@ -720,27 +724,37 @@ export function CollectionPage({
 
   const totalSingletonGroups = useMemo(() => {
     if (groupBy === "none") return 0;
-    const counts = new Map<string, number>();
     if (groupBy === "series") {
+      const counts = new Map<string, number>();
       for (const item of filtered) {
         if (item.series?.name) {
           counts.set(item.series.name, (counts.get(item.series.name) ?? 0) + 1);
         }
       }
-    } else {
-      for (const item of filtered) {
-        const nonVarious = extractCleanArtists(item.artists).filter(
-          (a) => !VARIOUS_ARTIST_NAMES.has(a.toLowerCase()),
-        );
-        for (const artist of nonVarious) {
-          const key = artist.toLowerCase();
-          counts.set(key, (counts.get(key) ?? 0) + 1);
+      let singletons = 0;
+      for (const c of counts.values()) {
+        if (c === 1) singletons += 1;
+      }
+      return singletons;
+    }
+    const artistBuckets = new Map<string, { key: string; title: string; items: ReleaseSummary[] }>();
+    for (const item of filtered) {
+      const nonVarious = extractCleanArtists(item.artists).filter(
+        (a) => !VARIOUS_ARTIST_NAMES.has(a.toLowerCase()),
+      );
+      for (const artist of nonVarious) {
+        const key = artist.toLowerCase();
+        const existing = artistBuckets.get(key);
+        if (existing) {
+          existing.items.push(item);
+        } else {
+          artistBuckets.set(key, { key, title: artist, items: [item] });
         }
       }
     }
     let singletons = 0;
-    for (const c of counts.values()) {
-      if (c === 1) singletons += 1;
+    for (const group of mergeIdenticalArtistGroups(Array.from(artistBuckets.values()))) {
+      if (group.items.length === 1) singletons += 1;
     }
     return singletons;
   }, [filtered, groupBy]);
@@ -1763,7 +1777,12 @@ export function CollectionPage({
                             setSeriesFilter(group.title);
                             setArtistFilter("ALL");
                           } else {
-                            setArtistFilter(group.title);
+                            const targetArtist = group.key.includes("|")
+                              ? (extractCleanArtists(group.items[0]?.artists).find(
+                                  (a) => a.toLowerCase() === group.key.split("|")[0],
+                                ) ?? group.title)
+                              : group.title;
+                            setArtistFilter(targetArtist);
                             setSeriesFilter("ALL");
                           }
                           setGroupBy("none");
