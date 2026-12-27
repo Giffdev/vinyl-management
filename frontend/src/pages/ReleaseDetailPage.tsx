@@ -40,6 +40,14 @@ import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
 import { TracklistView } from "../components/TracklistView";
 import { mediaTypeLabel } from "../lib/mediaType";
 import { pickRandomReleaseId, rememberRandomPick } from "../lib/randomSpin";
+import {
+  ALLOWED_RECEIPT_IMAGE_TYPES,
+  isPdfReceiptFile,
+  normalizeImageReceiptDataUrl,
+  normalizeMimeType,
+  readFileAsDataUrl,
+  readPdfReceiptAsDataUrl,
+} from "../lib/receiptFile";
 import { VinylDiscSvg } from "../components/VinylDiscSvg";
 import { getStageScale, VinylStage, type VinylStageHandle } from "../components/VinylStage";
 import { api } from "../lib/api";
@@ -189,33 +197,6 @@ function formatReceiptAmount(amount: number, currency: string | null | undefined
 
 const MAX_RECEIPT_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_RECEIPT_PDF_BYTES = 15 * 1024 * 1024;
-const ALLOWED_RECEIPT_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
-
-function isPdfReceiptFile(file: File): boolean {
-  return file.type === "application/pdf" || (file.name || "").toLowerCase().endsWith(".pdf");
-}
-
-function readReceiptFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        let url = reader.result;
-        if (isPdfReceiptFile(file) && !url.toLowerCase().startsWith("data:application/pdf;")) {
-          const commaIdx = url.indexOf(",");
-          if (commaIdx !== -1) {
-            url = `data:application/pdf;base64,${url.slice(commaIdx + 1)}`;
-          }
-        }
-        resolve(url);
-      } else {
-        reject(new Error("Could not read receipt file"));
-      }
-    };
-    reader.onerror = () => reject(new Error("Could not read receipt file"));
-    reader.readAsDataURL(file);
-  });
-}
 
 interface AttachedReceiptPrompt {
   receiptId: number;
@@ -1584,8 +1565,14 @@ export function ReleaseDetailPage({
   const handleAttachReceiptFile = async (file: File) => {
     if (!activeDetail || attachingReceipt) return;
     const pdf = isPdfReceiptFile(file);
-    if (!ALLOWED_RECEIPT_IMAGE_TYPES.has(file.type) && !pdf) {
+    if (!ALLOWED_RECEIPT_IMAGE_TYPES.has(normalizeMimeType(file.type)) && !pdf) {
       setError("Unsupported receipt format. Use PNG, JPEG, WebP, or PDF.");
+      return;
+    }
+    if (file.size === 0) {
+      setError(
+        "Receipt file is empty (0 bytes). If it is stored in iCloud or cloud storage, download it locally first and retry.",
+      );
       return;
     }
     const maxBytes = pdf ? MAX_RECEIPT_PDF_BYTES : MAX_RECEIPT_IMAGE_BYTES;
@@ -1596,7 +1583,9 @@ export function ReleaseDetailPage({
     setAttachingReceipt(true);
     setError(null);
     try {
-      const dataUrl = await readReceiptFileAsDataUrl(file);
+      const dataUrl = pdf
+        ? await readPdfReceiptAsDataUrl(file)
+        : await normalizeImageReceiptDataUrl(file, await readFileAsDataUrl(file));
       const res = await api.attachReleaseReceipt(activeDetail.release_id, {
         filename: file.name || "receipt",
         image_data_url: dataUrl,

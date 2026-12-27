@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from app.db import VinylStore, build_order_notes
+from app.services.cover_service import CoverError
 from app.services.llm_client import LLMClient, LLMError, LLMNotConfiguredError
 from app.services.purchase_triage import (
     build_triage_candidates,
@@ -190,8 +191,14 @@ class TriageQueueService:
         # Validate every attachment before writing anything to disk or DB
         validated: list[tuple[str, bytes, str, str, str]] = []
         for idx, (filename, data_url) in enumerate(files, 1):
-            raw_bytes, ext, content_type = decode_receipt_data_url_bytes(data_url)
-            safe_name = (filename or f"receipt-{idx}.{ext}").strip()[:180] or f"receipt-{idx}.{ext}"
+            raw_label = (filename or "").strip()[:180]
+            try:
+                raw_bytes, ext, content_type = decode_receipt_data_url_bytes(data_url)
+            except (ValueError, CoverError) as exc:
+                if raw_label:
+                    raise type(exc)(f"{raw_label}: {exc}") from exc
+                raise
+            safe_name = raw_label or f"receipt-{idx}.{ext}"
             digest = hashlib.sha256(raw_bytes).hexdigest()
             validated.append((safe_name, raw_bytes, ext, content_type, digest))
 

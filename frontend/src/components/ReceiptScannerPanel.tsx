@@ -19,6 +19,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { api } from "../lib/api";
 import { formatDateShort, formatUsd } from "../lib/format";
+import {
+  ALLOWED_RECEIPT_IMAGE_TYPES,
+  isAllowedReceiptFile,
+  isPdfReceiptFile,
+  normalizeImageReceiptDataUrl,
+  normalizeMimeType,
+  readFileAsDataUrl,
+  readPdfReceiptAsDataUrl,
+} from "../lib/receiptFile";
 import { prepareTransitionFromElement } from "../lib/transitionOrigin";
 import type {
   OrderType,
@@ -100,7 +109,6 @@ const MAX_PDF_BYTES = 15 * 1024 * 1024;
 const MAX_BATCH_FILES = 20;
 const MAX_REQUEST_IMAGES = 3;
 const MAX_REQUEST_B64_CHARS = 8_000_000;
-const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 const CONFIDENCE_RANK: Record<TriageConfidence, number> = {
   low: 1,
@@ -172,14 +180,6 @@ function formatQueuePillTooltip(item: TriageQueueItemRecord): string {
   return parts.length > 0 ? `${base} — ${parts.join(" · ")}` : base;
 }
 
-function isPdfFile(file: File): boolean {
-  return file.type === "application/pdf" || (file.name || "").toLowerCase().endsWith(".pdf");
-}
-
-function isAllowedReceiptFile(file: File): boolean {
-  return ALLOWED_IMAGE_TYPES.has(file.type) || isPdfFile(file);
-}
-
 function formatOrderAmount(amount: number, currency: string | null | undefined): string {
   const code = (currency || "USD").toUpperCase();
   if (code === "USD") return formatUsd(amount);
@@ -231,21 +231,6 @@ function resolveBundleTotal(
     return nums[0];
   }
   return sum;
-}
-
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        resolve(reader.result);
-      } else {
-        reject(new Error("Could not read screenshot file"));
-      }
-    };
-    reader.onerror = () => reject(new Error("Could not read screenshot file"));
-    reader.readAsDataURL(file);
-  });
 }
 
 function estimateDataUrlBytes(dataUrl: string): number {
@@ -315,19 +300,14 @@ async function normalizeImageDataUrlForUpload(
 ): Promise<{ filename: string; dataUrl: string }> {
   const defaultName = fromCamera ? "receipt-photo.jpg" : `receipt-${fallbackIndex}`;
   const rawName = (file.name || "").trim() || defaultName;
-  if (isPdfFile(file)) {
-    let url = await readFileAsDataUrl(file);
-    if (!url.toLowerCase().startsWith("data:application/pdf;")) {
-      const commaIdx = url.indexOf(",");
-      if (commaIdx !== -1) {
-        url = `data:application/pdf;base64,${url.slice(commaIdx + 1)}`;
-      }
-    }
+  if (isPdfReceiptFile(file)) {
+    const url = await readPdfReceiptAsDataUrl(file);
     return { filename: rawName, dataUrl: url };
   }
 
   const rawUrl = await readFileAsDataUrl(file);
-  const needsResize = file.size > 2_500_000 || !ALLOWED_IMAGE_TYPES.has(file.type);
+  const mime = normalizeMimeType(file.type);
+  const needsResize = file.size > 2_500_000 || !ALLOWED_RECEIPT_IMAGE_TYPES.has(mime);
   if (needsResize) {
     try {
       const resizedUrl = await resizeDataUrlToJpeg(rawUrl, CAMERA_MAX_DIM);
@@ -336,17 +316,14 @@ async function normalizeImageDataUrlForUpload(
       }
       return { filename: ensureJpgExtension(rawName), dataUrl: resizedUrl };
     } catch (err) {
-      if (
-        ALLOWED_IMAGE_TYPES.has(file.type) &&
-        file.size <= MAX_SCREENSHOT_BYTES
-      ) {
-        return { filename: rawName, dataUrl: rawUrl };
+      if (ALLOWED_RECEIPT_IMAGE_TYPES.has(mime) && file.size <= MAX_SCREENSHOT_BYTES) {
+        return { filename: rawName, dataUrl: await normalizeImageReceiptDataUrl(file, rawUrl) };
       }
       throw err instanceof Error ? err : new Error("Could not process camera image.");
     }
   }
 
-  return { filename: rawName, dataUrl: rawUrl };
+  return { filename: rawName, dataUrl: await normalizeImageReceiptDataUrl(file, rawUrl) };
 }
 
 function chunkUploadImages(
@@ -753,13 +730,19 @@ export function ReceiptScannerPanel({
       for (const file of queue) {
         const label = file.name || (fromCamera ? "receipt-photo.jpg" : "receipt");
         const allowed = fromCamera
-          ? file.type.startsWith("image/") || isAllowedReceiptFile(file)
+          ? normalizeMimeType(file.type).startsWith("image/") || isAllowedReceiptFile(file)
           : isAllowedReceiptFile(file);
         if (!allowed) {
           errors.push(`${label}: unsupported format (use PNG, JPEG, WebP, or PDF).`);
           continue;
         }
-        const pdf = isPdfFile(file);
+        if (file.size === 0) {
+          errors.push(
+            `${label}: file is empty (0 bytes). If it is stored in iCloud or cloud storage, download it locally first and retry.`,
+          );
+          continue;
+        }
+        const pdf = isPdfReceiptFile(file);
         const maxBytes = pdf
           ? MAX_PDF_BYTES
           : fromCamera

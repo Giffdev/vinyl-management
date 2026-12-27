@@ -12,13 +12,14 @@ from fastapi.testclient import TestClient
 from app.config import Settings, load_settings
 from app.db import VinylStore
 from app.main import create_app
+from app.services.cover_service import CoverError
 from app.services.llm_client import (
     LLMClient,
     LLMError,
     LLMNotConfiguredError,
     extract_json_object,
 )
-from app.services.purchase_triage import normalize_iso_date
+from app.services.purchase_triage import decode_receipt_data_url_bytes, normalize_iso_date
 
 
 class DummyDiscogs:
@@ -2801,3 +2802,53 @@ def test_preorder_queue_items_auto_prune_after_apply_and_dismiss(tmp_path: Path)
         assert after["preorder_drafts"] == []
         assert len(list(receipts_dir.iterdir())) == 1
         assert client.get(f"/api/receipts/{keep_draft['receipt_id']}/file").content == pdf_a_bytes
+
+
+def test_decode_receipt_data_url_bytes_rfc2397_pdf_and_edge_cases(tmp_path: Path) -> None:
+    pdf_bytes = b"%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF\n"
+    pdf_b64 = base64.b64encode(pdf_bytes).decode("ascii")
+
+    for data_url in (
+        f"data:application/pdf;charset=utf-8;base64,{pdf_b64}",
+        f"data:application/pdf;name=order.pdf;base64,{pdf_b64}",
+        f"data:application/x-pdf;base64,{pdf_b64}",
+        f"data:application/octet-stream;base64,{pdf_b64}",
+        f"data:binary/octet-stream;base64,{pdf_b64}",
+        f"data:;base64,{pdf_b64}",
+    ):
+        raw, ext, mime = decode_receipt_data_url_bytes(data_url)
+        assert raw == pdf_bytes
+        assert ext == "pdf"
+        assert mime == "application/pdf"
+
+    bom_pdf = b"\xef\xbb\xbf" + pdf_bytes
+    bom_b64 = base64.b64encode(bom_pdf).decode("ascii")
+    raw_bom, ext_bom, mime_bom = decode_receipt_data_url_bytes(
+        f"data:application/pdf;base64,{bom_b64}"
+    )
+    assert raw_bom == pdf_bytes
+    assert raw_bom.startswith(b"%PDF-")
+    assert ext_bom == "pdf"
+    assert mime_bom == "application/pdf"
+
+    with pytest.raises(ValueError, match=r"Receipt file is empty \(0 bytes\)"):
+        decode_receipt_data_url_bytes("data:application/pdf;base64,")
+
+    garbage_b64 = base64.b64encode(b"<html>not a pdf or image</html>").decode("ascii")
+    with pytest.raises(CoverError):
+        decode_receipt_data_url_bytes(f"data:application/octet-stream;base64,{garbage_b64}")
+
+    # Queue enqueue prefixes validation error with filename
+    llm = LLMClient("sk-test", transport=httpx.MockTransport(lambda _req: httpx.Response(200)))
+    with _build_client(tmp_path / "bad_pdf_name", llm_client=llm) as client:
+        res = client.post(
+            "/api/purchases/triage/queue",
+            json={
+                "images": [
+                    {"filename": "broken.pdf", "image_data_url": "data:application/pdf;base64,"}
+                ]
+            },
+        )
+        assert res.status_code == 400
+        assert res.json()["detail"].startswith("broken.pdf: ")
+        assert "empty (0 bytes)" in res.json()["detail"]

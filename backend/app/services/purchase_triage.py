@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import logging
 import re
 from datetime import datetime
 from typing import Any
@@ -11,13 +12,17 @@ from app.db import VinylStore, build_order_notes
 from app.services.cover_service import inspect_image_bytes
 from app.services.llm_client import LLMClient
 
+logger = logging.getLogger(__name__)
+
 MAX_CANDIDATES = 250
 MAX_UNMATCHED = 30
 MAX_PDF_BYTES = 15 * 1024 * 1024
 _CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
 
 _DATA_URL_RE = re.compile(
-    r"^data:(?P<mime>(?:image/[a-zA-Z0-9.+-]+|application/pdf));base64,(?P<b64>.+)$",
+    r"^data:(?P<mime>(?:image/[a-zA-Z0-9.+-]+|application/(?:x-)?pdf|"
+    r"application/octet-stream|binary/octet-stream))?"
+    r"(?:;\s*[^;,=]+=[^;,]+)*;\s*base64,(?P<b64>.*)$",
     re.DOTALL | re.IGNORECASE,
 )
 _ISO_DATE_RE = re.compile(r"^\s*(\d{4})[-/](\d{1,2})[-/](\d{1,2})\s*$")
@@ -303,18 +308,30 @@ def decode_receipt_data_url_bytes(data_url: str) -> tuple[bytes, str, str]:
     cleaned = (data_url or "").strip()
     match = _DATA_URL_RE.match(cleaned)
     if not match:
+        logger.warning(
+            "Rejected receipt data URL header: %r (len=%d)",
+            cleaned.split(",", 1)[0][:80],
+            len(cleaned),
+        )
         raise ValueError("Expected a base64-encoded image (JPEG, PNG, WebP) or PDF data URL")
 
     raw_b64 = re.sub(r"\s+", "", match.group("b64"))
+    if not raw_b64:
+        raise ValueError("Receipt file is empty (0 bytes)")
     try:
         raw_bytes = base64.b64decode(raw_b64, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise ValueError("Receipt data URL contains invalid base64 payload") from exc
 
-    if raw_bytes.startswith(b"%PDF-"):
-        if len(raw_bytes) > MAX_PDF_BYTES:
+    if not raw_bytes:
+        raise ValueError("Receipt file is empty (0 bytes)")
+
+    pdf_idx = raw_bytes[:1024].find(b"%PDF-")
+    if pdf_idx != -1:
+        pdf_bytes = raw_bytes[pdf_idx:]
+        if len(pdf_bytes) > MAX_PDF_BYTES:
             raise ValueError("PDF receipt exceeds maximum allowed size (15 MB)")
-        return raw_bytes, "pdf", "application/pdf"
+        return pdf_bytes, "pdf", "application/pdf"
 
     ext, content_type, _w, _h = inspect_image_bytes(raw_bytes)
     return raw_bytes, ext, content_type
