@@ -21,6 +21,7 @@ import { api } from "../lib/api";
 import { formatDateShort, formatUsd } from "../lib/format";
 import { prepareTransitionFromElement } from "../lib/transitionOrigin";
 import type {
+  OrderType,
   ReleaseSummary,
   ReleaseTransitionOrigin,
   ScreenshotDateMatch,
@@ -84,6 +85,7 @@ interface PreorderBundleGroup {
 }
 
 interface DraftInlineEdit {
+  orderType: OrderType;
   title: string;
   retailer: string;
   priceUsd: string;
@@ -395,6 +397,7 @@ export function ReceiptScannerPanel({
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const prevConfidenceRef = useRef<Map<number, TriageConfidence>>(new Map());
   const prevDraftUpdatedRef = useRef<Map<number, string>>(new Map());
+  const prevDraftOrderTypeRef = useRef<Map<number, OrderType>>(new Map());
   const highlightTimerRef = useRef<number | null>(null);
   const draftHighlightTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
@@ -530,16 +533,26 @@ export function ReceiptScannerPanel({
     // Sync preorder drafts state (new drafts initialize edits; duplicate drafts default unchecked)
     const drafts = queueState.preorder_drafts ?? [];
     const prevDrafts = prevDraftUpdatedRef.current;
+    const prevDraftOrderTypes = prevDraftOrderTypeRef.current;
     const nextDraftsMap = new Map<number, string>();
+    const nextDraftOrderTypes = new Map<number, OrderType>();
     const draftEditsPatch: Record<number, DraftInlineEdit> = {};
+    const draftOrderTypeKeepLocal = new Set<number>();
     const draftSelectedPatch: Record<number, boolean> = {};
     const removedDraftIds: number[] = [];
 
     for (const draft of drafts) {
+      const serverOrderType: OrderType = draft.order_type === "preorder" ? "preorder" : "order";
       nextDraftsMap.set(draft.id, draft.updated_at);
+      nextDraftOrderTypes.set(draft.id, serverOrderType);
       const prevStamp = prevDrafts.get(draft.id);
+      const prevServerOrderType = prevDraftOrderTypes.get(draft.id);
       if (prevStamp === undefined || prevStamp !== draft.updated_at) {
+        if (prevStamp !== undefined && prevServerOrderType === serverOrderType) {
+          draftOrderTypeKeepLocal.add(draft.id);
+        }
         draftEditsPatch[draft.id] = {
+          orderType: serverOrderType,
           title: draft.title,
           retailer: draft.retailer || "",
           priceUsd: draft.price_usd != null ? draft.price_usd.toFixed(2) : "",
@@ -557,10 +570,18 @@ export function ReceiptScannerPanel({
       }
     }
     prevDraftUpdatedRef.current = nextDraftsMap;
+    prevDraftOrderTypeRef.current = nextDraftOrderTypes;
 
     if (Object.keys(draftEditsPatch).length > 0 || removedDraftIds.length > 0) {
       setDraftEdits((prev) => {
-        const updated = { ...prev, ...draftEditsPatch };
+        const updated: Record<number, DraftInlineEdit> = { ...prev };
+        for (const [idStr, patch] of Object.entries(draftEditsPatch)) {
+          const id = Number(idStr);
+          updated[id] =
+            draftOrderTypeKeepLocal.has(id) && prev[id]
+              ? { ...patch, orderType: prev[id].orderType }
+              : patch;
+        }
         for (const id of removedDraftIds) delete updated[id];
         return updated;
       });
@@ -879,6 +900,7 @@ export function ReceiptScannerPanel({
   const getDraftEdit = useCallback(
     (draft: TriagePreorderDraftRecord): DraftInlineEdit =>
       draftEdits[draft.id] ?? {
+        orderType: draft.order_type === "preorder" ? "preorder" : "order",
         title: draft.title,
         retailer: draft.retailer || "",
         priceUsd: draft.price_usd != null ? draft.price_usd.toFixed(2) : "",
@@ -915,6 +937,7 @@ export function ReceiptScannerPanel({
       if (!title || !retailer || priceUsd === null) return null;
       return {
         draft_id: draft.id,
+        order_type: edit.orderType,
         title,
         retailer,
         price_usd: priceUsd,
@@ -947,6 +970,7 @@ export function ReceiptScannerPanel({
     let payload;
     try {
       payload = {
+        order_type: edit.orderType,
         title: edit.title.trim() || undefined,
         retailer: edit.retailer.trim(),
         order_date: edit.orderDate.trim() || null,
@@ -1656,7 +1680,7 @@ export function ReceiptScannerPanel({
                     : "text-muted hover:text-ink"
                 }`}
               >
-                New Pre-orders
+                Orders &amp; Pre-orders
               </button>
             </div>
           )}
@@ -1681,7 +1705,7 @@ export function ReceiptScannerPanel({
 
         {releases.length === 0 && scanScope !== "new_preorders" ? (
           <p className="rounded-[2px] border border-dashed border-ink/[0.16] py-6 text-center text-xs text-dim">
-            No releases in collection yet. Sync your collection to scan receipts, or switch to New Pre-orders.
+            No releases in collection yet. Sync your collection to scan receipts, or switch to Orders &amp; Pre-orders.
           </p>
         ) : !llmConfigured ? (
           <p className="text-xs text-muted">
@@ -1721,12 +1745,12 @@ export function ReceiptScannerPanel({
                         : queueItems.length > 0 && queueCounts
                           ? `${queueCounts.done} scanned${queueCounts.error > 0 ? ` · ${queueCounts.error} failed` : ""}`
                           : scanScope === "new_preorders"
-                            ? "Drop pre-order confirmation screenshots or PDFs here (or paste an image)"
+                            ? "Drop order or pre-order confirmation screenshots or PDFs here (or paste an image)"
                             : "Drop order-history screenshots or PDF receipts here (or paste an image)"}
                   </div>
                   <div className="text-[11px] text-muted">
                     {scanScope === "new_preorders"
-                      ? "Extracts vinyl items, order dates, estimated ship windows, and FX landed USD into editable pre-order drafts."
+                      ? "Extracts vinyl items, order dates, estimated delivery/ship windows, and FX landed USD into editable order drafts."
                       : "PDFs scan 1 per call; screenshots batch 3 per call. Matched receipts & order details are archived with each record."}
                   </div>
                 </div>
@@ -1875,8 +1899,8 @@ export function ReceiptScannerPanel({
           <section className="border-t border-ink/[0.12] pt-5">
             <p className="rounded-[2px] border border-dashed border-ink/[0.16] py-4 text-center text-xs text-dim">
               {isQueueRunning
-                ? "Scanning receipts for pre-order items..."
-                : "No pre-order items detected in uploaded receipts."}
+                ? "Scanning receipts for orders & pre-orders..."
+                : "No order or pre-order items detected in uploaded receipts."}
             </p>
           </section>
         )}
@@ -1886,7 +1910,7 @@ export function ReceiptScannerPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2.5 text-xs">
               <h3 className="font-serif text-lg font-medium text-ink">
-                Extracted Pre-order Drafts ({preorderDrafts.length})
+                Extracted Order Drafts ({preorderDrafts.length})
               </h3>
               {!hasCollectionSection &&
                 queueState?.usage.total_tokens !== null &&
@@ -1941,7 +1965,7 @@ export function ReceiptScannerPanel({
                           <span className="font-medium text-accent">{bundle.label}</span>
                         )}
                         <span className="rounded-[2px] border border-accent/30 bg-canvas-deep px-2 py-0.5 font-mono text-[10px] text-accent">
-                          {bundle.drafts.length} pre-orders
+                          {bundle.drafts.length} items
                         </span>
                         {bundle.orderNumber && (
                           <span className="font-mono text-[10px] text-muted">
@@ -2048,6 +2072,32 @@ export function ReceiptScannerPanel({
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5 pl-6 lg:pl-0">
+                      <div
+                        className="inline-flex rounded-[2px] border border-ink/[0.14] bg-canvas-deep p-0.5 font-mono text-[9.5px]"
+                        role="group"
+                        aria-label={`Order type for ${draft.title}`}
+                      >
+                        {(
+                          [
+                            ["order", "Order"],
+                            ["preorder", "Pre-order"],
+                          ] as const
+                        ).map(([value, label]) => (
+                          <button
+                            key={value}
+                            type="button"
+                            aria-pressed={edit.orderType === value}
+                            onClick={() => patchDraftInline(draft, { orderType: value })}
+                            className={`rounded-[2px] px-1.5 py-0.5 uppercase tracking-[0.03em] transition ${
+                              edit.orderType === value
+                                ? "bg-accent font-semibold text-canvas"
+                                : "text-muted hover:text-ink"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
                       <button
                         type="button"
                         aria-label={`Edit breakdown for ${draft.title}`}
@@ -2068,7 +2118,11 @@ export function ReceiptScannerPanel({
                         onClick={() => void handleApplySingleDraft(draft)}
                         className="inline-flex items-center gap-1 rounded-[2px] border border-accent/45 bg-accent/15 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-accent transition hover:bg-accent/25 disabled:opacity-40"
                       >
-                        {isApplying ? "Adding..." : "Add Preorder"}
+                        {isApplying
+                          ? "Adding..."
+                          : edit.orderType === "preorder"
+                            ? "Add Pre-order"
+                            : "Add Order"}
                       </button>
                       <button
                         type="button"
@@ -2137,12 +2191,16 @@ export function ReceiptScannerPanel({
                       </label>
                       <label className="block min-w-0">
                         <span className="font-mono text-[9px] uppercase tracking-[0.05em] text-dim">
-                          Est. Ship
+                          {edit.orderType === "preorder" ? "Est. Ship" : "Est. Delivery"}
                         </span>
                         <input
                           type="text"
-                          aria-label={`Draft estimated ship for ${draft.title}`}
-                          placeholder="e.g. 2027-Q2"
+                          aria-label={
+                            edit.orderType === "preorder"
+                              ? `Draft estimated ship for ${draft.title}`
+                              : `Draft estimated delivery for ${draft.title}`
+                          }
+                          placeholder={edit.orderType === "preorder" ? "e.g. 2027-Q2" : "optional"}
                           value={edit.expectedShipDate}
                           onChange={(e) =>
                             patchDraftInline(draft, { expectedShipDate: e.target.value })
@@ -3016,7 +3074,7 @@ export function ReceiptScannerPanel({
                           ) : (
                             <Plus className="h-3 w-3" />
                           )}
-                          Save as Preorder
+                          Save as Order
                         </button>
                       )}
                     </li>

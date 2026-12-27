@@ -407,6 +407,7 @@ class TriageQueueService:
                 tax_amount=_pick("tax_amount"),
                 order_total=_pick("order_total"),
                 receipt_id=draft.get("receipt_id"),
+                order_type=_pick("order_type") or "order",
                 status="pending",
                 notes=_pick("notes"),
             )

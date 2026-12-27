@@ -1692,6 +1692,9 @@ def test_preorder_schema_migration_from_legacy_db(tmp_path: Path) -> None:
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
+        INSERT INTO preorders (title, price_usd, retailer, status, created_at, updated_at)
+        VALUES ('Legacy Preorder', 45.0, 'Bandcamp', 'pending', '2026-01-01T00:00:00Z',
+                '2026-01-01T00:00:00Z');
         CREATE TABLE triage_unmatched (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             dedupe_key TEXT NOT NULL UNIQUE,
@@ -1701,6 +1704,31 @@ def test_preorder_schema_migration_from_legacy_db(tmp_path: Path) -> None:
             source_item_id INTEGER,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE triage_preorder_drafts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            retailer TEXT NOT NULL DEFAULT '',
+            order_date TEXT,
+            expected_ship_date TEXT,
+            order_number TEXT,
+            currency TEXT,
+            item_price REAL,
+            shipping_cost REAL,
+            tax_amount REAL,
+            order_total REAL,
+            price_usd REAL,
+            confidence TEXT NOT NULL DEFAULT 'medium',
+            evidence TEXT NOT NULL DEFAULT '',
+            notes TEXT,
+            source_item_id INTEGER,
+            receipt_id INTEGER,
+            raw_details_json TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        INSERT INTO triage_preorder_drafts (
+            title, retailer, created_at, updated_at
+        ) VALUES ('Legacy Draft', 'Shop', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
         """
     )
     conn.commit()
@@ -1711,6 +1739,10 @@ def test_preorder_schema_migration_from_legacy_db(tmp_path: Path) -> None:
     store.init_db()
     with store.connect() as c:
         po_cols = {str(r["name"]) for r in c.execute("PRAGMA table_info(preorders)").fetchall()}
+        tpd_cols = {
+            str(r["name"])
+            for r in c.execute("PRAGMA table_info(triage_preorder_drafts)").fetchall()
+        }
         tu_cols = {
             str(r["name"]) for r in c.execute("PRAGMA table_info(triage_unmatched)").fetchall()
         }
@@ -1727,7 +1759,11 @@ def test_preorder_schema_migration_from_legacy_db(tmp_path: Path) -> None:
         "shipping_cost",
         "tax_amount",
         "order_total",
+        "order_type",
     }.issubset(po_cols)
+    assert "order_type" in tpd_cols
+    assert store.list_preorders()[0]["order_type"] == "preorder"
+    assert store.list_triage_preorder_drafts()[0]["order_type"] == "order"
     assert {
         "receipt_id",
         "retailer_detected",
@@ -1996,23 +2032,39 @@ def test_preorder_queue_extraction_duplicates_crud_and_apply(tmp_path: Path) -> 
         assert by_title["NieR Automata OST"]["duplicate_preorder_id"] is None
 
         # Multi-item JPY shipping allocation (5000 + 1000 = 6000 JPY each * 0.0068 = 40.80 USD)
+        assert by_title["NieR Replicant OST"]["order_type"] == "order"
+        assert by_title["NieR Automata OST"]["order_type"] == "order"
         assert by_title["NieR Replicant OST"]["price_usd"] == pytest.approx(40.8, abs=1e-6)
         assert by_title["NieR Automata OST"]["price_usd"] == pytest.approx(40.8, abs=1e-6)
         assert by_title["NieR Replicant OST"]["order_date"] == "2026-12-10"
         assert by_title["NieR Replicant OST"]["expected_ship_date"] == "2027-Q2"
         assert by_title["NieR Replicant OST"]["notes"] == "Order #SQ-900 (¥6000.00)"
 
-        # PATCH draft + validation + CSRF
+        # PATCH draft + order_type toggle + validation + CSRF
         rep_id = by_title["NieR Replicant OST"]["id"]
+        aut_id = by_title["NieR Automata OST"]["id"]
         patched = client.patch(
             f"/api/purchases/triage/queue/preorders/{rep_id}",
-            json={"expected_ship_date": "2027-Q3", "order_date": "2026-12-11", "price_usd": 42.5},
+            json={
+                "expected_ship_date": "2027-Q3",
+                "order_date": "2026-12-11",
+                "price_usd": 42.5,
+                "order_type": "preorder",
+            },
         )
         assert patched.status_code == 200
         updated_rep = next(d for d in patched.json()["preorder_drafts"] if d["id"] == rep_id)
         assert updated_rep["expected_ship_date"] == "2027-Q3"
         assert updated_rep["order_date"] == "2026-12-11"
         assert updated_rep["price_usd"] == 42.5
+        assert updated_rep["order_type"] == "preorder"
+        assert (
+            client.patch(
+                f"/api/purchases/triage/queue/preorders/{rep_id}",
+                json={"order_type": "layaway"},
+            ).status_code
+            == 422
+        )
         assert (
             client.patch(
                 f"/api/purchases/triage/queue/preorders/{rep_id}",
@@ -2036,18 +2088,26 @@ def test_preorder_queue_extraction_duplicates_crud_and_apply(tmp_path: Path) -> 
             == 403
         )
 
-        # Apply Replicant draft -> creates preorder with receipt_id and removes draft
+        # Apply Replicant (stored preorder) + Automata (apply-time override to preorder)
         applied = client.post(
             "/api/purchases/triage/queue/preorders/apply",
-            json={"items": [{"draft_id": rep_id, "notes": "JP proxy"}]},
+            json={
+                "items": [
+                    {"draft_id": rep_id, "notes": "JP proxy"},
+                    {"draft_id": aut_id, "order_type": "preorder"},
+                ]
+            },
         )
         assert applied.status_code == 200
-        assert all(d["id"] != rep_id for d in applied.json()["preorder_drafts"])
+        assert all(d["id"] not in (rep_id, aut_id) for d in applied.json()["preorder_drafts"])
         pos = client.get("/api/preorders").json()
         created_po = next(p for p in pos if p["title"] == "NieR Replicant OST")
+        created_aut = next(p for p in pos if p["title"] == "NieR Automata OST")
         assert created_po["receipt_id"] is not None
         assert created_po["receipt_filename"] == "sqex.pdf"
         assert created_po["receipt_url"] == f"/api/receipts/{created_po['receipt_id']}/file"
+        assert created_po["order_type"] == "preorder"
+        assert created_aut["order_type"] == "preorder"
         assert created_po["expected_ship_date"] == "2027-Q3"
         assert created_po["price_usd"] == 42.5
         assert created_po["notes"] == "JP proxy"
@@ -2151,6 +2211,7 @@ def test_unmatched_enrichment_and_promote_to_preorder_draft(tmp_path: Path) -> N
         assert draft["retailer"] == "iam8bit"
         assert draft["order_date"] == "2026-12-15"
         assert draft["expected_ship_date"] == "2027-Q1"
+        assert draft["order_type"] == "order"
         assert draft["order_number"] == "SG-777"
         assert draft["receipt_id"] == um["receipt_id"]
         assert draft["price_usd"] == pytest.approx(9500.0 * 0.0068, abs=1e-6)
@@ -2199,6 +2260,7 @@ def test_preorder_arrive_carryover_and_orphan_cleanup(tmp_path: Path) -> None:
         )
         assert po_a.status_code == 201
         po_a_body = po_a.json()
+        assert po_a_body["order_type"] == "order"
         assert po_a_body["currency"] == "JPY"
         assert po_a_body["receipt_url"] == f"/api/receipts/{rc_a}/file"
 
@@ -2211,7 +2273,7 @@ def test_preorder_arrive_carryover_and_orphan_cleanup(tmp_path: Path) -> None:
         assert arr_a.json()["original_amount"] == 7000.0
         detail_201 = client.get("/api/collection/201").json()
         carried_a = next(r for r in detail_201["receipts"] if r["receipt_id"] == rc_a)
-        assert carried_a["evidence"] == "Carried over from preorder"
+        assert carried_a["evidence"] == "Carried over from order"
         assert carried_a["confidence"] == "high"
         assert carried_a["order_number"] == "JP-7000"
         assert carried_a["item_price"] == 6000.0
@@ -2224,7 +2286,7 @@ def test_preorder_arrive_carryover_and_orphan_cleanup(tmp_path: Path) -> None:
         assert po_a_after["status"] == "arrived"
         assert po_a_after["linked_release_id"] == 201
 
-        # Case B: remove_preorder=True still carries receipt over and keeps file on disk
+        # Case B: remove_preorder=True with order_type='preorder' carries receipt over
         rc_b = _make_receipt("rc_b")
         po_b = client.post(
             "/api/preorders",
@@ -2239,8 +2301,10 @@ def test_preorder_arrive_carryover_and_orphan_cleanup(tmp_path: Path) -> None:
                 "shipping_cost": 7.0,
                 "order_total": 52.0,
                 "receipt_id": rc_b,
+                "order_type": "preorder",
             },
         ).json()
+        assert po_b["order_type"] == "preorder"
         arr_b = client.post(
             f"/api/preorders/{po_b['id']}/arrive",
             json={"release_id": 202, "purchase_date": "2026-11-16", "remove_preorder": True},

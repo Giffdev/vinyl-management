@@ -667,7 +667,7 @@ describe("PurchasesPage", () => {
     );
 
     const receiptTab = await screen.findByRole("tab", { name: /Receipt Intake/i });
-    const ordersTab = screen.getByRole("tab", { name: /Preorders & Unassigned/i });
+    const ordersTab = screen.getByRole("tab", { name: /Orders & Pre-orders/i });
     const triageTab = screen.getByRole("tab", { name: /Triage/i });
 
     await waitFor(() => {
@@ -751,9 +751,14 @@ describe("PurchasesPage", () => {
     expect(screen.getByText("Unassigned Purchases (0)")).toBeInTheDocument();
     expect(screen.getByText("No unassigned purchases")).toBeInTheDocument();
 
-    // Open preorder form, submit, verify POST and auto-collapse
-    await user.click(screen.getByRole("button", { name: "Add Preorder" }));
-    await user.type(screen.getByPlaceholderText("Album / boxset title"), "New Vinyl Preorder");
+    // Open order form, submit (defaults to order_type: "order"), verify POST and auto-collapse
+    await user.click(screen.getByRole("button", { name: "Add Order" }));
+    expect(
+      within(screen.getByRole("group", { name: "New order type" })).getByRole("button", {
+        name: "Order",
+      }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await user.type(screen.getByPlaceholderText("Album / boxset title"), "New Vinyl Order");
     await user.type(screen.getByPlaceholderText("Price USD"), "42.50");
     await user.type(screen.getByPlaceholderText("Retailer"), "Bandcamp");
     await user.click(screen.getByRole("button", { name: /^Add$/ }));
@@ -764,11 +769,43 @@ describe("PurchasesPage", () => {
         expect.objectContaining({
           method: "POST",
           body: JSON.stringify({
-            title: "New Vinyl Preorder",
+            title: "New Vinyl Order",
             price_usd: 42.5,
             retailer: "Bandcamp",
             order_date: null,
             expected_ship_date: null,
+            order_type: "order",
+            notes: null,
+          }),
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.queryByPlaceholderText("Album / boxset title")).not.toBeInTheDocument();
+    });
+
+    // Re-open, flip to Pre-order, verify placeholder switches & POST sends order_type: "preorder"
+    await user.click(screen.getByRole("button", { name: "Add Order" }));
+    const typeToggle = screen.getByRole("group", { name: "New order type" });
+    await user.click(within(typeToggle).getByRole("button", { name: "Pre-order" }));
+    expect(screen.getByPlaceholderText("Est. ship (e.g. 2027-Q2)")).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText("Album / boxset title"), "New Vinyl Preorder");
+    await user.type(screen.getByPlaceholderText("Price USD"), "55");
+    await user.type(screen.getByPlaceholderText("Retailer"), "Mondo");
+    await user.click(screen.getByRole("button", { name: /^Add$/ }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/preorders",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({
+            title: "New Vinyl Preorder",
+            price_usd: 55,
+            retailer: "Mondo",
+            order_date: null,
+            expected_ship_date: null,
+            order_type: "preorder",
             notes: null,
           }),
         }),
@@ -803,7 +840,83 @@ describe("PurchasesPage", () => {
     await waitFor(() => {
       expect(screen.queryByPlaceholderText("Release title")).not.toBeInTheDocument();
     });
-    expect(onRefresh).toHaveBeenCalledTimes(2);
+    expect(onRefresh).toHaveBeenCalledTimes(3);
+  });
+
+  it("filters Orders & Pre-orders rows by type and toggles order_type via row select", async () => {
+    const patchCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const mixedOrders: PreorderRecord[] = [
+      {
+        ...SAMPLE_PREORDERS[0],
+        order_type: "preorder",
+        expected_ship_date: "2027-Q2",
+      },
+      {
+        ...SAMPLE_PREORDERS[1],
+        id: 3,
+        title: "In-Transit Vinyl",
+        order_type: "order",
+        status: "shipped",
+        expected_ship_date: "2027-01-05",
+      },
+    ];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/purchases/triage/queue") {
+        return new Response(JSON.stringify(emptyQueueResponse()), { status: 200 });
+      }
+      if (url.startsWith("/api/preorders/") && init?.method === "PATCH") {
+        patchCalls.push({
+          url,
+          body: JSON.parse(String(init.body || "{}")) as Record<string, unknown>,
+        });
+        return new Response(JSON.stringify({ id: 3, order_type: "preorder" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onRefresh = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <PurchasesPage
+        inbox={[]}
+        preorders={mixedOrders}
+        unassigned={[]}
+        releases={RELEASES}
+        retailers={["Bandcamp", "Laced Records"]}
+        onRefresh={onRefresh}
+        onSelectRelease={vi.fn()}
+        activeSubTab="orders"
+      />,
+    );
+
+    expect(screen.getByText("Orders & Pre-orders (2)")).toBeInTheDocument();
+    expect(screen.getByText("PRE-ORDER")).toBeInTheDocument();
+    expect(screen.getByText("ORDER")).toBeInTheDocument();
+    expect(screen.getByText(/Est\. ship: 2027-Q2/)).toBeInTheDocument();
+    expect(screen.getByText(/Est\. delivery: 2027-01-05/)).toBeInTheDocument();
+
+    const filterGroup = screen.getByRole("group", { name: "Filter by order type" });
+    await user.click(within(filterGroup).getByRole("button", { name: "Orders (1)" }));
+    expect(screen.getByText("In-Transit Vinyl")).toBeInTheDocument();
+    expect(screen.queryByText("Future Boxset")).not.toBeInTheDocument();
+
+    await user.click(within(filterGroup).getByRole("button", { name: "Pre-orders (1)" }));
+    expect(screen.getByText("Future Boxset")).toBeInTheDocument();
+    expect(screen.queryByText("In-Transit Vinyl")).not.toBeInTheDocument();
+
+    await user.click(within(filterGroup).getByRole("button", { name: "All (2)" }));
+    await user.selectOptions(
+      screen.getByLabelText("Order type for In-Transit Vinyl"),
+      "preorder",
+    );
+
+    await waitFor(() => {
+      expect(patchCalls).toEqual([{ url: "/api/preorders/3", body: { order_type: "preorder" } }]);
+    });
+    expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 
   it("edits match details inline, links a sibling bundle record, and splits shared bundle amounts equally", async () => {
@@ -1290,10 +1403,10 @@ describe("PurchasesPage", () => {
       />,
     );
 
-    // Switch to Preorders & Unassigned tab
-    await user.click(await screen.findByRole("tab", { name: /Preorders & Unassigned/i }));
+    // Switch to Orders & Pre-orders tab
+    await user.click(await screen.findByRole("tab", { name: /Orders & Pre-orders/i }));
 
-    // Preorder row displays Est. ship, Order #, and View Receipt
+    // Existing row without order_type preserves PRE-ORDER and displays Est. ship, Order #, and View Receipt
     expect(screen.getByText(/Est\. ship: 2027-Q2/)).toBeInTheDocument();
     expect(screen.getByText("Order #BC-2027")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "View Receipt" })).toHaveAttribute(
@@ -1301,10 +1414,10 @@ describe("PurchasesPage", () => {
       "/api/receipts/77/file",
     );
 
-    // Scan Receipt shortcut switches to Receipt Intake with New Pre-orders active
+    // Scan Receipt shortcut switches to Receipt Intake with Orders & Pre-orders active
     await user.click(screen.getByRole("button", { name: "Scan Receipt" }));
     expect(
-      await screen.findByText(/Drop pre-order confirmation screenshots or PDFs here/i),
+      await screen.findByText(/Drop order or pre-order confirmation screenshots or PDFs here/i),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Missing Receipts Scope/i)).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Receipt Intake/i })).toHaveAttribute(
@@ -1473,7 +1586,7 @@ describe("PurchasesPage", () => {
     });
 
     // Duplicate draft unchecked by default -> Add Selected (1)
-    expect(screen.getByText("Extracted Pre-order Drafts (2)")).toBeInTheDocument();
+    expect(screen.getByText("Extracted Order Drafts (2)")).toBeInTheDocument();
     expect(screen.getByText("Possible duplicate: Future Boxset")).toBeInTheDocument();
     expect(
       screen.getByRole("checkbox", { name: "Select preorder draft for Hades II 2LP" }),
@@ -1483,8 +1596,19 @@ describe("PurchasesPage", () => {
     ).not.toBeChecked();
     expect(screen.getByRole("button", { name: "Add Selected (1)" })).toBeInTheDocument();
 
-    // Multi-item preorder bundle bar splits equally
-    expect(screen.getByText("2 pre-orders")).toBeInTheDocument();
+    // Drafts default to Order ("Add Order"); flipping Hades II 2LP pill switches button to "Add Pre-order"
+    const hadesCard = document.getElementById("preorder-draft-1")!;
+    expect(within(hadesCard).getByRole("button", { name: "Add Order" })).toBeInTheDocument();
+    await user.click(
+      within(screen.getByRole("group", { name: "Order type for Hades II 2LP" })).getByRole(
+        "button",
+        { name: "Pre-order" },
+      ),
+    );
+    expect(within(hadesCard).getByRole("button", { name: "Add Pre-order" })).toBeInTheDocument();
+
+    // Multi-item bundle bar splits equally
+    expect(screen.getByText("2 items")).toBeInTheDocument();
     await user.click(
       screen.getByRole("button", { name: "Split preorder bundle equally for bundle-po.pdf" }),
     );
@@ -1496,12 +1620,12 @@ describe("PurchasesPage", () => {
       body: { item_price: 40, shipping_cost: 5, tax_amount: 2, price_usd: 47 },
     });
 
-    // Unmatched order displays metadata and + Save as Preorder promotes it to drafts
+    // Unmatched order displays metadata and + Save as Order promotes it to drafts
     expect(screen.getByText("Chrono Trigger PO")).toBeInTheDocument();
     expect(screen.getByText("Square Enix")).toBeInTheDocument();
     expect(screen.getByText(/6500\.00 JPY/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Save as Preorder" }));
-    expect(await screen.findByText("Extracted Pre-order Drafts (3)")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save as Order" }));
+    expect(await screen.findByText("Extracted Order Drafts (3)")).toBeInTheDocument();
     expect(screen.queryByText("Chrono Trigger PO")).not.toBeInTheDocument(); // now inside title input
 
     // Inline breakdown editor on Hades II 2LP
@@ -1513,21 +1637,23 @@ describe("PurchasesPage", () => {
     await waitFor(() => {
       expect(patchCalls[2].url).toBe("/api/purchases/triage/queue/preorders/1");
       expect(patchCalls[2].body.notes).toBe("Collector edition");
+      expect(patchCalls[2].body.order_type).toBe("preorder");
     });
 
     // Dismiss duplicate draft #2
     await user.click(
       screen.getByRole("button", { name: "Dismiss preorder draft for Future Boxset" }),
     );
-    expect(await screen.findByText("Extracted Pre-order Drafts (2)")).toBeInTheDocument();
+    expect(await screen.findByText("Extracted Order Drafts (2)")).toBeInTheDocument();
 
-    // Batch apply remaining selected drafts (Hades II 2LP + promoted Chrono Trigger PO)
+    // Batch apply remaining selected drafts (Hades II 2LP flipped to preorder + Chrono Trigger PO defaulting to order)
     await user.click(screen.getByRole("button", { name: "Add Selected (2)" }));
     await waitFor(() => {
       expect(applyBody).toEqual({
         items: [
           {
             draft_id: 1,
+            order_type: "preorder",
             title: "Hades II 2LP",
             retailer: "iam8bit",
             price_usd: 47,
@@ -1536,6 +1662,7 @@ describe("PurchasesPage", () => {
           },
           {
             draft_id: 3,
+            order_type: "order",
             title: "Chrono Trigger PO",
             retailer: "Square Enix",
             price_usd: 44.2,
@@ -1546,7 +1673,7 @@ describe("PurchasesPage", () => {
       });
     });
     expect(onRefresh).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText(/Extracted Pre-order Drafts/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Extracted Order Drafts/)).not.toBeInTheDocument();
   });
 
   it("prefills manual link modal from detected_summary and shows Clear Workbench reassurance copy", async () => {

@@ -221,6 +221,7 @@ CREATE TABLE IF NOT EXISTS preorders (
     tax_amount REAL,
     order_total REAL,
     receipt_id INTEGER,
+    order_type TEXT NOT NULL DEFAULT 'preorder',
     status TEXT NOT NULL DEFAULT 'pending',
     notes TEXT,
     linked_release_id INTEGER,
@@ -412,6 +413,7 @@ CREATE TABLE IF NOT EXISTS triage_preorder_drafts (
     order_date TEXT,
     expected_ship_date TEXT,
     order_number TEXT,
+    order_type TEXT NOT NULL DEFAULT 'order',
     currency TEXT,
     item_price REAL,
     shipping_cost REAL,
@@ -569,6 +571,17 @@ def _clean_non_neg_money(value: Any, field_name: str) -> float | None:
     if num < 0:
         raise ValueError(f"{field_name} cannot be negative")
     return round(num, 2)
+
+
+def _clean_order_type(raw: Any, default: str = "order") -> str:
+    if raw is None:
+        return default
+    text = str(raw).strip().lower()
+    if not text:
+        return default
+    if text not in ("order", "preorder"):
+        raise ValueError(f"Invalid order_type: {raw!r} (expected 'order' or 'preorder')")
+    return text
 
 
 def _clean_optional_str(value: Any, max_len: int) -> str | None:
@@ -850,9 +863,20 @@ class VinylStore:
                 ("shipping_cost", "REAL"),
                 ("tax_amount", "REAL"),
                 ("order_total", "REAL"),
+                ("order_type", "TEXT NOT NULL DEFAULT 'preorder'"),
             ):
                 if col_name not in po_cols:
                     conn.execute(f"ALTER TABLE preorders ADD COLUMN {col_name} {col_def}")
+            # Idempotent migration for pre-existing triage_preorder_drafts tables
+            tpd_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(triage_preorder_drafts)").fetchall()
+            }
+            if "order_type" not in tpd_cols:
+                conn.execute(
+                    "ALTER TABLE triage_preorder_drafts "
+                    "ADD COLUMN order_type TEXT NOT NULL DEFAULT 'order'"
+                )
             # Idempotent migrations for pre-existing triage_unmatched tables
             tu_cols = {
                 str(r["name"])
@@ -1920,6 +1944,7 @@ class VinylStore:
         data["receipt_url"] = (
             f"/api/receipts/{receipt_id}/file" if receipt_id is not None else None
         )
+        data["order_type"] = _clean_order_type(data.get("order_type"), default="preorder")
         return data
 
     def list_preorders(self) -> list[dict[str, Any]]:
@@ -1963,6 +1988,7 @@ class VinylStore:
         tax_amount: float | None = None,
         order_total: float | None = None,
         receipt_id: int | None = None,
+        order_type: str = "order",
         status: str = "pending",
         notes: str | None = None,
         linked_release_id: int | None = None,
@@ -1978,6 +2004,7 @@ class VinylStore:
         cleaned_order_date = _clean_optional_str(order_date, 32)
         cleaned_expected_ship = _clean_optional_str(expected_ship_date, 40)
         cleaned_order_number = _clean_optional_str(order_number, 120)
+        cleaned_order_type = _clean_order_type(order_type, default="order")
         cleaned_notes = _clean_optional_str(notes, 1000)
         now = utc_now_iso()
         with self.connect() as conn:
@@ -1986,9 +2013,9 @@ class VinylStore:
                 INSERT INTO preorders (
                     title, price_usd, retailer, order_date, expected_ship_date,
                     order_number, currency, item_price, shipping_cost, tax_amount,
-                    order_total, receipt_id, status, notes, linked_release_id,
+                    order_total, receipt_id, order_type, status, notes, linked_release_id,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     title.strip(),
@@ -2003,6 +2030,7 @@ class VinylStore:
                     cleaned_tax,
                     cleaned_total,
                     int(receipt_id) if receipt_id is not None else None,
+                    cleaned_order_type,
                     status,
                     cleaned_notes,
                     linked_release_id,
@@ -2035,6 +2063,7 @@ class VinylStore:
             "tax_amount",
             "order_total",
             "receipt_id",
+            "order_type",
             "status",
             "notes",
             "linked_release_id",
@@ -2064,6 +2093,9 @@ class VinylStore:
                 filtered[k] = str(v).strip()
             elif k == "receipt_id":
                 filtered[k] = int(v) if v is not None else None
+            elif k == "order_type":
+                if v is not None:
+                    filtered[k] = _clean_order_type(v, default="order")
             else:
                 filtered[k] = v
         if not filtered:
@@ -3349,6 +3381,7 @@ class VinylStore:
             "order_date": row["order_date"],
             "expected_ship_date": row["expected_ship_date"],
             "order_number": row["order_number"],
+            "order_type": _clean_order_type(row["order_type"], default="order"),
             "currency": row["currency"],
             "item_price": row["item_price"],
             "shipping_cost": row["shipping_cost"],
@@ -3401,10 +3434,10 @@ class VinylStore:
                     """
                     INSERT INTO triage_preorder_drafts (
                         title, retailer, order_date, expected_ship_date, order_number,
-                        currency, item_price, shipping_cost, tax_amount, order_total,
+                        order_type, currency, item_price, shipping_cost, tax_amount, order_total,
                         price_usd, confidence, evidence, notes, source_item_id,
                         receipt_id, raw_details_json, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         title,
@@ -3412,6 +3445,7 @@ class VinylStore:
                         _clean_optional_str(item.get("order_date"), 32),
                         _clean_optional_str(item.get("expected_ship_date"), 40),
                         _clean_optional_str(item.get("order_number"), 120),
+                        _clean_order_type(item.get("order_type"), default="order"),
                         cur_code,
                         _clean_non_neg_money(item.get("item_price"), "item_price"),
                         _clean_non_neg_money(item.get("shipping_cost"), "shipping_cost"),
@@ -3489,6 +3523,7 @@ class VinylStore:
             "order_date",
             "expected_ship_date",
             "order_number",
+            "order_type",
             "currency",
             "item_price",
             "shipping_cost",
@@ -3516,6 +3551,9 @@ class VinylStore:
                 cleaned[k] = _clean_optional_str(v, 40)
             elif k == "order_number":
                 cleaned[k] = _clean_optional_str(v, 120)
+            elif k == "order_type":
+                if v is not None:
+                    cleaned[k] = _clean_order_type(v, default="order")
             elif k == "currency":
                 cleaned[k] = _clean_currency_code(v)
             elif k in ("item_price", "shipping_cost", "tax_amount", "order_total", "price_usd"):
@@ -3606,10 +3644,12 @@ class VinylStore:
                 """
                 INSERT INTO triage_preorder_drafts (
                     title, retailer, order_date, expected_ship_date, order_number,
-                    currency, item_price, shipping_cost, tax_amount, order_total,
+                    order_type, currency, item_price, shipping_cost, tax_amount, order_total,
                     price_usd, confidence, evidence, notes, source_item_id,
                     receipt_id, raw_details_json, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'medium', ?, ?, ?, ?, NULL, ?, ?)
+                ) VALUES (
+                    ?, ?, ?, ?, ?, 'order', ?, ?, ?, ?, ?, ?, 'medium', ?, ?, ?, ?, NULL, ?, ?
+                )
                 """,
                 (
                     str(u_row["label"]).strip()[:300],

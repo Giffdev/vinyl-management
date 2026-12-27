@@ -220,9 +220,10 @@ _TRIAGE_JSON_SCHEMA: dict[str, Any] = {
 }
 
 _PREORDER_SYSTEM_PROMPT = (
-    "You extract vinyl/music PRE-ORDER confirmation details from one or more order-confirmation "
-    "screenshots or PDF receipts/invoices (Shopify, Bandcamp, PlayAsia, Amazon, Laced, Mondo, "
-    "CDJapan, Tower Records, Xianyu, Gmail print-to-PDF, etc., in English, Japanese, or Chinese).\n"
+    "You extract vinyl/music ORDER or PRE-ORDER confirmation details from one or more "
+    "order-confirmation screenshots or PDF receipts/invoices (Shopify, Bandcamp, PlayAsia, Amazon, "
+    "Laced, Mondo, CDJapan, Tower Records, Xianyu, Gmail print-to-PDF, etc., in English, Japanese, "
+    "or Chinese).\n"
     "Rules:\n"
     "- Emit one entry in `items` for each distinct vinyl/music item shown in the attachments. "
     "Skip non-music items, ads, shipping insurance, and unrelated email footers.\n"
@@ -231,7 +232,7 @@ _PREORDER_SYSTEM_PROMPT = (
     "- `retailer`: storefront or seller name (empty string if unreadable).\n"
     "- `order_date`: ALWAYS the ORDER / PURCHASE date in `YYYY-MM-DD`, or `null` if missing. "
     "NEVER put an estimated ship date, release date, or dispatch window into `order_date`.\n"
-    "- `expected_ship_date`: optional estimated ship/release window string if shown "
+    "- `expected_ship_date`: optional estimated ship/delivery/release window string if shown "
     "(e.g. `2027-Q2`, `2027-05`, `2027-05-15`), else `null`.\n"
     "- `order_number`, `currency` (3-letter ISO code like USD/JPY/CNY/EUR/GBP), `item_price`, "
     "`shipping_cost`, `tax_amount`, `order_total`: nullable; return `null` for any field not "
@@ -241,8 +242,8 @@ _PREORDER_SYSTEM_PROMPT = (
     "`tax_amount`, and `order_total` are the order-level shipping, tax, and grand total.\n"
     "- Set `source_file_index` to the 1-based attachment index where the item appears (1..N). "
     "Never echo items from `existing_preorders` unless they actually appear in an attached file.\n"
-    "- If no vinyl/music pre-order items are readable in an attachment or blank page, return "
-    "`{\"items\": []}`.\n"
+    "- If no vinyl/music order or pre-order items are readable in an attachment or blank page, "
+    'return `{"items": []}`.\n'
     "- Keep each `evidence` string short (<= 80 characters).\n"
     "- Output strictly a JSON object matching the schema.\n"
 )
@@ -1065,11 +1066,13 @@ async def extract_preorders_from_screenshots(
         if len(normalized_items) == 1
         else f"all {len(normalized_items)} attachments below"
     )
-    intro_parts = [f"Extract every distinct vinyl/music pre-order item from {count_label}."]
+    intro_parts = [
+        f"Extract every distinct vinyl/music order or pre-order item from {count_label}."
+    ]
     if compact_existing:
         intro_parts.append(
-            "Reference list of currently active pre-orders (JSON, for context only — do not "
-            "echo entries that are not visible in the attached files):\n"
+            "Reference list of currently active orders & pre-orders (JSON, for context only — "
+            "do not echo entries that are not visible in the attached files):\n"
             f"{json.dumps(compact_existing, ensure_ascii=False)}"
         )
 

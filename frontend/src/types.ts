@@ -8,6 +8,7 @@ export type CoverSource =
   | "custom_url"
   | "custom_upload";
 export type PreorderStatus = "pending" | "shipped" | "arrived";
+export type OrderType = "order" | "preorder";
 export type PriceRefreshMode = "daily" | "weekly" | "rolling";
 export type WantlistPriority = "high" | "normal" | "paused";
 export type WantlistAlertType = "target_hit" | "back_in_stock" | "price_drop" | "new_low";
@@ -564,6 +565,7 @@ export interface PreorderRecord {
   receipt_id?: number | null;
   receipt_filename?: string | null;
   receipt_url?: string | null;
+  order_type?: OrderType;
   status: PreorderStatus;
   notes: string | null;
   linked_release_id: number | null;
@@ -888,6 +890,7 @@ export interface TriagePreorderDraftRecord {
   order_date: string | null;
   expected_ship_date?: string | null;
   order_number?: string | null;
+  order_type?: OrderType;
   currency?: string | null;
   item_price?: number | null;
   shipping_cost?: number | null;
@@ -913,6 +916,7 @@ export interface TriagePreorderDraftUpdateInput {
   order_date?: string | null;
   expected_ship_date?: string | null;
   order_number?: string | null;
+  order_type?: OrderType;
   currency?: string | null;
   item_price?: number | null;
   shipping_cost?: number | null;
@@ -931,6 +935,7 @@ export interface TriagePreorderApplyItem {
   order_date?: string | null;
   expected_ship_date?: string | null;
   order_number?: string | null;
+  order_type?: OrderType;
   currency?: string | null;
   item_price?: number | null;
   shipping_cost?: number | null;

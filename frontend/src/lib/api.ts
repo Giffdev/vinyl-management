@@ -16,6 +16,7 @@ import type {
   InboxItem,
   JobType,
   ManualTriageMatchInput,
+  OrderType,
   PortfolioStats,
   PreorderRecord,
   PreorderStatus,
@@ -324,6 +325,7 @@ export const api = {
     tax_amount?: number | null;
     order_total?: number | null;
     receipt_id?: number | null;
+    order_type?: OrderType;
     status?: PreorderStatus;
     notes?: string | null;
   }) =>
@@ -346,6 +348,7 @@ export const api = {
       tax_amount: number | null;
       order_total: number | null;
       receipt_id: number | null;
+      order_type: OrderType;
       status: PreorderStatus;
       notes: string | null;
     }>,

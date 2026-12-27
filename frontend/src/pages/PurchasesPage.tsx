@@ -347,8 +347,8 @@ export function PurchasesPage({
           >
             <Package className="hidden h-3.5 w-3.5 sm:block" />
             <span>
-              Preorders<span className="hidden sm:inline"> &amp; Unassigned</span>
-              <span className="sr-only sm:hidden"> &amp; Unassigned</span>
+              Orders<span className="hidden sm:inline"> &amp; Pre-orders</span>
+              <span className="sr-only sm:hidden"> &amp; Pre-orders</span>
             </span>
             {ordersBadgeCount > 0 && (
               <span
@@ -441,7 +441,7 @@ export function PurchasesPage({
         )}
 
         {currentSubTab === "orders" && (
-          <div role="tabpanel" aria-label="Preorders and Unassigned">
+          <div role="tabpanel" aria-label="Orders and Pre-orders">
             <OrdersPanel
               preorders={preorders}
               unassigned={unassigned}

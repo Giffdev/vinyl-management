@@ -11,6 +11,7 @@ _ASCII_DIGITS_RE = re.compile(r"^[0-9]+$")
 
 ValueSource = Literal["marketplace", "history", "purchase", "raw"]
 PreorderStatus = Literal["pending", "shipped", "arrived"]
+OrderType = Literal["order", "preorder"]
 PriceRefreshMode = Literal["daily", "weekly", "rolling"]
 JobType = Literal["light", "prices", "full"]
 CoverSource = Literal[
@@ -553,6 +554,7 @@ class PreorderRecord(BaseModel):
     receipt_id: int | None = None
     receipt_filename: str | None = None
     receipt_url: str | None = None
+    order_type: OrderType = "preorder"
     status: PreorderStatus = "pending"
     notes: str | None = None
     linked_release_id: int | None = None
@@ -573,6 +575,7 @@ class PreorderInput(BaseModel):
     tax_amount: float | None = Field(default=None, ge=0)
     order_total: float | None = Field(default=None, ge=0)
     receipt_id: int | None = None
+    order_type: OrderType = "order"
     status: PreorderStatus = "pending"
     notes: str | None = None
 
@@ -590,6 +593,7 @@ class PreorderUpdate(BaseModel):
     tax_amount: float | None = Field(default=None, ge=0)
     order_total: float | None = Field(default=None, ge=0)
     receipt_id: int | None = None
+    order_type: OrderType | None = None
     status: PreorderStatus | None = None
     notes: str | None = None
 
@@ -1069,6 +1073,7 @@ class TriagePreorderDraftRecord(BaseModel):
     order_date: str | None = None
     expected_ship_date: str | None = None
     order_number: str | None = None
+    order_type: OrderType = "order"
     currency: str | None = None
     item_price: float | None = None
     shipping_cost: float | None = None
@@ -1094,6 +1099,7 @@ class TriagePreorderDraftUpdateInput(BaseModel):
     order_date: str | None = Field(default=None, max_length=32)
     expected_ship_date: str | None = Field(default=None, max_length=40)
     order_number: str | None = Field(default=None, max_length=120)
+    order_type: OrderType | None = None
     currency: str | None = Field(default=None, max_length=12)
     item_price: float | None = Field(default=None, ge=0)
     shipping_cost: float | None = Field(default=None, ge=0)
@@ -1112,6 +1118,7 @@ class TriagePreorderApplyItem(BaseModel):
     order_date: str | None = Field(default=None, max_length=32)
     expected_ship_date: str | None = Field(default=None, max_length=40)
     order_number: str | None = Field(default=None, max_length=120)
+    order_type: OrderType | None = None
     currency: str | None = Field(default=None, max_length=12)
     item_price: float | None = Field(default=None, ge=0)
     shipping_cost: float | None = Field(default=None, ge=0)

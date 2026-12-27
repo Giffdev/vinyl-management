@@ -3,12 +3,17 @@ import { useState } from "react";
 import { api } from "../lib/api";
 import { formatDateShort, formatUsd } from "../lib/format";
 import type {
+  OrderType,
   PreorderRecord,
   PreorderStatus,
   ReleaseSummary,
   UnassignedRecord,
 } from "../types";
 import { ReleasePickerModal } from "./ReleasePickerModal";
+
+function resolveOrderType(po: PreorderRecord): OrderType {
+  return po.order_type === "order" ? "order" : "preorder";
+}
 
 interface OrdersPanelProps {
   preorders: PreorderRecord[];
@@ -31,12 +36,14 @@ export function OrdersPanel({
   const [busy, setBusy] = useState(false);
 
   const [showPreorderForm, setShowPreorderForm] = useState(false);
+  const [poOrderType, setPoOrderType] = useState<OrderType>("order");
   const [poTitle, setPoTitle] = useState("");
   const [poPrice, setPoPrice] = useState("");
   const [poRetailer, setPoRetailer] = useState("");
   const [poDate, setPoDate] = useState("");
   const [poExpectedShip, setPoExpectedShip] = useState("");
   const [poNotes, setPoNotes] = useState("");
+  const [typeFilter, setTypeFilter] = useState<"all" | OrderType>("all");
 
   const [showUnassignedForm, setShowUnassignedForm] = useState(false);
   const [uaTitle, setUaTitle] = useState("");
@@ -64,8 +71,10 @@ export function OrdersPanel({
         retailer: poRetailer.trim(),
         order_date: poDate || null,
         expected_ship_date: poExpectedShip.trim() || null,
+        order_type: poOrderType,
         notes: poNotes.trim() || null,
       });
+      setPoOrderType("order");
       setPoTitle("");
       setPoPrice("");
       setPoRetailer("");
@@ -75,7 +84,20 @@ export function OrdersPanel({
       setShowPreorderForm(false);
       onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to add preorder");
+      setError(err instanceof Error ? err.message : "Failed to add order");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePreorderType = async (id: number, orderType: OrderType) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.updatePreorder(id, { order_type: orderType });
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update order type");
     } finally {
       setBusy(false);
     }
@@ -88,7 +110,7 @@ export function OrdersPanel({
       await api.updatePreorder(id, { status });
       onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update preorder");
+      setError(err instanceof Error ? err.message : "Failed to update order");
     } finally {
       setBusy(false);
     }
@@ -101,7 +123,7 @@ export function OrdersPanel({
       await api.deletePreorder(id);
       onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete preorder");
+      setError(err instanceof Error ? err.message : "Failed to delete order");
     } finally {
       setBusy(false);
     }
@@ -175,6 +197,12 @@ export function OrdersPanel({
   const activePreordersTotal = preorders
     .filter((p) => p.status !== "arrived")
     .reduce((acc, p) => acc + p.price_usd, 0);
+  const orderCount = preorders.filter((p) => resolveOrderType(p) === "order").length;
+  const preorderCount = preorders.length - orderCount;
+  const filteredPreorders =
+    typeFilter === "all"
+      ? preorders
+      : preorders.filter((p) => resolveOrderType(p) === typeFilter);
   const unassignedTotal = unassigned.reduce((acc, u) => acc + u.price_usd, 0);
 
   return (
@@ -191,13 +219,13 @@ export function OrdersPanel({
         ))}
       </datalist>
 
-      {/* Preorders */}
+      {/* Orders & Pre-orders */}
       <section>
         <div className="flex items-center justify-between gap-2 border-b border-ink/[0.12] pb-2 sm:gap-3 sm:pb-3">
           <div className="flex min-w-0 flex-col sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-3">
             <h2 className="flex items-center gap-2 font-serif text-lg font-medium text-ink sm:text-xl">
               <Package className="h-4 w-4 text-accent" />
-              Preorders ({preorders.length})
+              Orders &amp; Pre-orders ({preorders.length})
             </h2>
             <span className="font-mono text-[10.5px] text-accent tabular-nums sm:text-[11px]">
               Active spend: {formatUsd(activePreordersTotal)}
@@ -219,7 +247,7 @@ export function OrdersPanel({
             )}
             <button
               type="button"
-              aria-label={showPreorderForm ? "Cancel" : "Add Preorder"}
+              aria-label={showPreorderForm ? "Cancel" : "Add Order"}
               onClick={() => setShowPreorderForm((v) => !v)}
               className={
                 showPreorderForm
@@ -231,18 +259,76 @@ export function OrdersPanel({
                 "Cancel"
               ) : (
                 <>
-                  <Plus className="h-3.5 w-3.5" /> Add<span className="hidden sm:inline"> Preorder</span>
+                  <Plus className="h-3.5 w-3.5" /> Add<span className="hidden sm:inline"> Order</span>
                 </>
               )}
             </button>
           </div>
         </div>
 
+        {preorders.length > 0 && (
+          <div
+            className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-ink/[0.08] font-mono text-[10px] uppercase tracking-[0.05em]"
+            role="group"
+            aria-label="Filter by order type"
+          >
+            {(
+              [
+                ["all", `All (${preorders.length})`],
+                ["order", `Orders (${orderCount})`],
+                ["preorder", `Pre-orders (${preorderCount})`],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={typeFilter === value}
+                onClick={() => setTypeFilter(value)}
+                className={`border-b-2 pb-1.5 transition ${
+                  typeFilter === value
+                    ? "border-accent text-ink"
+                    : "border-transparent text-muted hover:text-ink"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {showPreorderForm && (
           <form
             onSubmit={handleAddPreorder}
             className="mt-4 grid grid-cols-1 gap-2.5 rounded-[3px] border border-ink/[0.13] bg-surface p-4 md:grid-cols-6"
           >
+            <div className="flex items-center gap-2 md:col-span-6">
+              <div
+                className="inline-flex rounded-[2px] border border-ink/[0.14] bg-canvas-deep p-0.5 font-mono text-[10px]"
+                role="group"
+                aria-label="New order type"
+              >
+                {(
+                  [
+                    ["order", "Order"],
+                    ["preorder", "Pre-order"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={poOrderType === value}
+                    onClick={() => setPoOrderType(value)}
+                    className={`rounded-[2px] px-2.5 py-1 uppercase tracking-[0.04em] transition ${
+                      poOrderType === value
+                        ? "bg-accent font-semibold text-canvas"
+                        : "text-muted hover:text-ink"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <input
               type="text"
               required
@@ -285,8 +371,16 @@ export function OrdersPanel({
             </button>
             <input
               type="text"
-              placeholder="Est. ship (e.g. 2027-Q2)"
-              aria-label="Estimated ship window"
+              placeholder={
+                poOrderType === "preorder"
+                  ? "Est. ship (e.g. 2027-Q2)"
+                  : "Est. delivery (optional)"
+              }
+              aria-label={
+                poOrderType === "preorder"
+                  ? "Estimated ship window"
+                  : "Estimated delivery window"
+              }
               value={poExpectedShip}
               onChange={(e) => setPoExpectedShip(e.target.value)}
               className="rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-1.5 font-mono text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none md:col-span-2"
@@ -302,95 +396,124 @@ export function OrdersPanel({
         )}
 
         <div className="divide-y divide-ink/[0.08]">
-          {preorders.map((po) => (
-            <div
-              key={po.id}
-              className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:gap-3 sm:py-3.5"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-serif text-[15px] text-ink">{po.title}</span>
-                  <span
-                    className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] ${
-                      po.status === "arrived"
-                        ? "border-gain/35 bg-gain/10 text-gain"
-                        : po.status === "shipped"
-                          ? "border-[#89b4c4]/35 bg-[#89b4c4]/10 text-[#89b4c4]"
-                          : "border-accent/35 bg-accent/10 text-accent"
-                    }`}
-                  >
-                    {po.status}
-                  </span>
-                </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted">
-                  <span className="font-mono text-ink tabular-nums">
-                    {formatUsd(po.price_usd)}
-                  </span>
-                  <span>· {po.retailer}</span>
-                  <span>· {formatDateShort(po.order_date)}</span>
-                  {po.expected_ship_date && (
-                    <span className="font-mono text-[11px] text-accent">
-                      · Est. ship: {po.expected_ship_date}
+          {filteredPreorders.map((po) => {
+            const poType = resolveOrderType(po);
+            const isPreorder = poType === "preorder";
+            return (
+              <div
+                key={po.id}
+                className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:gap-3 sm:py-3.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-serif text-[15px] text-ink">{po.title}</span>
+                    <span
+                      className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] ${
+                        isPreorder
+                          ? "border-accent/45 bg-accent/15 text-accent"
+                          : "border-ink/[0.18] bg-canvas-deep text-muted"
+                      }`}
+                    >
+                      {isPreorder ? "PRE-ORDER" : "ORDER"}
                     </span>
-                  )}
-                </div>
-                {(po.order_number || po.receipt_url) && (
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-                    {po.order_number && (
-                      <span className="rounded-[2px] border border-ink/[0.12] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
-                        Order #{po.order_number}
+                    <span
+                      className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] ${
+                        po.status === "arrived"
+                          ? "border-gain/35 bg-gain/10 text-gain"
+                          : po.status === "shipped"
+                            ? "border-[#89b4c4]/35 bg-[#89b4c4]/10 text-[#89b4c4]"
+                            : "border-accent/35 bg-accent/10 text-accent"
+                      }`}
+                    >
+                      {po.status}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted">
+                    <span className="font-mono text-ink tabular-nums">
+                      {formatUsd(po.price_usd)}
+                    </span>
+                    <span>· {po.retailer}</span>
+                    <span>· {formatDateShort(po.order_date)}</span>
+                    {po.expected_ship_date && (
+                      <span
+                        className={`font-mono text-[11px] ${
+                          isPreorder ? "text-accent" : "text-[#89b4c4]"
+                        }`}
+                      >
+                        · {isPreorder ? "Est. ship:" : "Est. delivery:"} {po.expected_ship_date}
                       </span>
                     )}
-                    {po.receipt_url && (
-                      <a
-                        href={po.receipt_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 text-[#89b4c4] transition hover:border-[#89b4c4]/50"
-                      >
-                        <FileText className="h-2.5 w-2.5" />
-                        View Receipt
-                      </a>
-                    )}
                   </div>
-                )}
-                {po.notes && <div className="mt-1 text-[11px] text-dim">{po.notes}</div>}
-              </div>
+                  {(po.order_number || po.receipt_url) && (
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                      {po.order_number && (
+                        <span className="rounded-[2px] border border-ink/[0.12] bg-canvas-deep px-1.5 py-0.5 text-ink/90">
+                          Order #{po.order_number}
+                        </span>
+                      )}
+                      {po.receipt_url && (
+                        <a
+                          href={po.receipt_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.14] bg-canvas-deep px-1.5 py-0.5 text-[#89b4c4] transition hover:border-[#89b4c4]/50"
+                        >
+                          <FileText className="h-2.5 w-2.5" />
+                          View Receipt
+                        </a>
+                      )}
+                    </div>
+                  )}
+                  {po.notes && <div className="mt-1 text-[11px] text-dim">{po.notes}</div>}
+                </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label={`Status for ${po.title}`}
-                  value={po.status}
-                  onChange={(e) => handlePreorderStatus(po.id, e.target.value as PreorderStatus)}
-                  className="rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-1 text-[11px] text-ink/90 focus:border-accent focus:outline-none"
-                >
-                  <option value="pending">Pending</option>
-                  <option value="shipped">Shipped</option>
-                  <option value="arrived">Arrived</option>
-                </select>
-                {po.status !== "arrived" && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label={`Order type for ${po.title}`}
+                    value={poType}
+                    onChange={(e) => handlePreorderType(po.id, e.target.value as OrderType)}
+                    className="rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-1 text-[11px] text-ink/90 focus:border-accent focus:outline-none"
+                  >
+                    <option value="order">Order</option>
+                    <option value="preorder">Pre-order</option>
+                  </select>
+                  <select
+                    aria-label={`Status for ${po.title}`}
+                    value={po.status}
+                    onChange={(e) => handlePreorderStatus(po.id, e.target.value as PreorderStatus)}
+                    className="rounded-[2px] border border-ink/[0.15] bg-canvas-deep px-2 py-1 text-[11px] text-ink/90 focus:border-accent focus:outline-none"
+                  >
+                    <option value="pending">Pending</option>
+                    <option value="shipped">Shipped</option>
+                    <option value="arrived">Arrived</option>
+                  </select>
+                  {po.status !== "arrived" && (
+                    <button
+                      type="button"
+                      onClick={() => setPickerTarget({ kind: "preorder", item: po })}
+                      className="inline-flex items-center gap-1 rounded-[2px] border border-gain/40 bg-gain/10 px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.04em] text-gain transition hover:bg-gain/20"
+                    >
+                      <Link2 className="h-3 w-3" />
+                      Arrived → Link
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => setPickerTarget({ kind: "preorder", item: po })}
-                    className="inline-flex items-center gap-1 rounded-[2px] border border-gain/40 bg-gain/10 px-2.5 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.04em] text-gain transition hover:bg-gain/20"
+                    onClick={() => handleDeletePreorder(po.id)}
+                    aria-label={`Delete order ${po.title}`}
+                    className="rounded-[2px] p-1.5 text-dim transition hover:bg-loss/10 hover:text-loss"
                   >
-                    <Link2 className="h-3 w-3" />
-                    Arrived → Link
+                    <Trash2 className="h-3.5 w-3.5" />
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => handleDeletePreorder(po.id)}
-                  aria-label={`Delete preorder ${po.title}`}
-                  className="rounded-[2px] p-1.5 text-dim transition hover:bg-loss/10 hover:text-loss"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
           {preorders.length === 0 && !showPreorderForm && (
-            <p className="py-4 text-xs text-dim">No preorders tracked.</p>
+            <p className="py-4 text-xs text-dim">No orders or pre-orders tracked.</p>
+          )}
+          {preorders.length > 0 && filteredPreorders.length === 0 && (
+            <p className="py-4 text-xs text-dim">No matching orders.</p>
           )}
         </div>
       </section>
@@ -547,7 +670,9 @@ export function OrdersPanel({
         open={pickerTarget !== null}
         title={
           pickerTarget?.kind === "preorder"
-            ? "Mark Preorder Arrived & Link Release"
+            ? resolveOrderType(pickerTarget.item) === "preorder"
+              ? "Mark Pre-order Arrived & Link Release"
+              : "Mark Order Arrived & Link Release"
             : "Match Unassigned Purchase to Release"
         }
         subtitle={

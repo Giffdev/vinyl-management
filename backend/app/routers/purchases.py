@@ -402,6 +402,7 @@ async def create_preorder(payload: PreorderInput, request: Request) -> PreorderR
             tax_amount=payload.tax_amount,
             order_total=payload.order_total,
             receipt_id=payload.receipt_id,
+            order_type=payload.order_type,
             status=payload.status,
             notes=payload.notes,
         )
@@ -518,7 +519,11 @@ async def arrive_preorder(
             tax_amount=preorder.get("tax_amount"),
             order_total=preorder.get("order_total"),
             confidence="high",
-            evidence="Carried over from preorder",
+            evidence=(
+                "Carried over from preorder"
+                if preorder.get("order_type") == "preorder"
+                else "Carried over from order"
+            ),
         )
     if payload.remove_preorder:
         store.delete_preorder(preorder_id)

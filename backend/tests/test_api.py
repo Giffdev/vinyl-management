@@ -182,7 +182,7 @@ def test_full_api_lifecycle(tmp_path: Path):
     assert mock_discogs.updated_instances == [("demo_user", 1, 5001, 1001, 5, None)]
     assert len(mock_discogs.updated_fields) == 3
 
-    # Preorder CRUD + arrive
+    # Preorder CRUD + order_type toggle + arrive
     po = client.post(
         "/api/preorders",
         json={
@@ -192,7 +192,24 @@ def test_full_api_lifecycle(tmp_path: Path):
             "order_date": "2026-08-01",
         },
     ).json()
+    assert po["order_type"] == "order"
     assert client.get("/api/preorders").json()[0]["title"] == "Test Preorder"
+    assert (
+        client.patch(f"/api/preorders/{po['id']}", json={"order_type": "preorder"}).json()[
+            "order_type"
+        ]
+        == "preorder"
+    )
+    assert (
+        client.patch(f"/api/preorders/{po['id']}", json={"order_type": "order"}).json()[
+            "order_type"
+        ]
+        == "order"
+    )
+    assert (
+        client.patch(f"/api/preorders/{po['id']}", json={"order_type": "invalid"}).status_code
+        == 422
+    )
     r = client.post(
         f"/api/preorders/{po['id']}/arrive",
         json={"release_id": 5001, "price_usd": 59.0, "remove_preorder": True},
