@@ -1,5 +1,5 @@
-import { Flame, Gem, Info, TrendingDown, TrendingUp } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Flame, Gem, Info, Palette, TrendingDown, TrendingUp, Wallet } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -14,18 +14,31 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { ColorSpectrumLab } from "../components/ColorSpectrumLab";
 import { CoverArt } from "../components/CoverArt";
+import { PhysicsPressingCrate } from "../components/PhysicsPressingCrate";
+import { api } from "../lib/api";
 import { formatPct, formatUsd } from "../lib/format";
 import { prepareTransitionFromElement } from "../lib/transitionOrigin";
 import { useSlidingPill } from "../lib/useSlidingPill";
-import type { PortfolioStats, RarityItem, ReleaseTransitionOrigin } from "../types";
+import type {
+  CoverPaletteMap,
+  PortfolioStats,
+  RarityItem,
+  ReleaseSummary,
+  ReleaseTransitionOrigin,
+  StatsSubTab,
+} from "../types";
 
 interface StatsPageProps {
+  items?: ReleaseSummary[];
   stats: PortfolioStats | null;
   loading: boolean;
   onSelectRelease: (releaseId: number) => void;
   onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
   onOpenTriage?: () => void;
+  activeSubTab?: StatsSubTab;
+  onSelectSubTab?: (sub: StatsSubTab) => void;
 }
 
 type RangeKey = "30D" | "90D" | "6M" | "ALL";
@@ -145,12 +158,74 @@ function RarityRow({
 }
 
 export function StatsPage({
+  items = [],
   stats,
   loading,
   onSelectRelease,
   onPrepareTransition,
   onOpenTriage,
+  activeSubTab,
+  onSelectSubTab,
 }: StatsPageProps) {
+  const [internalSubTab, setInternalSubTab] = useState<StatsSubTab>("portfolio");
+  const currentSubTab = activeSubTab ?? internalSubTab;
+  const {
+    containerRef: subTabPillRef,
+    setItemRef: setSubTabItemRef,
+    pill: subTabPill,
+  } = useSlidingPill<StatsSubTab>(currentSubTab);
+  const selectSubTab = useCallback(
+    (sub: StatsSubTab) => {
+      if (onSelectSubTab) {
+        onSelectSubTab(sub);
+      } else {
+        setInternalSubTab(sub);
+      }
+    },
+    [onSelectSubTab],
+  );
+
+  const [palettes, setPalettes] = useState<CoverPaletteMap>({});
+  const [paletteStatus, setPaletteStatus] = useState<"idle" | "loading" | "ready" | "error">(
+    "idle",
+  );
+  const paletteLoadedRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (currentSubTab !== "dna" || items.length === 0 || paletteLoadedRef.current) return;
+    paletteLoadedRef.current = true;
+    setPaletteStatus("loading");
+    api
+      .getCoverPalettes()
+      .then((res) => {
+        if (!mountedRef.current) return;
+        setPalettes(res.palettes ?? {});
+        setPaletteStatus("ready");
+      })
+      .catch(() => {
+        if (!mountedRef.current) return;
+        setPaletteStatus("error");
+      });
+  }, [currentSubTab, items.length]);
+
+  const handleOpenLabRelease = useCallback(
+    (el: HTMLElement | null, releaseId: number) => {
+      if (el) {
+        prepareTransitionFromElement(el, releaseId, onPrepareTransition);
+      }
+      onSelectRelease(releaseId);
+    },
+    [onPrepareTransition, onSelectRelease],
+  );
+
   const [range, setRange] = useState<RangeKey>("ALL");
   const {
     containerRef: rangePillRef,
@@ -238,8 +313,73 @@ export function StatsPage({
     : 1;
 
   return (
-    <div className="space-y-5 pb-8 sm:space-y-8">
-      {/* Flat hairline KPI strip */}
+    <div className="space-y-5 pb-12 sm:space-y-8">
+      {/* Sub-tab bar */}
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1.5 border-b border-ink/[0.12] sm:gap-4">
+        <div
+          ref={subTabPillRef}
+          role="tablist"
+          aria-label="Stats sections"
+          className="relative flex items-center gap-4 overflow-x-auto sm:gap-6"
+        >
+          {subTabPill.width > 0 && (
+            <span
+              aria-hidden="true"
+              data-testid="stats-subtab-pill"
+              className="nav-pill-indicator pointer-events-none absolute bottom-0 left-0 h-[2px] bg-accent"
+              style={{
+                width: `${subTabPill.width}px`,
+                transform: `translate3d(${subTabPill.left}px, 0, 0)`,
+                transition: subTabPill.ready
+                  ? "transform 280ms cubic-bezier(0.32, 0.72, 0, 1), width 280ms cubic-bezier(0.32, 0.72, 0, 1)"
+                  : "none",
+              }}
+            />
+          )}
+          <button
+            ref={setSubTabItemRef("portfolio")}
+            type="button"
+            role="tab"
+            aria-selected={currentSubTab === "portfolio"}
+            onClick={() => selectSubTab("portfolio")}
+            className={`relative z-10 flex items-center gap-1.5 whitespace-nowrap pb-2 font-mono text-[10.5px] uppercase tracking-[0.05em] transition active:scale-[0.97] sm:pb-2.5 sm:text-[11px] ${
+              currentSubTab === "portfolio"
+                ? subTabPill.width > 0
+                  ? "text-ink"
+                  : "border-b-2 border-accent text-ink"
+                : "text-muted hover:text-ink"
+            }`}
+          >
+            <Wallet className="hidden h-3.5 w-3.5 text-accent sm:block" />
+            <span>Portfolio</span>
+          </button>
+
+          <button
+            ref={setSubTabItemRef("dna")}
+            type="button"
+            role="tab"
+            aria-selected={currentSubTab === "dna"}
+            onClick={() => selectSubTab("dna")}
+            className={`relative z-10 flex items-center gap-1.5 whitespace-nowrap pb-2 font-mono text-[10.5px] uppercase tracking-[0.05em] transition active:scale-[0.97] sm:pb-2.5 sm:text-[11px] ${
+              currentSubTab === "dna"
+                ? subTabPill.width > 0
+                  ? "text-ink"
+                  : "border-b-2 border-accent text-ink"
+                : "text-muted hover:text-ink"
+            }`}
+          >
+            <Palette className="hidden h-3.5 w-3.5 text-accent sm:block" />
+            <span>Collector DNA</span>
+          </button>
+        </div>
+        <span className="hidden pb-2.5 font-mono text-[10px] text-dim tabular-nums sm:inline">
+          {stats.total_records} records
+        </span>
+      </div>
+
+      {currentSubTab === "portfolio" && (
+        <div role="tabpanel" aria-label="Portfolio" className="space-y-5 sm:space-y-8">
+          {/* Flat hairline KPI strip */}
       <div className="grid grid-cols-2 gap-x-4 gap-y-3 border-b border-ink/[0.12] pb-4 sm:gap-x-6 sm:gap-y-5 sm:pb-6 lg:grid-cols-4">
         <div>
           <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
@@ -612,168 +752,8 @@ export function StatsPage({
         </section>
       </div>
 
-      {/* Rarity & Demand Insights */}
-      {hasRaritySection && (
-        <section className="space-y-5 border-t border-ink/[0.12] pt-6">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
-                Rarity &amp; Demand Insights
-              </h2>
-              {raritySummary && (
-                <p className="mt-0.5 font-mono text-[11px] text-muted">
-                  {raritySummary.tracked_count} releases with Discogs community counts
-                </p>
-              )}
-            </div>
-          </div>
-
-          {raritySummary && (
-            <div className="grid grid-cols-2 gap-x-4 gap-y-3 border-b border-ink/[0.12] pb-4 sm:gap-x-6 lg:grid-cols-4">
-              <div>
-                <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
-                  Median Owners
-                </div>
-                <div className="mt-0.5 font-serif text-xl font-medium text-ink tabular-nums sm:text-2xl">
-                  {raritySummary.median_have.toLocaleString()}
-                </div>
-                <div className="mt-0.5 font-mono text-[9.5px] text-muted sm:text-[10px]">
-                  Discogs have count
-                </div>
-              </div>
-              <div>
-                <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
-                  High Demand (&gt;1×)
-                </div>
-                <div className="mt-0.5 font-serif text-xl font-medium text-[#d98276] tabular-nums sm:text-2xl">
-                  {raritySummary.high_demand_count.toLocaleString()}
-                </div>
-                <div className="mt-0.5 font-mono text-[9.5px] text-muted sm:text-[10px]">
-                  Want exceeds have
-                </div>
-              </div>
-              <div>
-                <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
-                  Off-Market (0 Listed)
-                </div>
-                <div className="mt-0.5 font-serif text-xl font-medium text-accent tabular-nums sm:text-2xl">
-                  {raritySummary.off_market_count.toLocaleString()}
-                </div>
-                <div className="mt-0.5 font-mono text-[9.5px] text-muted sm:text-[10px]">
-                  0 copies for sale
-                </div>
-              </div>
-              <div>
-                <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
-                  Numbered Editions
-                </div>
-                <div className="mt-0.5 font-serif text-xl font-medium text-ink tabular-nums sm:text-2xl">
-                  {raritySummary.numbered_count.toLocaleString()}
-                </div>
-                <div className="mt-0.5 font-mono text-[9.5px] text-muted sm:text-[10px]">
-                  Tracked or format-tagged
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-            {rarestPressings.length > 0 && (
-              <div>
-                <div className="mb-3 flex items-center justify-between gap-2 border-b border-ink/[0.12] pb-2">
-                  <h3 className="flex items-center gap-2 font-serif text-base font-medium text-ink">
-                    <Gem className="h-4 w-4 text-[#89b4c4]" />
-                    Rarest Pressings Owned
-                  </h3>
-                  {rarestPressings.length > RARITY_PREVIEW_LIMIT && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAllRarest((v) => !v)}
-                      className="font-mono text-[10px] uppercase tracking-[0.06em] text-accent underline-offset-2 hover:underline"
-                    >
-                      {showAllRarest
-                        ? "Show less"
-                        : `Show all (${rarestPressings.length})`}
-                    </button>
-                  )}
-                </div>
-                <div className="divide-y divide-ink/[0.08]">
-                  {visibleRarest.map((item) => (
-                    <RarityRow
-                      key={item.release_id}
-                      item={item}
-                      mode="rarest"
-                      onSelectRelease={onSelectRelease}
-                      onPrepareTransition={onPrepareTransition}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {highestDemand.length > 0 && (
-              <div>
-                <div className="mb-3 flex items-center justify-between gap-2 border-b border-ink/[0.12] pb-2">
-                  <h3 className="flex items-center gap-2 font-serif text-base font-medium text-ink">
-                    <Flame className="h-4 w-4 text-[#d98276]" />
-                    Highest Demand (Want / Have)
-                  </h3>
-                  {highestDemand.length > RARITY_PREVIEW_LIMIT && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAllDemand((v) => !v)}
-                      className="font-mono text-[10px] uppercase tracking-[0.06em] text-accent underline-offset-2 hover:underline"
-                    >
-                      {showAllDemand
-                        ? "Show less"
-                        : `Show all (${highestDemand.length})`}
-                    </button>
-                  )}
-                </div>
-                <div className="divide-y divide-ink/[0.08]">
-                  {visibleDemand.map((item) => (
-                    <RarityRow
-                      key={item.release_id}
-                      item={item}
-                      mode="demand"
-                      onSelectRelease={onSelectRelease}
-                      onPrepareTransition={onPrepareTransition}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* Breakdown Charts */}
+      {/* Spend by Retailer & Acquisitions by Month */}
       <div className="grid grid-cols-1 gap-8 border-t border-ink/[0.12] pt-6 lg:grid-cols-2">
-        <section>
-          <h3 className="mb-3 font-serif text-base font-medium text-ink">Top Styles</h3>
-          <div className="h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={stats.by_style} layout="vertical" margin={{ left: 16, right: 16 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#2b241d" horizontal={false} />
-                <XAxis type="number" tick={{ fill: "#8e8273", fontSize: 10 }} stroke="#3a3229" />
-                <YAxis
-                  type="category"
-                  dataKey="label"
-                  width={118}
-                  tick={{ fill: "#a39686", fontSize: 11 }}
-                  stroke="#3a3229"
-                />
-                <Tooltip
-                  contentStyle={TOOLTIP_STYLE}
-                  itemStyle={{ color: "#f2ece1" }}
-                  labelStyle={{ color: "#a39686" }}
-                />
-                <Bar dataKey="count" name="Records" fill="#d6a054" radius={[0, 2, 2, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </section>
-
         <section>
           <h3 className="mb-3 font-serif text-base font-medium text-ink">Spend by Retailer (USD)</h3>
           <div className="h-72 w-full">
@@ -800,32 +780,6 @@ export function StatsPage({
                   formatter={(v: number) => [formatUsd(v), "Spend"]}
                 />
                 <Bar dataKey="spend_usd" name="Spend" fill="#89b4c4" radius={[0, 2, 2, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </section>
-
-        <section>
-          <h3 className="mb-3 font-serif text-base font-medium text-ink">
-            Release Year Distribution
-          </h3>
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={stats.by_year} margin={{ left: 0, right: 8 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#2b241d" vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fill: "#8e8273", fontSize: 10 }}
-                  minTickGap={16}
-                  stroke="#3a3229"
-                />
-                <YAxis tick={{ fill: "#8e8273", fontSize: 10 }} allowDecimals={false} stroke="#3a3229" />
-                <Tooltip
-                  contentStyle={TOOLTIP_STYLE}
-                  itemStyle={{ color: "#f2ece1" }}
-                  labelStyle={{ color: "#a39686" }}
-                />
-                <Bar dataKey="count" name="Records" fill="#85c299" radius={[2, 2, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -936,137 +890,368 @@ export function StatsPage({
           </div>
         </section>
       </div>
+        </div>
+      )}
 
-      {/* Pressing & Variant Breakdowns */}
-      {hasPressingBreakdown && pressingBreakdown ? (
-        <section className="space-y-6 border-t border-ink/[0.12] pt-6">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
-                Pressing &amp; Variant Breakdowns
-              </h2>
-              <p className="mt-0.5 font-mono text-[11px] text-muted tabular-nums">
-                {pressingBreakdown.total_discs.toLocaleString()} total discs ·{" "}
-                {coloredPct}% colored ({pressingBreakdown.colored_count}/
-                {finishReleaseTotal})
-              </p>
-            </div>
-            <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim tabular-nums">
-              {pressingBreakdown.standard_black_count} classic black
-            </span>
-          </div>
+      {currentSubTab === "dna" && (
+        <div role="tabpanel" aria-label="Collector DNA" className="space-y-6 sm:space-y-8">
+          {items.length > 0 && (
+            <>
+              <ColorSpectrumLab
+                items={items}
+                palettes={palettes}
+                paletteStatus={paletteStatus === "ready" || paletteStatus === "error" ? paletteStatus : "loading"}
+                onOpenRelease={handleOpenLabRelease}
+              />
 
-          {/* Vinyl Finish Mix bar + legend */}
-          <div>
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <h3 className="font-serif text-base font-medium text-ink">
-                Vinyl Finish Mix
-              </h3>
-              <span className="font-mono text-[10px] text-dim tabular-nums">
-                {finishReleaseTotal} releases
-              </span>
-            </div>
-            <div
-              className="flex h-4 w-full overflow-hidden rounded-[2px] border border-ink/[0.12] bg-canvas-deep"
-              role="img"
-              aria-label="Vinyl finish mix bar"
-            >
-              {orderedFinishes.map((bucket) => {
-                const widthPct =
-                  finishReleaseTotal > 0
-                    ? (bucket.count / finishReleaseTotal) * 100
-                    : 0;
-                const color = FINISH_COLORS[bucket.label] ?? "#4a423a";
-                return (
-                  <div
-                    key={bucket.label}
-                    style={{ width: `${widthPct}%`, backgroundColor: color }}
-                    title={`${bucket.label}: ${bucket.count} (${bucket.pct.toFixed(1)}%)`}
-                    className="h-full border-r border-canvas/50 last:border-r-0"
-                  />
-                );
-              })}
-            </div>
-            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
-              {orderedFinishes.map((bucket) => {
-                const color = FINISH_COLORS[bucket.label] ?? "#4a423a";
-                return (
-                  <div
-                    key={bucket.label}
-                    className="flex items-center gap-1.5 text-xs text-ink/90"
-                  >
-                    <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-[1px] ring-1 ring-ink/15"
-                      style={{ backgroundColor: color }}
-                      aria-hidden="true"
-                    />
-                    <span>{bucket.label}</span>
-                    <span className="font-mono text-[10px] text-muted tabular-nums">
-                      {bucket.count} ({bucket.pct.toFixed(1)}%)
-                    </span>
+              <PhysicsPressingCrate items={items} onOpenRelease={handleOpenLabRelease} />
+            </>
+          )}
+
+          {/* Rarity & Demand Insights */}
+          {hasRaritySection && (
+            <section className="space-y-5 border-t border-ink/[0.12] pt-6">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
+                    Rarity &amp; Demand Insights
+                  </h2>
+                  {raritySummary && (
+                    <p className="mt-0.5 font-mono text-[11px] text-muted">
+                      {raritySummary.tracked_count} releases with Discogs community counts
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {raritySummary && (
+                <div className="grid grid-cols-2 gap-x-4 gap-y-3 border-b border-ink/[0.12] pb-4 sm:gap-x-6 lg:grid-cols-4">
+                  <div>
+                    <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
+                      Median Owners
+                    </div>
+                    <div className="mt-0.5 font-serif text-xl font-medium text-ink tabular-nums sm:text-2xl">
+                      {raritySummary.median_have.toLocaleString()}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[9.5px] text-muted sm:text-[10px]">
+                      Discogs have count
+                    </div>
                   </div>
-                );
-              })}
-            </div>
-          </div>
+                  <div>
+                    <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
+                      High Demand (&gt;1×)
+                    </div>
+                    <div className="mt-0.5 font-serif text-xl font-medium text-[#d98276] tabular-nums sm:text-2xl">
+                      {raritySummary.high_demand_count.toLocaleString()}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[9.5px] text-muted sm:text-[10px]">
+                      Want exceeds have
+                    </div>
+                  </div>
+                  <div>
+                    <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
+                      Off-Market (0 Listed)
+                    </div>
+                    <div className="mt-0.5 font-serif text-xl font-medium text-accent tabular-nums sm:text-2xl">
+                      {raritySummary.off_market_count.toLocaleString()}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[9.5px] text-muted sm:text-[10px]">
+                      0 copies for sale
+                    </div>
+                  </div>
+                  <div>
+                    <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
+                      Numbered Editions
+                    </div>
+                    <div className="mt-0.5 font-serif text-xl font-medium text-ink tabular-nums sm:text-2xl">
+                      {raritySummary.numbered_count.toLocaleString()}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[9.5px] text-muted sm:text-[10px]">
+                      Tracked or format-tagged
+                    </div>
+                  </div>
+                </div>
+              )}
 
-          <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-            {/* Disc Configurations */}
-            {pressingBreakdown.by_disc_config.length > 0 && (
+              <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+                {rarestPressings.length > 0 && (
+                  <div>
+                    <div className="mb-3 flex items-center justify-between gap-2 border-b border-ink/[0.12] pb-2">
+                      <h3 className="flex items-center gap-2 font-serif text-base font-medium text-ink">
+                        <Gem className="h-4 w-4 text-[#89b4c4]" />
+                        Rarest Pressings Owned
+                      </h3>
+                      {rarestPressings.length > RARITY_PREVIEW_LIMIT && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllRarest((v) => !v)}
+                          className="font-mono text-[10px] uppercase tracking-[0.06em] text-accent underline-offset-2 hover:underline"
+                        >
+                          {showAllRarest
+                            ? "Show less"
+                            : `Show all (${rarestPressings.length})`}
+                        </button>
+                      )}
+                    </div>
+                    <div className="divide-y divide-ink/[0.08]">
+                      {visibleRarest.map((item) => (
+                        <RarityRow
+                          key={item.release_id}
+                          item={item}
+                          mode="rarest"
+                          onSelectRelease={onSelectRelease}
+                          onPrepareTransition={onPrepareTransition}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {highestDemand.length > 0 && (
+                  <div>
+                    <div className="mb-3 flex items-center justify-between gap-2 border-b border-ink/[0.12] pb-2">
+                      <h3 className="flex items-center gap-2 font-serif text-base font-medium text-ink">
+                        <Flame className="h-4 w-4 text-[#d98276]" />
+                        Highest Demand (Want / Have)
+                      </h3>
+                      {highestDemand.length > RARITY_PREVIEW_LIMIT && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllDemand((v) => !v)}
+                          className="font-mono text-[10px] uppercase tracking-[0.06em] text-accent underline-offset-2 hover:underline"
+                        >
+                          {showAllDemand
+                            ? "Show less"
+                            : `Show all (${highestDemand.length})`}
+                        </button>
+                      )}
+                    </div>
+                    <div className="divide-y divide-ink/[0.08]">
+                      {visibleDemand.map((item) => (
+                        <RarityRow
+                          key={item.release_id}
+                          item={item}
+                          mode="demand"
+                          onSelectRelease={onSelectRelease}
+                          onPrepareTransition={onPrepareTransition}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* Pressing & Variant Breakdowns */}
+          {hasPressingBreakdown && pressingBreakdown ? (
+            <section className="space-y-6 border-t border-ink/[0.12] pt-6">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
+                    Pressing &amp; Variant Breakdowns
+                  </h2>
+                  <p className="mt-0.5 font-mono text-[11px] text-muted tabular-nums">
+                    {pressingBreakdown.total_discs.toLocaleString()} total discs ·{" "}
+                    {coloredPct}% colored ({pressingBreakdown.colored_count}/
+                    {finishReleaseTotal})
+                  </p>
+                </div>
+                <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim tabular-nums">
+                  {pressingBreakdown.standard_black_count} classic black
+                </span>
+              </div>
+
+              {/* Vinyl Finish Mix bar + legend */}
               <div>
-                <h3 className="mb-3 font-serif text-base font-medium text-ink">
-                  Disc Configurations
-                </h3>
-                <div className="space-y-2.5">
-                  {pressingBreakdown.by_disc_config.map((bucket) => {
-                    const barPct = (bucket.count / maxDiscConfigCount) * 100;
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <h3 className="font-serif text-base font-medium text-ink">
+                    Vinyl Finish Mix
+                  </h3>
+                  <span className="font-mono text-[10px] text-dim tabular-nums">
+                    {finishReleaseTotal} releases
+                  </span>
+                </div>
+                <div
+                  className="flex h-4 w-full overflow-hidden rounded-[2px] border border-ink/[0.12] bg-canvas-deep"
+                  role="img"
+                  aria-label="Vinyl finish mix bar"
+                >
+                  {orderedFinishes.map((bucket) => {
+                    const widthPct =
+                      finishReleaseTotal > 0
+                        ? (bucket.count / finishReleaseTotal) * 100
+                        : 0;
+                    const color = FINISH_COLORS[bucket.label] ?? "#4a423a";
                     return (
-                      <div key={bucket.label} className="flex items-center gap-3">
-                        <span className="w-20 shrink-0 font-mono text-[11px] text-ink/90">
-                          {bucket.label}
-                        </span>
-                        <div className="h-2.5 flex-1 overflow-hidden rounded-[1px] bg-canvas-deep">
-                          <div
-                            className="h-full rounded-[1px] bg-accent"
-                            style={{ width: `${barPct}%` }}
-                          />
-                        </div>
-                        <span className="w-20 shrink-0 text-right font-mono text-[10px] text-muted tabular-nums">
-                          {bucket.count} ({bucket.pct.toFixed(0)}%)
+                      <div
+                        key={bucket.label}
+                        style={{ width: `${widthPct}%`, backgroundColor: color }}
+                        title={`${bucket.label}: ${bucket.count} (${bucket.pct.toFixed(1)}%)`}
+                        className="h-full border-r border-canvas/50 last:border-r-0"
+                      />
+                    );
+                  })}
+                </div>
+                <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
+                  {orderedFinishes.map((bucket) => {
+                    const color = FINISH_COLORS[bucket.label] ?? "#4a423a";
+                    return (
+                      <div
+                        key={bucket.label}
+                        className="flex items-center gap-1.5 text-xs text-ink/90"
+                      >
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-[1px] ring-1 ring-ink/15"
+                          style={{ backgroundColor: color }}
+                          aria-hidden="true"
+                        />
+                        <span>{bucket.label}</span>
+                        <span className="font-mono text-[10px] text-muted tabular-nums">
+                          {bucket.count} ({bucket.pct.toFixed(1)}%)
                         </span>
                       </div>
                     );
                   })}
                 </div>
               </div>
-            )}
 
-            {/* Collector Traits */}
-            {pressingBreakdown.by_edition_trait.length > 0 && (
-              <div>
-                <h3 className="mb-3 font-serif text-base font-medium text-ink">
-                  Collector Traits
-                </h3>
-                <div className="flex flex-wrap gap-2">
-                  {pressingBreakdown.by_edition_trait.map((trait) => (
-                    <div
-                      key={trait.label}
-                      className="flex items-center gap-2 rounded-[2px] border border-ink/[0.12] bg-canvas-deep/70 px-2.5 py-1 text-xs"
-                    >
-                      <span className="text-ink/90">{trait.label}</span>
-                      <span className="font-mono text-[10px] font-semibold text-accent tabular-nums">
-                        {trait.count}
-                      </span>
+              <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+                {/* Disc Configurations */}
+                {pressingBreakdown.by_disc_config.length > 0 && (
+                  <div>
+                    <h3 className="mb-3 font-serif text-base font-medium text-ink">
+                      Disc Configurations
+                    </h3>
+                    <div className="space-y-2.5">
+                      {pressingBreakdown.by_disc_config.map((bucket) => {
+                        const barPct = (bucket.count / maxDiscConfigCount) * 100;
+                        return (
+                          <div key={bucket.label} className="flex items-center gap-3">
+                            <span className="w-20 shrink-0 font-mono text-[11px] text-ink/90">
+                              {bucket.label}
+                            </span>
+                            <div className="h-2.5 flex-1 overflow-hidden rounded-[1px] bg-canvas-deep">
+                              <div
+                                className="h-full rounded-[1px] bg-accent"
+                                style={{ width: `${barPct}%` }}
+                              />
+                            </div>
+                            <span className="w-20 shrink-0 text-right font-mono text-[10px] text-muted tabular-nums">
+                              {bucket.count} ({bucket.pct.toFixed(0)}%)
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
-                  ))}
-                </div>
+                  </div>
+                )}
+
+                {/* Collector Traits */}
+                {pressingBreakdown.by_edition_trait.length > 0 && (
+                  <div>
+                    <h3 className="mb-3 font-serif text-base font-medium text-ink">
+                      Collector Traits
+                    </h3>
+                    <div className="flex flex-wrap gap-2">
+                      {pressingBreakdown.by_edition_trait.map((trait) => (
+                        <div
+                          key={trait.label}
+                          className="flex items-center gap-2 rounded-[2px] border border-ink/[0.12] bg-canvas-deep/70 px-2.5 py-1 text-xs"
+                        >
+                          <span className="text-ink/90">{trait.label}</span>
+                          <span className="font-mono text-[10px] font-semibold text-accent tabular-nums">
+                            {trait.count}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
-            )}
+            </section>
+          ) : (
+            <section className="border-t border-ink/[0.12] pt-6">
+              <h3 className="mb-3 font-serif text-base font-medium text-ink">
+                Formats &amp; Editions
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                {stats.by_format.map((f) => (
+                  <div
+                    key={f.label}
+                    className="flex items-center gap-2 rounded-[2px] border border-ink/[0.12] bg-canvas-deep/70 px-2.5 py-1 text-xs"
+                  >
+                    <span className="text-ink/90">{f.label}</span>
+                    <span className="font-mono text-[10px] font-semibold text-accent tabular-nums">
+                      {f.count}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Top Styles & Release Year Distribution */}
+          <div className="grid grid-cols-1 gap-8 border-t border-ink/[0.12] pt-6 lg:grid-cols-2">
+            <section>
+              <h3 className="mb-3 font-serif text-base font-medium text-ink">Top Styles</h3>
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={stats.by_style} layout="vertical" margin={{ left: 16, right: 16 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#2b241d" horizontal={false} />
+                    <XAxis type="number" tick={{ fill: "#8e8273", fontSize: 10 }} stroke="#3a3229" />
+                    <YAxis
+                      type="category"
+                      dataKey="label"
+                      width={118}
+                      tick={{ fill: "#a39686", fontSize: 11 }}
+                      stroke="#3a3229"
+                    />
+                    <Tooltip
+                      contentStyle={TOOLTIP_STYLE}
+                      itemStyle={{ color: "#f2ece1" }}
+                      labelStyle={{ color: "#a39686" }}
+                    />
+                    <Bar dataKey="count" name="Records" fill="#d6a054" radius={[0, 2, 2, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+
+            <section>
+              <h3 className="mb-3 font-serif text-base font-medium text-ink">
+                Release Year Distribution
+              </h3>
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={stats.by_year} margin={{ left: 0, right: 8 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#2b241d" vertical={false} />
+                    <XAxis
+                      dataKey="label"
+                      tick={{ fill: "#8e8273", fontSize: 10 }}
+                      minTickGap={16}
+                      stroke="#3a3229"
+                    />
+                    <YAxis
+                      tick={{ fill: "#8e8273", fontSize: 10 }}
+                      allowDecimals={false}
+                      stroke="#3a3229"
+                    />
+                    <Tooltip
+                      contentStyle={TOOLTIP_STYLE}
+                      itemStyle={{ color: "#f2ece1" }}
+                      labelStyle={{ color: "#a39686" }}
+                    />
+                    <Bar dataKey="count" name="Records" fill="#85c299" radius={[2, 2, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
           </div>
 
           {/* Genres */}
           {stats.by_genre.length > 0 && (
-            <div className="border-t border-ink/[0.12] pt-5">
+            <section className="border-t border-ink/[0.12] pt-5">
               <h3 className="mb-3 font-serif text-base font-medium text-ink">Genres</h3>
               <div className="flex flex-wrap gap-2">
                 {stats.by_genre.map((g) => (
@@ -1081,46 +1266,8 @@ export function StatsPage({
                   </div>
                 ))}
               </div>
-            </div>
+            </section>
           )}
-        </section>
-      ) : (
-        <div className="grid grid-cols-1 gap-8 border-t border-ink/[0.12] pt-6 lg:grid-cols-2">
-          <section>
-            <h3 className="mb-3 font-serif text-base font-medium text-ink">
-              Formats &amp; Editions
-            </h3>
-            <div className="flex flex-wrap gap-2">
-              {stats.by_format.map((f) => (
-                <div
-                  key={f.label}
-                  className="flex items-center gap-2 rounded-[2px] border border-ink/[0.12] bg-canvas-deep/70 px-2.5 py-1 text-xs"
-                >
-                  <span className="text-ink/90">{f.label}</span>
-                  <span className="font-mono text-[10px] font-semibold text-accent tabular-nums">
-                    {f.count}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <section>
-            <h3 className="mb-3 font-serif text-base font-medium text-ink">Genres</h3>
-            <div className="flex flex-wrap gap-2">
-              {stats.by_genre.map((g) => (
-                <div
-                  key={g.label}
-                  className="flex items-center gap-2 rounded-[2px] border border-ink/[0.12] bg-canvas-deep/70 px-2.5 py-1 text-xs"
-                >
-                  <span className="text-ink/90">{g.label}</span>
-                  <span className="font-mono text-[10px] font-semibold text-[#89b4c4] tabular-nums">
-                    {g.count}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </section>
         </div>
       )}
     </div>

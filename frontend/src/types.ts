@@ -14,6 +14,7 @@ export type WantlistAlertType = "target_hit" | "back_in_stock" | "price_drop" | 
 export type JobType = "light" | "prices" | "full";
 export type NavTab = "collection" | "stats" | "purchases" | "wantlist" | "settings";
 export type PurchasesSubTab = "receipts" | "orders" | "triage";
+export type StatsSubTab = "portfolio" | "dna";
 
 export type VinylPackagingType = "1lp" | "2lp" | "3lp" | "boxset";
 export type VinylFinishType =
@@ -215,11 +216,20 @@ export interface CoverPaletteInfo {
   secondary: string;
   accent: string;
   is_monochrome: boolean;
+  raw_primary?: string | null;
+  raw_secondary?: string | null;
+  raw_accent?: string | null;
 }
 
 export interface CoverPaletteResponse {
   release_id: number;
   palette: CoverPaletteInfo | null;
+}
+
+export type CoverPaletteMap = Record<string, CoverPaletteInfo>;
+
+export interface CoverPalettesResponse {
+  palettes: CoverPaletteMap;
 }
 
 export interface CoverOverrideResponse {

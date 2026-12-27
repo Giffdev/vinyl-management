@@ -13,7 +13,7 @@ from app.db import VinylStore
 from app.main import create_app
 from app.services.cover_service import CoverService
 from app.services.discogs_client import DiscogsClient
-from app.services.palette import extract_cover_palette
+from app.services.palette import extract_cover_palette, extract_true_cover_colors
 
 _HEX_RE = re.compile(r"^#[0-9a-f]{6}$")
 
@@ -152,3 +152,103 @@ def test_palette_endpoint_caching_apply_and_reset(tmp_path: Path):
     r_del = client.delete("/api/covers/100")
     assert r_del.status_code == 200
     assert store.get_cover_palette(100) is None
+
+
+def test_extract_true_cover_colors_unclamped_and_monochrome():
+    # Deep crimson + pastel mint should remain unclamped true hexes
+    crimson = (138, 15, 31)   # #8a0f1f (L ~ 0.30)
+    mint = (158, 242, 210)    # #9ef2d2 (L ~ 0.78)
+    true_pal = extract_true_cover_colors(_make_solid_png(color=crimson, accent=mint))
+    assert true_pal is not None
+    assert true_pal["is_monochrome"] is False
+    assert _HEX_RE.match(true_pal["raw_primary"])
+    assert _HEX_RE.match(true_pal["raw_secondary"])
+    assert _HEX_RE.match(true_pal["raw_accent"])
+    assert {true_pal["raw_primary"], true_pal["raw_secondary"], true_pal["raw_accent"]} & {
+        "#8a0f1f",
+        "#9ef2d2",
+    }
+
+    # Verify extract_cover_palette stays untouched (clamped & #94a3b8 monochrome accent)
+    mono_bytes = _make_solid_png(color=(120, 120, 120), accent=(230, 230, 230))
+    ambient_mono = extract_cover_palette(mono_bytes)
+    assert ambient_mono is not None
+    assert ambient_mono["is_monochrome"] is True
+    assert ambient_mono["accent"] == "#94a3b8"
+
+    true_mono = extract_true_cover_colors(mono_bytes)
+    assert true_mono is not None
+    assert true_mono["is_monochrome"] is True
+    assert true_mono["raw_accent"] != "#94a3b8"
+    assert true_mono["raw_accent"] == "#e6e6e6"
+    assert true_mono["raw_secondary"] == "#787878"
+
+    # Pure black gets gentle floor l >= 0.10 so it remains visible against espresso canvas
+    dark_mono = extract_true_cover_colors(_make_solid_png(color=(4, 4, 4), accent=(210, 210, 210)))
+    assert dark_mono is not None
+    assert dark_mono["is_monochrome"] is True
+    assert dark_mono["raw_secondary"] == "#1a1a1a"
+    assert dark_mono["raw_accent"] == "#d2d2d2"
+
+    assert extract_true_cover_colors(b"") is None
+    assert extract_true_cover_colors(b"not-an-image") is None
+
+
+def test_stats_palettes_merge_and_warm_cache(tmp_path: Path):
+    img_bytes = _make_solid_png(color=(138, 15, 31), accent=(212, 158, 26))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=img_bytes, headers={"Content-Type": "image/png"})
+
+    store = VinylStore(tmp_path / "vinyl.db")
+    store.upsert_release(
+        {
+            "instance_id": 1,
+            "release_id": 101,
+            "folder_id": 1,
+            "title": "Crimson Gold LP",
+            "artists": ["Artist A"],
+            "cover_image": "https://cdn.example/a.png",
+            "thumb": "https://cdn.example/a.png",
+        }
+    )
+    settings = Settings(
+        data_dir=tmp_path,
+        db_path=tmp_path / "vinyl.db",
+        static_dir=tmp_path / "nonexistent",
+        discogs_token=None,
+        discogs_username="demo",
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+    mock_http = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True)
+    app = create_app(settings=settings, store=store)
+    app.state.cover_service = CoverService(
+        store,
+        DiscogsClient(None),
+        covers_dir=tmp_path / "covers",
+        http_client=mock_http,
+        check_dns=False,
+    )
+    client = TestClient(app)
+
+    # First warm fetches remote cover and writes true_palettes_cache.json
+    warm1 = client.post("/api/stats/palettes/warm", headers={"Sec-Fetch-Site": "same-origin"})
+    assert warm1.status_code == 200
+    assert warm1.json() == {"total": 1, "cached": 0, "newly_extracted": 1, "failed": 0}
+    assert (tmp_path / "true_palettes_cache.json").is_file()
+
+    # Second warm hits cache with zero new extractions
+    warm2 = client.post("/api/stats/palettes/warm", headers={"Sec-Fetch-Site": "same-origin"})
+    assert warm2.status_code == 200
+    assert warm2.json() == {"total": 1, "cached": 1, "newly_extracted": 0, "failed": 0}
+
+    # GET /api/stats/palettes includes merged raw_* keys even if cover_palettes table is empty
+    listed = client.get("/api/stats/palettes")
+    assert listed.status_code == 200
+    p101 = listed.json()["palettes"]["101"]
+    assert _HEX_RE.match(p101["raw_primary"])
+    assert _HEX_RE.match(p101["raw_secondary"])
+    assert _HEX_RE.match(p101["raw_accent"])
+    assert p101["raw_primary"] == p101["primary"]

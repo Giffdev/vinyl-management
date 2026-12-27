@@ -44,6 +44,7 @@ import type {
   PurchasesSubTab,
   ReleaseSummary,
   ReleaseTransitionOrigin,
+  StatsSubTab,
   SyncRunRecord,
   SyncStatus,
   UnassignedRecord,
@@ -76,6 +77,7 @@ const DEFAULT_FX_RATES: Record<string, number> = {
 function parseHashRoute(): {
   tab: NavTab;
   purchasesSubTab: PurchasesSubTab;
+  statsSubTab: StatsSubTab;
   releaseId: number | null;
 } {
   const parts = window.location.hash
@@ -89,39 +91,46 @@ function parseHashRoute(): {
   if (head === "release") {
     const parsed = Number.parseInt(sub, 10);
     if (Number.isInteger(parsed) && parsed > 0 && String(parsed) === sub) {
-      return { tab: "collection", purchasesSubTab: "receipts", releaseId: parsed };
+      return { tab: "collection", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: parsed };
     }
   }
+  if (head === "stats-lab") {
+    return { tab: "stats", purchasesSubTab: "receipts", statsSubTab: "dna", releaseId: null };
+  }
   if (head === "stats" || head === "portfolio") {
-    return { tab: "stats", purchasesSubTab: "receipts", releaseId: null };
+    if (sub === "dna" || sub === "collector-dna") {
+      return { tab: "stats", purchasesSubTab: "receipts", statsSubTab: "dna", releaseId: null };
+    }
+    return { tab: "stats", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: null };
   }
   if (head === "wantlist") {
-    return { tab: "wantlist", purchasesSubTab: "receipts", releaseId: null };
+    return { tab: "wantlist", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: null };
   }
   if (head === "settings") {
-    return { tab: "settings", purchasesSubTab: "receipts", releaseId: null };
+    return { tab: "settings", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: null };
   }
   if (head === "preorders") {
-    return { tab: "purchases", purchasesSubTab: "orders", releaseId: null };
+    return { tab: "purchases", purchasesSubTab: "orders", statsSubTab: "portfolio", releaseId: null };
   }
   if (head === "inbox") {
-    return { tab: "purchases", purchasesSubTab: "triage", releaseId: null };
+    return { tab: "purchases", purchasesSubTab: "triage", statsSubTab: "portfolio", releaseId: null };
   }
   if (head === "purchases") {
     if (sub === "orders" || sub === "preorders") {
-      return { tab: "purchases", purchasesSubTab: "orders", releaseId: null };
+      return { tab: "purchases", purchasesSubTab: "orders", statsSubTab: "portfolio", releaseId: null };
     }
     if (sub === "triage" || sub === "inbox" || sub === "dates") {
-      return { tab: "purchases", purchasesSubTab: "triage", releaseId: null };
+      return { tab: "purchases", purchasesSubTab: "triage", statsSubTab: "portfolio", releaseId: null };
     }
-    return { tab: "purchases", purchasesSubTab: "receipts", releaseId: null };
+    return { tab: "purchases", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: null };
   }
-  return { tab: "collection", purchasesSubTab: "receipts", releaseId: null };
+  return { tab: "collection", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: null };
 }
 
 export function App() {
   const initialRoute = parseHashRoute();
   const [activeTab, setActiveTab] = useState<NavTab>(initialRoute.tab);
+  const [statsSubTab, setStatsSubTab] = useState<StatsSubTab>(initialRoute.statsSubTab);
   const [purchasesSubTab, setPurchasesSubTab] = useState<PurchasesSubTab>(
     initialRoute.purchasesSubTab,
   );
@@ -170,6 +179,8 @@ export function App() {
   selectedReleaseIdRef.current = selectedReleaseId;
   const activeTabRef = useRef<NavTab>(activeTab);
   activeTabRef.current = activeTab;
+  const statsSubTabRef = useRef<StatsSubTab>(statsSubTab);
+  statsSubTabRef.current = statsSubTab;
   const [pageDirection, setPageDirection] = useState<"left" | "right" | "fade" | "none">("none");
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const overlayScrollRef = useRef<HTMLDivElement>(null);
@@ -269,7 +280,9 @@ export function App() {
     setOverlayState("closing");
     const targetPath =
       returnTab === "stats"
-        ? "#/stats"
+        ? statsSubTabRef.current === "dna"
+          ? "#/stats/dna"
+          : "#/stats"
         : returnTab === "purchases"
           ? `#/purchases/${purchasesSubTab}`
           : "#/";
@@ -311,6 +324,7 @@ export function App() {
       if (
         selectedReleaseIdRef.current === null &&
         next.tab === activeTabRef.current &&
+        (next.tab !== "stats" || next.statsSubTab === statsSubTabRef.current) &&
         (next.tab !== "purchases" || next.purchasesSubTab === purchasesSubTab)
       ) {
         return;
@@ -322,6 +336,9 @@ export function App() {
           setDiscFocused(false);
           setOverlayState("closed");
           setSelectedReleaseId(null);
+          if (next.tab === "stats") {
+            setStatsSubTab(next.statsSubTab);
+          }
         }
         return;
       }
@@ -334,6 +351,9 @@ export function App() {
       setDiscFocused(false);
       setOverlayState("closed");
       setSelectedReleaseId(null);
+      if (next.tab === "stats") {
+        setStatsSubTab(next.statsSubTab);
+      }
       setActiveTab(next.tab);
       if (next.tab === "purchases") {
         setPurchasesSubTab(next.purchasesSubTab);
@@ -362,6 +382,20 @@ export function App() {
     }
   }, [activeTab, cancelPageTransition]);
 
+  const navigateStatsSubTab = useCallback(
+    (subTab: StatsSubTab) => {
+      pendingOriginRef.current = null;
+      setTransitionOrigin(null);
+      updatePeerTabDirection("stats");
+      setHashSilently(subTab === "dna" ? "#/stats/dna" : "#/stats");
+      setOverlayState("closed");
+      setSelectedReleaseId(null);
+      setActiveTab("stats");
+      setStatsSubTab(subTab);
+    },
+    [updatePeerTabDirection, setHashSilently],
+  );
+
   const navigatePurchasesSubTab = useCallback(
     (subTab: PurchasesSubTab) => {
       pendingOriginRef.current = null;
@@ -378,23 +412,38 @@ export function App() {
 
   const navigate = useCallback(
     (tab: NavTab) => {
+      if (selectedReleaseIdRef.current !== null && tab === activeTabRef.current) {
+        pendingOriginRef.current = null;
+        setTransitionOrigin(null);
+        requestCloseRelease();
+        return;
+      }
       if (tab === "purchases") {
         navigatePurchasesSubTab("receipts");
         return;
       }
-      pendingOriginRef.current = null;
-      setTransitionOrigin(null);
-      if (selectedReleaseIdRef.current !== null && tab === activeTabRef.current) {
-        requestCloseRelease();
+      if (tab === "stats") {
+        navigateStatsSubTab("portfolio");
         return;
       }
+      pendingOriginRef.current = null;
+      setTransitionOrigin(null);
       updatePeerTabDirection(tab);
       setOverlayState("closed");
       setHashSilently(tab === "collection" ? "#/" : `#/${tab}`);
       setSelectedReleaseId(null);
       setActiveTab(tab);
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
     },
-    [navigatePurchasesSubTab, requestCloseRelease, updatePeerTabDirection, setHashSilently],
+    [
+      navigatePurchasesSubTab,
+      navigateStatsSubTab,
+      requestCloseRelease,
+      updatePeerTabDirection,
+      setHashSilently,
+    ],
   );
 
   const handlePrepareTransition = useCallback((origin: ReleaseTransitionOrigin) => {
@@ -803,7 +852,9 @@ export function App() {
         onCloseAnimationEnd={finishCloseRelease}
         backLabel={
           returnTab === "stats"
-            ? "Portfolio"
+            ? statsSubTab === "dna"
+              ? "Collector DNA"
+              : "Portfolio"
             : returnTab === "purchases"
               ? "Purchases"
               : "Collection"
@@ -880,11 +931,14 @@ export function App() {
 
           {activeTab === "stats" && (
             <StatsPage
+              items={items}
               stats={stats}
               loading={loading}
               onSelectRelease={(id) => openRelease(id, "stats")}
               onPrepareTransition={handlePrepareTransition}
               onOpenTriage={handleOpenTriage}
+              activeSubTab={statsSubTab}
+              onSelectSubTab={navigateStatsSubTab}
             />
           )}
 

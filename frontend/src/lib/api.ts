@@ -8,6 +8,7 @@ import type {
   CoverCandidatesResponse,
   CoverOverrideResponse,
   CoverPaletteResponse,
+  CoverPalettesResponse,
   DirectReceiptAttachInput,
   DirectReceiptAttachResponse,
   DiscogsUpdateInput,
@@ -236,6 +237,7 @@ export const api = {
     }),
 
   getStats: (limit = 10) => request<PortfolioStats>(`/api/stats?limit=${limit}`),
+  getCoverPalettes: () => request<CoverPalettesResponse>("/api/stats/palettes"),
 
   getInbox: () => request<InboxItem[]>("/api/purchases/inbox"),
   getRetailers: () => request<string[]>("/api/purchases/retailers"),

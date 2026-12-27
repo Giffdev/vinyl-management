@@ -1,8 +1,13 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../lib/api";
 import { StatsPage } from "../pages/StatsPage";
-import type { PortfolioStats, RarityItem } from "../types";
+import type { PortfolioStats, RarityItem, ReleaseSummary } from "../types";
+
+vi.mock("../lib/discSpriteCache", () => ({
+  getDiscSprite: () => null,
+}));
 
 vi.mock("recharts", () => {
   const Pass = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
@@ -21,6 +26,42 @@ vi.mock("recharts", () => {
     Bar: () => null,
   };
 });
+
+function makeRelease(releaseId: number, title: string, formatText: string): ReleaseSummary {
+  return {
+    instance_id: releaseId * 10,
+    release_id: releaseId,
+    folder_id: 0,
+    date_added: "2026-01-01",
+    rating: 0,
+    title,
+    artists: [`Artist ${releaseId}`],
+    year: 2024,
+    genres: ["Stage & Screen"],
+    styles: ["Soundtrack"],
+    labels: [],
+    formats: [{ name: "Vinyl", qty: "1", text: formatText, descriptions: ["LP"] }],
+    cover_image: null,
+    thumb: null,
+    master_id: null,
+    media_condition: null,
+    sleeve_condition: null,
+    notes_text: null,
+    lowest_price: 50,
+    num_for_sale: 2,
+    price_updated_at: null,
+    track_titles: [],
+    purchase: null,
+    valuation: {
+      fallback_value: 50,
+      value_source: "marketplace",
+      traded_market_value: 50,
+      last_known_price: 50,
+      gain_usd: null,
+      gain_pct: null,
+    },
+  };
+}
 
 function makeRarityItem(idx: number, overrides: Partial<RarityItem> = {}): RarityItem {
   return {
@@ -91,8 +132,55 @@ const BASE_STATS: PortfolioStats = {
   flatline_end: null,
 };
 
-describe("StatsPage rarity and pressing breakdowns", () => {
-  it("renders rarity strip, expandable cards, off-market pill, edition stamp, and click handler", () => {
+describe("StatsPage Portfolio & Collector DNA sub-tabs", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("defaults to Portfolio tab with financial KPIs and charts", () => {
+    const paletteSpy = vi.spyOn(api, "getCoverPalettes").mockResolvedValue({ palettes: {} });
+
+    render(
+      <StatsPage
+        items={[makeRelease(1, "Crimson Tide", "Red Splatter")]}
+        stats={BASE_STATS}
+        loading={false}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("tab", { name: "Portfolio" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Collector DNA" })).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
+    expect(screen.getByText("Total Cost")).toBeInTheDocument();
+    expect(screen.getByText("Portfolio Value (Fallback)")).toBeInTheDocument();
+    expect(screen.getByText("Net Gain (Traded)")).toBeInTheDocument();
+    expect(screen.getByText("Discogs Official Value")).toBeInTheDocument();
+    expect(screen.getByText("Portfolio Value Over Time")).toBeInTheDocument();
+    expect(screen.getByText("Top Winners")).toBeInTheDocument();
+    expect(screen.getByText("Top Losers")).toBeInTheDocument();
+    expect(screen.getByText("Spend by Retailer (USD)")).toBeInTheDocument();
+    expect(screen.getByText("Acquisitions & Spend by Month")).toBeInTheDocument();
+    expect(screen.queryByText("RGB Color Wheel")).not.toBeInTheDocument();
+    expect(paletteSpy).not.toHaveBeenCalled();
+  });
+
+  it("switches to Collector DNA, lazy-fetches palettes once, and renders wheel, crate, rarity, and breakdowns", async () => {
+    const paletteSpy = vi.spyOn(api, "getCoverPalettes").mockResolvedValue({
+      palettes: {
+        "1": {
+          primary: "#c0392b",
+          secondary: "#2c1e1a",
+          accent: "#e74c3c",
+          is_monochrome: false,
+          raw_primary: "#c0392b",
+          raw_secondary: "#2c1e1a",
+          raw_accent: "#e74c3c",
+        },
+      },
+    });
     const onSelectRelease = vi.fn();
     const onPrepareTransition = vi.fn();
     const rarest = Array.from({ length: 6 }, (_, i) =>
@@ -111,6 +199,10 @@ describe("StatsPage rarity and pressing breakdowns", () => {
 
     render(
       <StatsPage
+        items={[
+          makeRelease(1, "Crimson Tide", "Red Splatter"),
+          makeRelease(2, "Midnight Pressing", "Black"),
+        ]}
         stats={{
           ...BASE_STATS,
           rarest_pressings: rarest,
@@ -122,6 +214,29 @@ describe("StatsPage rarity and pressing breakdowns", () => {
             off_market_count: 9,
             numbered_count: 12,
           },
+          pressing_breakdown: {
+            total_discs: 24,
+            colored_count: 8,
+            standard_black_count: 2,
+            by_finish: [
+              { label: "Liquid-Filled", count: 1, pct: 10, spend_usd: 80, value_usd: 150 },
+              { label: "Picture Disc", count: 1, pct: 10, spend_usd: 40, value_usd: 60 },
+              { label: "Splatter", count: 2, pct: 20, spend_usd: 90, value_usd: 140 },
+              { label: "Marble / Swirl / Galaxy", count: 1, pct: 10, spend_usd: 50, value_usd: 80 },
+              { label: "Translucent / Clear", count: 2, pct: 20, spend_usd: 70, value_usd: 100 },
+              { label: "Solid Colored", count: 1, pct: 10, spend_usd: 30, value_usd: 40 },
+              { label: "Classic Black", count: 2, pct: 20, spend_usd: 40, value_usd: 80 },
+            ],
+            by_disc_config: [
+              { label: "Box Set", count: 1, pct: 10, spend_usd: 100, value_usd: 200 },
+              { label: "2×LP", count: 5, pct: 50, spend_usd: 200, value_usd: 320 },
+              { label: "1×LP", count: 4, pct: 40, spend_usd: 100, value_usd: 130 },
+            ],
+            by_edition_trait: [
+              { label: "Limited Edition", count: 6, pct: 60, spend_usd: 260, value_usd: 450 },
+              { label: "Gatefold", count: 4, pct: 40, spend_usd: 180, value_usd: 280 },
+            ],
+          },
         }}
         loading={false}
         onSelectRelease={onSelectRelease}
@@ -129,6 +244,22 @@ describe("StatsPage rarity and pressing breakdowns", () => {
       />,
     );
 
+    fireEvent.click(screen.getByRole("tab", { name: "Collector DNA" }));
+
+    expect(screen.getByRole("tab", { name: "Collector DNA" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await waitFor(() => expect(paletteSpy).toHaveBeenCalledTimes(1));
+
+    // Wheel & Pressing Crate sections
+    expect(screen.getByText("Chromatic Spectrum")).toBeInTheDocument();
+    expect(screen.getByText("RGB Color Wheel")).toBeInTheDocument();
+    expect(screen.queryByText("Chromatic Hive")).not.toBeInTheDocument();
+    expect(screen.getByText("Interactive Wax Crate")).toBeInTheDocument();
+    expect(screen.getByText("Pressing Crate")).toBeInTheDocument();
+
+    // Rarity & Demand Insights
     expect(screen.getByText("Rarity & Demand Insights")).toBeInTheDocument();
     expect(screen.getByText("Median Owners")).toBeInTheDocument();
     expect(screen.getByText("142")).toBeInTheDocument();
@@ -149,7 +280,7 @@ describe("StatsPage rarity and pressing breakdowns", () => {
     expect(screen.getByText("Rare LP 6")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Show less" })).toBeInTheDocument();
 
-    // Click row triggers transition & navigation (stub jsdom rects like CollectionPage.test.tsx)
+    // Click row triggers transition & navigation
     const rectSpy = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(function (this: HTMLElement) {
@@ -190,42 +321,8 @@ describe("StatsPage rarity and pressing breakdowns", () => {
     } finally {
       rectSpy.mockRestore();
     }
-  });
 
-  it("renders pressing & variant breakdowns with 7-bucket finish colors, disc configs, traits, and genres", () => {
-    render(
-      <StatsPage
-        stats={{
-          ...BASE_STATS,
-          pressing_breakdown: {
-            total_discs: 24,
-            colored_count: 8,
-            standard_black_count: 2,
-            by_finish: [
-              { label: "Liquid-Filled", count: 1, pct: 10, spend_usd: 80, value_usd: 150 },
-              { label: "Picture Disc", count: 1, pct: 10, spend_usd: 40, value_usd: 60 },
-              { label: "Splatter", count: 2, pct: 20, spend_usd: 90, value_usd: 140 },
-              { label: "Marble / Swirl / Galaxy", count: 1, pct: 10, spend_usd: 50, value_usd: 80 },
-              { label: "Translucent / Clear", count: 2, pct: 20, spend_usd: 70, value_usd: 100 },
-              { label: "Solid Colored", count: 1, pct: 10, spend_usd: 30, value_usd: 40 },
-              { label: "Classic Black", count: 2, pct: 20, spend_usd: 40, value_usd: 80 },
-            ],
-            by_disc_config: [
-              { label: "Box Set", count: 1, pct: 10, spend_usd: 100, value_usd: 200 },
-              { label: "2×LP", count: 5, pct: 50, spend_usd: 200, value_usd: 320 },
-              { label: "1×LP", count: 4, pct: 40, spend_usd: 100, value_usd: 130 },
-            ],
-            by_edition_trait: [
-              { label: "Limited Edition", count: 6, pct: 60, spend_usd: 260, value_usd: 450 },
-              { label: "Gatefold", count: 4, pct: 40, spend_usd: 180, value_usd: 280 },
-            ],
-          },
-        }}
-        loading={false}
-        onSelectRelease={vi.fn()}
-      />,
-    );
-
+    // Pressing & Variant Breakdowns + Styles / Year / Genres
     expect(screen.getByText("Pressing & Variant Breakdowns")).toBeInTheDocument();
     expect(screen.getByText(/24 total discs · 80% colored \(8\/10\)/)).toBeInTheDocument();
     const finishBar = screen.getByRole("img", { name: "Vinyl finish mix bar" });
@@ -239,22 +336,37 @@ describe("StatsPage rarity and pressing breakdowns", () => {
     expect(screen.getByText("Disc Configurations")).toBeInTheDocument();
     expect(screen.getByText("Collector Traits")).toBeInTheDocument();
     expect(screen.getByText("Limited Edition")).toBeInTheDocument();
+    expect(screen.getByText("Top Styles")).toBeInTheDocument();
+    expect(screen.getByText("Release Year Distribution")).toBeInTheDocument();
     expect(screen.getByText("Genres")).toBeInTheDocument();
     expect(screen.queryByText("Formats & Editions")).not.toBeInTheDocument();
+
+    // Switching back and forth reuses cached palettes
+    fireEvent.click(screen.getByRole("tab", { name: "Portfolio" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Collector DNA" }));
+    expect(paletteSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("gracefully hides rarity section and falls back to Formats & Editions when new fields are absent", () => {
+  it("gracefully omits interactive labs and falls back to Formats & Editions when items and pressing_breakdown are absent", () => {
+    const paletteSpy = vi.spyOn(api, "getCoverPalettes").mockResolvedValue({ palettes: {} });
+
     render(
       <StatsPage
         stats={BASE_STATS}
+        activeSubTab="dna"
         loading={false}
         onSelectRelease={vi.fn()}
       />,
     );
 
+    expect(screen.queryByText("RGB Color Wheel")).not.toBeInTheDocument();
+    expect(screen.queryByText("Pressing Crate")).not.toBeInTheDocument();
     expect(screen.queryByText("Rarity & Demand Insights")).not.toBeInTheDocument();
     expect(screen.queryByText("Pressing & Variant Breakdowns")).not.toBeInTheDocument();
     expect(screen.getByText("Formats & Editions")).toBeInTheDocument();
+    expect(screen.getByText("Top Styles")).toBeInTheDocument();
+    expect(screen.getByText("Release Year Distribution")).toBeInTheDocument();
     expect(screen.getByText("Genres")).toBeInTheDocument();
+    expect(paletteSpy).not.toHaveBeenCalled();
   });
 });
