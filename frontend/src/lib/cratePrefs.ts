@@ -11,7 +11,7 @@ export const DEFAULT_CRATE_PREFS: CratePrefs = {
   explosionPower: 3.0,
   throwThreshold: 500,
   bounciness: 0.7,
-  backdropBrightness: 82,
+  backdropBrightness: 100,
   linkContrast: 1.2,
   maxVisibleDiscs: 250,
 };

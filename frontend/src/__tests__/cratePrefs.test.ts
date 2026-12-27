@@ -28,6 +28,7 @@ describe("cratePrefs", () => {
   });
 
   it("returns defaults when storage is empty and round-trips saved values", () => {
+    expect(DEFAULT_CRATE_PREFS.backdropBrightness).toBe(100);
     expect(loadCratePrefs()).toEqual(DEFAULT_CRATE_PREFS);
 
     const custom = {

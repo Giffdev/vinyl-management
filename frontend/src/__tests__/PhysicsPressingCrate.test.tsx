@@ -194,7 +194,7 @@ describe("PhysicsPressingCrate", () => {
     expect(explosionSlider).toHaveValue("3");
     expect(thresholdSlider).toHaveValue("500");
     expect(bounceSlider).toHaveValue("0.7");
-    expect(brightnessSlider).toHaveValue("82");
+    expect(brightnessSlider).toHaveValue("100");
     expect(linkContrastSlider).toHaveValue("1.2");
     expect(maxVisibleSlider).toHaveValue("250");
     expect(screen.queryByText(/High counts may reduce mobile FPS/i)).not.toBeInTheDocument();
@@ -202,13 +202,13 @@ describe("PhysicsPressingCrate", () => {
     fireEvent.change(explosionSlider, { target: { value: "3.6" } });
     fireEvent.change(thresholdSlider, { target: { value: "725" } });
     fireEvent.change(bounceSlider, { target: { value: "0.75" } });
-    fireEvent.change(brightnessSlider, { target: { value: "100" } });
+    fireEvent.change(brightnessSlider, { target: { value: "70" } });
     fireEvent.change(linkContrastSlider, { target: { value: "1.8" } });
 
     expect(screen.getByText("3.6×")).toBeInTheDocument();
     expect(screen.getByText("725 px/s")).toBeInTheDocument();
     expect(screen.getByText("0.75")).toBeInTheDocument();
-    expect(screen.getByText("100%")).toBeInTheDocument();
+    expect(screen.getByText("70%")).toBeInTheDocument();
     expect(screen.getByText("1.8×")).toBeInTheDocument();
     expect(spawnSpy.mock.calls.length).toBe(initialCalls);
 
@@ -224,7 +224,7 @@ describe("PhysicsPressingCrate", () => {
     expect(screen.getByRole("slider", { name: "Explosion Power" })).toHaveValue("3.6");
     expect(screen.getByRole("slider", { name: "Fling Threshold" })).toHaveValue("725");
     expect(screen.getByRole("slider", { name: "Bounciness" })).toHaveValue("0.75");
-    expect(screen.getByRole("slider", { name: "Backdrop Brightness" })).toHaveValue("100");
+    expect(screen.getByRole("slider", { name: "Backdrop Brightness" })).toHaveValue("70");
     expect(screen.getByRole("slider", { name: "Link Contrast" })).toHaveValue("1.8");
     expect(screen.getByRole("slider", { name: "Max Visible Discs" })).toHaveValue("500");
 
@@ -232,7 +232,7 @@ describe("PhysicsPressingCrate", () => {
     expect(screen.getByRole("slider", { name: "Explosion Power" })).toHaveValue("3");
     expect(screen.getByRole("slider", { name: "Fling Threshold" })).toHaveValue("500");
     expect(screen.getByRole("slider", { name: "Bounciness" })).toHaveValue("0.7");
-    expect(screen.getByRole("slider", { name: "Backdrop Brightness" })).toHaveValue("82");
+    expect(screen.getByRole("slider", { name: "Backdrop Brightness" })).toHaveValue("100");
     expect(screen.getByRole("slider", { name: "Link Contrast" })).toHaveValue("1.2");
     expect(screen.getByRole("slider", { name: "Max Visible Discs" })).toHaveValue("250");
     expect(screen.queryByText(/High counts may reduce mobile FPS/i)).not.toBeInTheDocument();
@@ -292,5 +292,64 @@ describe("PhysicsPressingCrate", () => {
     expect(canvas.width).toBe(0);
     expect(canvas.height).toBe(0);
     expect(scheduleCleanupSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides the floating detail card while the selected disc moves fast and reveals it on sleep settle", () => {
+    vi.spyOn(useAnimatedMount, "prefersReducedMotion").mockReturnValue(false);
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    let spawnedBodies: discPhysics.DiscBody[] = [];
+    const origSpawn = discPhysics.spawnBodiesForCrate;
+    vi.spyOn(discPhysics, "spawnBodiesForCrate").mockImplementation((...args) => {
+      spawnedBodies = origSpawn(...args);
+      for (const b of spawnedBodies) {
+        b.spawned = true;
+        b.vx = 200;
+        b.vy = 0;
+      }
+      return spawnedBodies;
+    });
+
+    const stepSpy = vi.spyOn(discPhysics, "stepDiscPhysics").mockImplementation(() => ({
+      activeCount: spawnedBodies.length,
+      allSpawned: true,
+      kineticEnergy: 0,
+      maxSpeedObserved: spawnedBodies[0] ? Math.hypot(spawnedBodies[0].vx, spawnedBodies[0].vy) : 0,
+      sleeping: spawnedBodies[0] ? spawnedBodies[0].vx === 0 && spawnedBodies[0].vy === 0 : true,
+      blasts: [],
+    }));
+
+    const items = [makeRelease(1, "Crimson Tide", "Red Splatter")];
+    const { container } = render(<PhysicsPressingCrate items={items} onOpenRelease={vi.fn()} />);
+
+    const card = container.querySelector('button[aria-label="Close disc details"]')!
+      .parentElement!;
+    expect(spawnedBodies).toHaveLength(1);
+    expect(card.style.visibility).toBe("hidden");
+
+    // First frame: disc still moving fast (vx = 200) -> stays hidden
+    const firstTick = rafQueue.shift()!;
+    firstTick(performance.now() + 16);
+    expect(stepSpy).toHaveBeenCalledTimes(1);
+    expect(card.style.visibility).toBe("hidden");
+    expect(card.style.opacity).toBe("0");
+    expect(card.style.pointerEvents).toBe("none");
+
+    // Next frame: disc settles (vx = 0, vy = 0) and engine reports sleeping -> revealed on final frame
+    spawnedBodies[0].vx = 0;
+    spawnedBodies[0].vy = 0;
+    const sleepTick = rafQueue.shift()!;
+    sleepTick(performance.now() + 32);
+    expect(stepSpy).toHaveBeenCalledTimes(2);
+    expect(card.style.visibility).toBe("visible");
+    expect(card.style.opacity).toBe("1");
+    expect(card.style.pointerEvents).toBe("auto");
+    expect(screen.getByRole("button", { name: "Close disc details" })).toBeInTheDocument();
+    expect(rafQueue).toHaveLength(0);
   });
 });

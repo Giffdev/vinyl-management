@@ -134,6 +134,10 @@ type OrientationPermissionCtor = {
 
 type DiscMode = "hero" | "all";
 
+const CARD_HIDE_SPEED = 48; // px/s
+const CARD_SHOW_SPEED = 26; // px/s
+const CARD_STILL_HOLD_MS = 180;
+
 export function PhysicsPressingCrate({
   items,
   onOpenRelease,
@@ -213,6 +217,8 @@ export function PhysicsPressingCrate({
   const lastFrameMsRef = useRef<number>(0);
   const dropStartMsRef = useRef<number>(0);
   const sleepingRef = useRef<boolean>(false);
+  const cardHiddenByMotionRef = useRef(false);
+  const stillSinceMsRef = useRef<number | null>(null);
   const isPausedRef = useRef<boolean>(paused);
   const isHiddenRef = useRef<boolean>(typeof document !== "undefined" ? document.hidden : false);
   const isInViewRef = useRef<boolean>(true);
@@ -453,42 +459,74 @@ export function PhysicsPressingCrate({
     const card = floatingCardRef.current;
     if (card) {
       if (!selectedBody || !selId) {
+        stillSinceMsRef.current = null;
         card.style.visibility = "hidden";
         card.style.opacity = "0";
         card.style.pointerEvents = "none";
       } else {
-        const cardW = card.offsetWidth || 288;
-        const cardH = card.offsetHeight || 56;
-        const discDrawR = selectedBody.r * 1.12;
-        const isGrabbingSel = Boolean(
-          grabTargetRef.current && grabTargetRef.current.id === selId,
-        );
-
-        let cardY = selectedBody.y - discDrawR - cardH - 20;
-        const flippedBelow = cardY < 8;
-        if (flippedBelow) {
-          cardY = Math.min(height - cardH - 8, selectedBody.y + discDrawR + 20);
+        const speed = Math.hypot(selectedBody.vx, selectedBody.vy);
+        const now = performance.now();
+        if (selectedBody.grabbed || selectedBody.throwArmed || speed > CARD_HIDE_SPEED) {
+          cardHiddenByMotionRef.current = true;
+          stillSinceMsRef.current = null;
+        } else if (speed <= CARD_SHOW_SPEED) {
+          if (cardHiddenByMotionRef.current) {
+            if (sleepingRef.current || prefersReducedMotion()) {
+              cardHiddenByMotionRef.current = false;
+              stillSinceMsRef.current = null;
+            } else {
+              if (stillSinceMsRef.current === null) {
+                stillSinceMsRef.current = now;
+              }
+              if (now - stillSinceMsRef.current >= CARD_STILL_HOLD_MS) {
+                cardHiddenByMotionRef.current = false;
+                stillSinceMsRef.current = null;
+              }
+            }
+          }
+        } else if (cardHiddenByMotionRef.current) {
+          stillSinceMsRef.current = null;
         }
-        const cardX = Math.max(8, Math.min(width - cardW - 8, selectedBody.x - cardW / 2));
 
-        card.style.transform = `translate3d(${cardX.toFixed(1)}px, ${cardY.toFixed(1)}px, 0)`;
-        card.style.visibility = "visible";
-        card.style.opacity = isGrabbingSel ? "0.18" : "1";
-        card.style.pointerEvents = isGrabbingSel ? "none" : "auto";
+        if (cardHiddenByMotionRef.current) {
+          card.style.visibility = "hidden";
+          card.style.opacity = "0";
+          card.style.pointerEvents = "none";
+          tether = null;
+        } else {
+          const cardW = card.offsetWidth || 288;
+          const cardH = card.offsetHeight || 56;
+          const discDrawR = selectedBody.r * 1.12;
+          const isGrabbingSel = Boolean(
+            grabTargetRef.current && grabTargetRef.current.id === selId,
+          );
 
-        const anchorX = cardX + cardW / 2;
-        const anchorY = flippedBelow ? cardY : cardY + cardH;
-        const dx = anchorX - selectedBody.x;
-        const dy = anchorY - selectedBody.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > discDrawR + 6) {
-          tether = {
-            sx: selectedBody.x + (dx / dist) * (discDrawR + 4.5),
-            sy: selectedBody.y + (dy / dist) * (discDrawR + 4.5),
-            anchorX,
-            anchorY,
-            color: isGrabbingSel ? "rgba(244,194,107,0.22)" : "rgba(244,194,107,0.78)",
-          };
+          let cardY = selectedBody.y - discDrawR - cardH - 20;
+          const flippedBelow = cardY < 8;
+          if (flippedBelow) {
+            cardY = Math.min(height - cardH - 8, selectedBody.y + discDrawR + 20);
+          }
+          const cardX = Math.max(8, Math.min(width - cardW - 8, selectedBody.x - cardW / 2));
+
+          card.style.transform = `translate3d(${cardX.toFixed(1)}px, ${cardY.toFixed(1)}px, 0)`;
+          card.style.visibility = "visible";
+          card.style.opacity = isGrabbingSel ? "0.18" : "1";
+          card.style.pointerEvents = isGrabbingSel ? "none" : "auto";
+
+          const anchorX = cardX + cardW / 2;
+          const anchorY = flippedBelow ? cardY : cardY + cardH;
+          const dx = anchorX - selectedBody.x;
+          const dy = anchorY - selectedBody.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > discDrawR + 6) {
+            tether = {
+              sx: selectedBody.x + (dx / dist) * (discDrawR + 4.5),
+              sy: selectedBody.y + (dy / dist) * (discDrawR + 4.5),
+              anchorX,
+              anchorY,
+              color: isGrabbingSel ? "rgba(244,194,107,0.22)" : "rgba(244,194,107,0.78)",
+            };
+          }
         }
       }
     }
@@ -973,13 +1011,13 @@ export function PhysicsPressingCrate({
       }
       ripplesRef.current = nextRipples;
 
-      drawFrameRef.current();
-
       if (result.sleeping && ripplesRef.current.length === 0) {
         sleepingRef.current = true;
         rafRef.current = null;
+        drawFrameRef.current();
         return;
       }
+      drawFrameRef.current();
       rafRef.current = window.requestAnimationFrame(tick);
     };
 
@@ -1014,6 +1052,8 @@ export function PhysicsPressingCrate({
       ripplesRef.current = [];
       dropStartMsRef.current = performance.now();
       grabTargetRef.current = null;
+      stillSinceMsRef.current = null;
+      cardHiddenByMotionRef.current = !prefersReducedMotion();
       drawFrameRef.current();
       if (!prefersReducedMotion() || zeroGRef.current) {
         startLoopRef.current();
@@ -1289,6 +1329,10 @@ export function PhysicsPressingCrate({
           lastRippleMs: 0,
         };
         grabTargetRef.current = { id: hit.id, x: pt.x, y: pt.y };
+        if (Math.hypot(hit.vx, hit.vy) <= CARD_SHOW_SPEED) {
+          cardHiddenByMotionRef.current = false;
+          stillSinceMsRef.current = null;
+        }
         hit.grabbed = true;
         hit.throwArmed = false;
         userDismissedRef.current = false;
