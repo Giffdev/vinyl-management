@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.services.valuation import (
     compute_portfolio_stats,
+    compute_pressing_breakdown,
     compute_release_valuation,
     extract_format_tags,
 )
@@ -248,3 +249,265 @@ def test_series_handles_partial_and_portfolio_only_days():
     # 4. Legitimate shrink where portfolio_snapshots.total_items == len(rows) is preserved
     assert by_day["2026-12-25"]["item_count"] == 1
     assert by_day["2026-12-25"]["fallback_value"] == 115.0
+
+
+def test_compute_pressing_breakdown_all_finishes_configs_traits_and_overrides():
+    releases = [
+        # 1. Liquid-Filled via format text, Box Set + Vinyl qty 4 -> 4 discs (not 5)
+        {
+            "release_id": 1,
+            "title": "Liquid Box",
+            "formats": [
+                {
+                    "name": "Box Set",
+                    "qty": "1",
+                    "descriptions": ["Deluxe Edition", "Limited Edition"],
+                },
+                {
+                    "name": "Vinyl",
+                    "qty": "4",
+                    "text": "Magenta Transparent, Blue Liquid Filled",
+                    "descriptions": ["LP", "Numbered"],
+                },
+            ],
+        },
+        # 2. Picture Disc via description, 7" single, 45 RPM
+        {
+            "release_id": 2,
+            "title": "Pic Seven",
+            "formats": [
+                {
+                    "name": "Vinyl",
+                    "qty": "1",
+                    "text": "",
+                    "descriptions": ['7"', "Single", "45 RPM", "Picture Disc"],
+                }
+            ],
+        },
+        # 3. Splatter via format text, 4xLP+, 180g + Gatefold in All Media
+        {
+            "release_id": 3,
+            "title": "Splatter Quad",
+            "formats": [
+                {"name": "All Media", "qty": "1", "text": "180 gram, Gatefold", "descriptions": []},
+                {
+                    "name": "Vinyl",
+                    "qty": "4",
+                    "text": "Clear With Blue & White Splatter",
+                    "descriptions": ["LP", "Remastered"],
+                },
+            ],
+        },
+        # 4. Marble / Swirl / Galaxy via format text, 3xLP, Reissue
+        {
+            "release_id": 4,
+            "title": "Swirl Triple",
+            "formats": [
+                {
+                    "name": "Vinyl",
+                    "qty": "3",
+                    "text": "Gold Metallic Marble",
+                    "descriptions": ["LP", "Reissue"],
+                }
+            ],
+        },
+        # 5. Translucent / Clear via pressing override (overrides plain black format), 2xLP
+        {
+            "release_id": 5,
+            "title": "Override Smoke",
+            "formats": [{"name": "Vinyl", "qty": "2", "text": "", "descriptions": ["LP"]}],
+        },
+        # 6. Solid Colored via Silver Nugget (no literal 'color' word), 1xLP, Repress + Etched
+        {
+            "release_id": 6,
+            "title": "Silver Single",
+            "formats": [
+                {
+                    "name": "Vinyl",
+                    "qty": "1",
+                    "text": "Silver Nugget",
+                    "descriptions": ["LP", "Repress", "Etched"],
+                }
+            ],
+        },
+        # 7. Classic Black, 1xLP, tracked edition makes it count as Numbered
+        {
+            "release_id": 7,
+            "title": "Black Standard",
+            "formats": [
+                {
+                    "name": "Vinyl",
+                    "qty": "1",
+                    "text": "180g",
+                    "descriptions": ["LP", "Special Edition"],
+                }
+            ],
+        },
+    ]
+    pressing_overrides = {
+        5: {
+            "release_id": 5,
+            "packaging": "2lp",
+            "discs": [
+                {"label": "Disc 1", "finish": "smoke", "base": "#c4c9cf", "secondary": "#2c313a"},
+                {"label": "Disc 2", "finish": "black", "base": "#151619", "secondary": "#2a2d33"},
+            ],
+        }
+    }
+    release_editions = {
+        7: {"release_id": 7, "edition_number": "42", "edition_total": 500},
+    }
+
+    pb = compute_pressing_breakdown(
+        releases,
+        pressing_overrides=pressing_overrides,
+        release_editions=release_editions,
+    )
+
+    assert pb["total_discs"] == 4 + 1 + 4 + 3 + 2 + 1 + 1  # 16
+    assert pb["colored_count"] == 6
+    assert pb["standard_black_count"] == 1
+    assert [b["label"] for b in pb["by_finish"]] == [
+        "Liquid-Filled",
+        "Picture Disc",
+        "Splatter",
+        "Marble / Swirl / Galaxy",
+        "Translucent / Clear",
+        "Solid Colored",
+        "Classic Black",
+    ]
+    assert all(b["count"] == 1 for b in pb["by_finish"])
+
+    configs = {b["label"]: b["count"] for b in pb["by_disc_config"]}
+    assert configs == {
+        "Box Set": 1,
+        "4×LP+": 1,
+        "3×LP": 1,
+        "2×LP": 1,
+        "1×LP": 2,
+        '7" / 10"': 1,
+    }
+
+    traits = {b["label"]: b["count"] for b in pb["by_edition_trait"]}
+    assert traits["Limited Edition"] == 1
+    assert traits["Numbered"] == 2  # rel 1 (desc) + rel 7 (release_editions)
+    assert traits["Box Set"] == 1
+    assert traits["Deluxe / Special"] == 2  # rel 1 (Deluxe) + rel 7 (Special Edition)
+    assert traits["180g Heavyweight"] == 2  # rel 3 + rel 7
+    assert traits["Gatefold"] == 1
+    assert traits["45 RPM"] == 1
+    assert traits["Remastered / Etched"] == 2  # rel 3 + rel 6
+    assert traits["Reissue / Repress"] == 2  # rel 4 + rel 6
+
+
+def test_rarity_and_demand_insights_and_edition_stamps():
+    releases = [
+        {
+            "release_id": 10,
+            "title": "Ultra Rare",
+            "artists": ["A"],
+            "year": 2024,
+            "formats": [{"name": "Vinyl", "qty": "2", "text": "Clear", "descriptions": ["LP"]}],
+            "community": {"have": 3, "want": 30},  # excluded from preferred have>=5 demand pool
+            "num_for_sale": 0,
+            "lowest_price": None,
+        },
+        {
+            "release_id": 20,
+            "title": "Grail Press",
+            "artists": ["B"],
+            "year": 2023,
+            "formats": [{"name": "Vinyl", "qty": "1", "text": "Red", "descriptions": ["LP"]}],
+            "community": {"have": 10, "want": 50},  # ratio 5.0
+            "num_for_sale": 0,
+            "lowest_price": None,
+        },
+        {
+            "release_id": 30,
+            "title": "Hot Demand",
+            "artists": ["C"],
+            "year": 2022,
+            "formats": [{"name": "Vinyl", "qty": "1", "text": "", "descriptions": ["LP"]}],
+            "community": {"have": 20, "want": 40},  # ratio 2.0
+            "num_for_sale": 5,
+            "lowest_price": 45.0,
+        },
+        {
+            "release_id": 40,
+            "title": "Common LP",
+            "artists": ["D"],
+            "year": 2021,
+            "formats": [{"name": "Vinyl", "qty": "1", "text": "", "descriptions": ["LP"]}],
+            "community": {"have": 200, "want": 80},  # ratio 0.4
+            "num_for_sale": None,  # unknown, must NOT count as off-market
+            "lowest_price": 25.0,
+        },
+        {
+            "release_id": 50,
+            "title": "Untracked",
+            "artists": ["E"],
+            "year": 2025,
+            "formats": [{"name": "Vinyl", "qty": "1", "text": "", "descriptions": ["LP"]}],
+            "community": {"have": 0, "want": 12},
+            "num_for_sale": 1,
+            "lowest_price": 30.0,
+        },
+    ]
+    editions = {
+        10: {"release_id": 10, "edition_number": "42", "edition_total": 500},
+        20: {"release_id": 20, "edition_number": "77", "edition_total": None},
+        30: {"release_id": 30, "edition_number": None, "edition_total": 300},
+    }
+
+    stats = compute_portfolio_stats(
+        releases=releases,
+        purchases_by_rid={},
+        last_known_prices={20: 150.0},
+        price_snapshots=[],
+        portfolio_snapshots=[],
+        preorders=[],
+        unassigned=[],
+        limit=10,
+        release_editions=editions,
+    )
+
+    assert [r["release_id"] for r in stats["rarest_pressings"]] == [10, 20, 30, 40]
+    assert stats["rarest_pressings"][0]["edition_stamp"] == "#42 / 500"
+    assert stats["rarest_pressings"][0]["pressing_label"] == "2×LP · Translucent / Clear"
+    assert stats["rarest_pressings"][1]["edition_stamp"] == "#77"
+    assert stats["rarest_pressings"][1]["display_price"] == 150.0
+    assert stats["rarest_pressings"][2]["edition_stamp"] == "Ltd. 300"
+    assert stats["rarest_pressings"][3]["edition_stamp"] is None
+
+    # have >= 5 preferred pool excludes release 10 (have=3)
+    assert [r["release_id"] for r in stats["highest_demand"]] == [20, 30, 40]
+    assert stats["highest_demand"][0]["want_have_ratio"] == 5.0
+
+    assert stats["rarity_summary"] == {
+        "tracked_count": 4,
+        "median_have": 15,  # median of [3, 10, 20, 200]
+        "high_demand_count": 3,  # rel 10, 20, 30
+        "off_market_count": 2,  # rel 10, 20 (rel 40 has None)
+        "numbered_count": 3,  # rel 10, 20, 30
+    }
+
+    # Fallback when no release has have >= 5
+    small_stats = compute_portfolio_stats(
+        releases=[
+            {
+                "release_id": 99,
+                "title": "Micro Press",
+                "formats": [{"name": "Vinyl", "qty": "1", "descriptions": ["LP"]}],
+                "community": {"have": 2, "want": 9},
+                "num_for_sale": 0,
+            }
+        ],
+        purchases_by_rid={},
+        last_known_prices={},
+        price_snapshots=[],
+        portfolio_snapshots=[],
+        preorders=[],
+        unassigned=[],
+    )
+    assert [r["release_id"] for r in small_stats["highest_demand"]] == [99]
+    assert small_stats["highest_demand"][0]["want_have_ratio"] == 4.5

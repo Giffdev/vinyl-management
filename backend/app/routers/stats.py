@@ -26,5 +26,7 @@ async def get_stats(
         floor=floor,
         limit=limit,
         cover_overrides=store.list_cover_overrides(),
+        pressing_overrides=store.list_pressing_overrides(),
+        release_editions=store.list_release_editions(),
     )
     return PortfolioStats(**stats)

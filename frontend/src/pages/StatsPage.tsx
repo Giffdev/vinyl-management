@@ -1,4 +1,4 @@
-import { Info, TrendingDown, TrendingUp } from "lucide-react";
+import { Flame, Gem, Info, TrendingDown, TrendingUp } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   Bar,
@@ -18,7 +18,7 @@ import { CoverArt } from "../components/CoverArt";
 import { formatPct, formatUsd } from "../lib/format";
 import { prepareTransitionFromElement } from "../lib/transitionOrigin";
 import { useSlidingPill } from "../lib/useSlidingPill";
-import type { PortfolioStats, ReleaseTransitionOrigin } from "../types";
+import type { PortfolioStats, RarityItem, ReleaseTransitionOrigin } from "../types";
 
 interface StatsPageProps {
   stats: PortfolioStats | null;
@@ -38,6 +38,112 @@ const TOOLTIP_STYLE = {
   color: "#f2ece1",
 };
 
+const FINISH_ORDER = [
+  "Liquid-Filled",
+  "Picture Disc",
+  "Splatter",
+  "Marble / Swirl / Galaxy",
+  "Translucent / Clear",
+  "Solid Colored",
+  "Classic Black",
+] as const;
+
+const FINISH_COLORS: Record<string, string> = {
+  "Liquid-Filled": "#6eb5c0",
+  "Picture Disc": "#c49cd8",
+  Splatter: "#d98276",
+  "Marble / Swirl / Galaxy": "#9b89c4",
+  "Translucent / Clear": "#89b4c4",
+  "Solid Colored": "#d6a054",
+  "Classic Black": "#4a423a",
+};
+
+const RARITY_PREVIEW_LIMIT = 5;
+
+function RarityRow({
+  item,
+  mode,
+  onSelectRelease,
+  onPrepareTransition,
+}: {
+  item: RarityItem;
+  mode: "rarest" | "demand";
+  onSelectRelease: (releaseId: number) => void;
+  onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
+}) {
+  return (
+    <button
+      key={item.release_id}
+      type="button"
+      data-release-card={item.release_id}
+      onClick={(e) => {
+        prepareTransitionFromElement(
+          e.currentTarget,
+          item.release_id,
+          onPrepareTransition,
+        );
+        onSelectRelease(item.release_id);
+      }}
+      className="flex w-full items-center gap-3 px-1.5 py-2.5 text-left transition hover:bg-surface/60"
+    >
+      <div
+        data-transition-cover
+        className="h-10 w-10 shrink-0 overflow-hidden rounded-[1.5px] ring-1 ring-ink/10"
+      >
+        <div data-transition-cover-media className="h-full w-full">
+          <CoverArt
+            src={item.cover_image}
+            title={item.title}
+            className="h-full w-full"
+          />
+        </div>
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-serif text-[14px] text-ink">{item.title}</div>
+        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-muted">
+          {item.pressing_label && <span className="truncate">{item.pressing_label}</span>}
+          {item.edition_stamp && (
+            <span className="shrink-0 rounded-[2px] border border-accent/35 bg-accent/10 px-1.5 py-px text-[9.5px] text-accent tabular-nums">
+              {item.edition_stamp}
+            </span>
+          )}
+          {item.num_for_sale === 0 && (
+            <span className="shrink-0 rounded-[2px] border border-[#d98276]/40 bg-[#d98276]/10 px-1.5 py-px text-[9.5px] text-[#d98276]">
+              Off-market
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="shrink-0 text-right font-mono tabular-nums">
+        {mode === "rarest" ? (
+          <>
+            <div className="text-xs font-semibold text-ink">
+              {item.have.toLocaleString()} have
+            </div>
+            <div className="text-[10px] text-muted">
+              {item.want.toLocaleString()} want
+              {item.display_price !== null ? ` · ${formatUsd(item.display_price)}` : ""}
+            </div>
+          </>
+        ) : (
+          <>
+            <div
+              className={`text-xs font-semibold ${
+                item.want_have_ratio > 1 ? "text-[#d98276]" : "text-accent"
+              }`}
+            >
+              {item.want_have_ratio.toFixed(2)}×
+            </div>
+            <div className="text-[10px] text-muted">
+              {item.want.toLocaleString()} / {item.have.toLocaleString()}
+            </div>
+          </>
+        )}
+      </div>
+    </button>
+  );
+}
+
 export function StatsPage({
   stats,
   loading,
@@ -56,6 +162,8 @@ export function StatsPage({
   const [showCost, setShowCost] = useState(true);
   const [showDiscogsMedian, setShowDiscogsMedian] = useState(true);
   const [confirmedDatesOnly, setConfirmedDatesOnly] = useState(false);
+  const [showAllRarest, setShowAllRarest] = useState(false);
+  const [showAllDemand, setShowAllDemand] = useState(false);
 
   const visibleSeries = useMemo(() => {
     if (!stats) return [];
@@ -95,6 +203,39 @@ export function StatsPage({
       </div>
     );
   }
+
+  const rarestPressings = stats.rarest_pressings ?? [];
+  const highestDemand = stats.highest_demand ?? [];
+  const hasRaritySection = rarestPressings.length > 0 || highestDemand.length > 0;
+  const raritySummary = stats.rarity_summary;
+  const visibleRarest = showAllRarest
+    ? rarestPressings
+    : rarestPressings.slice(0, RARITY_PREVIEW_LIMIT);
+  const visibleDemand = showAllDemand
+    ? highestDemand
+    : highestDemand.slice(0, RARITY_PREVIEW_LIMIT);
+
+  const pressingBreakdown = stats.pressing_breakdown;
+  const hasPressingBreakdown = Boolean(
+    pressingBreakdown && pressingBreakdown.by_finish.length > 0,
+  );
+  const orderedFinishes = pressingBreakdown
+    ? [...pressingBreakdown.by_finish].sort((a, b) => {
+        const ai = FINISH_ORDER.indexOf(a.label as (typeof FINISH_ORDER)[number]);
+        const bi = FINISH_ORDER.indexOf(b.label as (typeof FINISH_ORDER)[number]);
+        return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+      })
+    : [];
+  const finishReleaseTotal = pressingBreakdown
+    ? pressingBreakdown.colored_count + pressingBreakdown.standard_black_count
+    : 0;
+  const coloredPct =
+    pressingBreakdown && finishReleaseTotal > 0
+      ? Math.round((pressingBreakdown.colored_count / finishReleaseTotal) * 100)
+      : 0;
+  const maxDiscConfigCount = pressingBreakdown
+    ? Math.max(1, ...pressingBreakdown.by_disc_config.map((b) => b.count))
+    : 1;
 
   return (
     <div className="space-y-5 pb-8 sm:space-y-8">
@@ -471,6 +612,141 @@ export function StatsPage({
         </section>
       </div>
 
+      {/* Rarity & Demand Insights */}
+      {hasRaritySection && (
+        <section className="space-y-5 border-t border-ink/[0.12] pt-6">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
+                Rarity &amp; Demand Insights
+              </h2>
+              {raritySummary && (
+                <p className="mt-0.5 font-mono text-[11px] text-muted">
+                  {raritySummary.tracked_count} releases with Discogs community counts
+                </p>
+              )}
+            </div>
+          </div>
+
+          {raritySummary && (
+            <div className="grid grid-cols-2 gap-x-4 gap-y-3 border-b border-ink/[0.12] pb-4 sm:gap-x-6 lg:grid-cols-4">
+              <div>
+                <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
+                  Median Owners
+                </div>
+                <div className="mt-0.5 font-serif text-xl font-medium text-ink tabular-nums sm:text-2xl">
+                  {raritySummary.median_have.toLocaleString()}
+                </div>
+                <div className="mt-0.5 font-mono text-[9.5px] text-muted sm:text-[10px]">
+                  Discogs have count
+                </div>
+              </div>
+              <div>
+                <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
+                  High Demand (&gt;1×)
+                </div>
+                <div className="mt-0.5 font-serif text-xl font-medium text-[#d98276] tabular-nums sm:text-2xl">
+                  {raritySummary.high_demand_count.toLocaleString()}
+                </div>
+                <div className="mt-0.5 font-mono text-[9.5px] text-muted sm:text-[10px]">
+                  Want exceeds have
+                </div>
+              </div>
+              <div>
+                <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
+                  Off-Market (0 Listed)
+                </div>
+                <div className="mt-0.5 font-serif text-xl font-medium text-accent tabular-nums sm:text-2xl">
+                  {raritySummary.off_market_count.toLocaleString()}
+                </div>
+                <div className="mt-0.5 font-mono text-[9.5px] text-muted sm:text-[10px]">
+                  0 copies for sale
+                </div>
+              </div>
+              <div>
+                <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
+                  Numbered Editions
+                </div>
+                <div className="mt-0.5 font-serif text-xl font-medium text-ink tabular-nums sm:text-2xl">
+                  {raritySummary.numbered_count.toLocaleString()}
+                </div>
+                <div className="mt-0.5 font-mono text-[9.5px] text-muted sm:text-[10px]">
+                  Tracked or format-tagged
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+            {rarestPressings.length > 0 && (
+              <div>
+                <div className="mb-3 flex items-center justify-between gap-2 border-b border-ink/[0.12] pb-2">
+                  <h3 className="flex items-center gap-2 font-serif text-base font-medium text-ink">
+                    <Gem className="h-4 w-4 text-[#89b4c4]" />
+                    Rarest Pressings Owned
+                  </h3>
+                  {rarestPressings.length > RARITY_PREVIEW_LIMIT && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllRarest((v) => !v)}
+                      className="font-mono text-[10px] uppercase tracking-[0.06em] text-accent underline-offset-2 hover:underline"
+                    >
+                      {showAllRarest
+                        ? "Show less"
+                        : `Show all (${rarestPressings.length})`}
+                    </button>
+                  )}
+                </div>
+                <div className="divide-y divide-ink/[0.08]">
+                  {visibleRarest.map((item) => (
+                    <RarityRow
+                      key={item.release_id}
+                      item={item}
+                      mode="rarest"
+                      onSelectRelease={onSelectRelease}
+                      onPrepareTransition={onPrepareTransition}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {highestDemand.length > 0 && (
+              <div>
+                <div className="mb-3 flex items-center justify-between gap-2 border-b border-ink/[0.12] pb-2">
+                  <h3 className="flex items-center gap-2 font-serif text-base font-medium text-ink">
+                    <Flame className="h-4 w-4 text-[#d98276]" />
+                    Highest Demand (Want / Have)
+                  </h3>
+                  {highestDemand.length > RARITY_PREVIEW_LIMIT && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllDemand((v) => !v)}
+                      className="font-mono text-[10px] uppercase tracking-[0.06em] text-accent underline-offset-2 hover:underline"
+                    >
+                      {showAllDemand
+                        ? "Show less"
+                        : `Show all (${highestDemand.length})`}
+                    </button>
+                  )}
+                </div>
+                <div className="divide-y divide-ink/[0.08]">
+                  {visibleDemand.map((item) => (
+                    <RarityRow
+                      key={item.release_id}
+                      item={item}
+                      mode="demand"
+                      onSelectRelease={onSelectRelease}
+                      onPrepareTransition={onPrepareTransition}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* Breakdown Charts */}
       <div className="grid grid-cols-1 gap-8 border-t border-ink/[0.12] pt-6 lg:grid-cols-2">
         <section>
@@ -661,44 +937,192 @@ export function StatsPage({
         </section>
       </div>
 
-      {/* Format & Genre tags */}
-      <div className="grid grid-cols-1 gap-8 border-t border-ink/[0.12] pt-6 lg:grid-cols-2">
-        <section>
-          <h3 className="mb-3 font-serif text-base font-medium text-ink">
-            Formats &amp; Editions
-          </h3>
-          <div className="flex flex-wrap gap-2">
-            {stats.by_format.map((f) => (
-              <div
-                key={f.label}
-                className="flex items-center gap-2 rounded-[2px] border border-ink/[0.12] bg-canvas-deep/70 px-2.5 py-1 text-xs"
-              >
-                <span className="text-ink/90">{f.label}</span>
-                <span className="font-mono text-[10px] font-semibold text-accent tabular-nums">
-                  {f.count}
-                </span>
-              </div>
-            ))}
+      {/* Pressing & Variant Breakdowns */}
+      {hasPressingBreakdown && pressingBreakdown ? (
+        <section className="space-y-6 border-t border-ink/[0.12] pt-6">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h2 className="font-serif text-lg font-medium text-ink sm:text-xl">
+                Pressing &amp; Variant Breakdowns
+              </h2>
+              <p className="mt-0.5 font-mono text-[11px] text-muted tabular-nums">
+                {pressingBreakdown.total_discs.toLocaleString()} total discs ·{" "}
+                {coloredPct}% colored ({pressingBreakdown.colored_count}/
+                {finishReleaseTotal})
+              </p>
+            </div>
+            <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-dim tabular-nums">
+              {pressingBreakdown.standard_black_count} classic black
+            </span>
           </div>
-        </section>
 
-        <section>
-          <h3 className="mb-3 font-serif text-base font-medium text-ink">Genres</h3>
-          <div className="flex flex-wrap gap-2">
-            {stats.by_genre.map((g) => (
-              <div
-                key={g.label}
-                className="flex items-center gap-2 rounded-[2px] border border-ink/[0.12] bg-canvas-deep/70 px-2.5 py-1 text-xs"
-              >
-                <span className="text-ink/90">{g.label}</span>
-                <span className="font-mono text-[10px] font-semibold text-[#89b4c4] tabular-nums">
-                  {g.count}
-                </span>
-              </div>
-            ))}
+          {/* Vinyl Finish Mix bar + legend */}
+          <div>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h3 className="font-serif text-base font-medium text-ink">
+                Vinyl Finish Mix
+              </h3>
+              <span className="font-mono text-[10px] text-dim tabular-nums">
+                {finishReleaseTotal} releases
+              </span>
+            </div>
+            <div
+              className="flex h-4 w-full overflow-hidden rounded-[2px] border border-ink/[0.12] bg-canvas-deep"
+              role="img"
+              aria-label="Vinyl finish mix bar"
+            >
+              {orderedFinishes.map((bucket) => {
+                const widthPct =
+                  finishReleaseTotal > 0
+                    ? (bucket.count / finishReleaseTotal) * 100
+                    : 0;
+                const color = FINISH_COLORS[bucket.label] ?? "#4a423a";
+                return (
+                  <div
+                    key={bucket.label}
+                    style={{ width: `${widthPct}%`, backgroundColor: color }}
+                    title={`${bucket.label}: ${bucket.count} (${bucket.pct.toFixed(1)}%)`}
+                    className="h-full border-r border-canvas/50 last:border-r-0"
+                  />
+                );
+              })}
+            </div>
+            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
+              {orderedFinishes.map((bucket) => {
+                const color = FINISH_COLORS[bucket.label] ?? "#4a423a";
+                return (
+                  <div
+                    key={bucket.label}
+                    className="flex items-center gap-1.5 text-xs text-ink/90"
+                  >
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-[1px] ring-1 ring-ink/15"
+                      style={{ backgroundColor: color }}
+                      aria-hidden="true"
+                    />
+                    <span>{bucket.label}</span>
+                    <span className="font-mono text-[10px] text-muted tabular-nums">
+                      {bucket.count} ({bucket.pct.toFixed(1)}%)
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
+
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+            {/* Disc Configurations */}
+            {pressingBreakdown.by_disc_config.length > 0 && (
+              <div>
+                <h3 className="mb-3 font-serif text-base font-medium text-ink">
+                  Disc Configurations
+                </h3>
+                <div className="space-y-2.5">
+                  {pressingBreakdown.by_disc_config.map((bucket) => {
+                    const barPct = (bucket.count / maxDiscConfigCount) * 100;
+                    return (
+                      <div key={bucket.label} className="flex items-center gap-3">
+                        <span className="w-20 shrink-0 font-mono text-[11px] text-ink/90">
+                          {bucket.label}
+                        </span>
+                        <div className="h-2.5 flex-1 overflow-hidden rounded-[1px] bg-canvas-deep">
+                          <div
+                            className="h-full rounded-[1px] bg-accent"
+                            style={{ width: `${barPct}%` }}
+                          />
+                        </div>
+                        <span className="w-20 shrink-0 text-right font-mono text-[10px] text-muted tabular-nums">
+                          {bucket.count} ({bucket.pct.toFixed(0)}%)
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Collector Traits */}
+            {pressingBreakdown.by_edition_trait.length > 0 && (
+              <div>
+                <h3 className="mb-3 font-serif text-base font-medium text-ink">
+                  Collector Traits
+                </h3>
+                <div className="flex flex-wrap gap-2">
+                  {pressingBreakdown.by_edition_trait.map((trait) => (
+                    <div
+                      key={trait.label}
+                      className="flex items-center gap-2 rounded-[2px] border border-ink/[0.12] bg-canvas-deep/70 px-2.5 py-1 text-xs"
+                    >
+                      <span className="text-ink/90">{trait.label}</span>
+                      <span className="font-mono text-[10px] font-semibold text-accent tabular-nums">
+                        {trait.count}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Genres */}
+          {stats.by_genre.length > 0 && (
+            <div className="border-t border-ink/[0.12] pt-5">
+              <h3 className="mb-3 font-serif text-base font-medium text-ink">Genres</h3>
+              <div className="flex flex-wrap gap-2">
+                {stats.by_genre.map((g) => (
+                  <div
+                    key={g.label}
+                    className="flex items-center gap-2 rounded-[2px] border border-ink/[0.12] bg-canvas-deep/70 px-2.5 py-1 text-xs"
+                  >
+                    <span className="text-ink/90">{g.label}</span>
+                    <span className="font-mono text-[10px] font-semibold text-[#89b4c4] tabular-nums">
+                      {g.count}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
-      </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-8 border-t border-ink/[0.12] pt-6 lg:grid-cols-2">
+          <section>
+            <h3 className="mb-3 font-serif text-base font-medium text-ink">
+              Formats &amp; Editions
+            </h3>
+            <div className="flex flex-wrap gap-2">
+              {stats.by_format.map((f) => (
+                <div
+                  key={f.label}
+                  className="flex items-center gap-2 rounded-[2px] border border-ink/[0.12] bg-canvas-deep/70 px-2.5 py-1 text-xs"
+                >
+                  <span className="text-ink/90">{f.label}</span>
+                  <span className="font-mono text-[10px] font-semibold text-accent tabular-nums">
+                    {f.count}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section>
+            <h3 className="mb-3 font-serif text-base font-medium text-ink">Genres</h3>
+            <div className="flex flex-wrap gap-2">
+              {stats.by_genre.map((g) => (
+                <div
+                  key={g.label}
+                  className="flex items-center gap-2 rounded-[2px] border border-ink/[0.12] bg-canvas-deep/70 px-2.5 py-1 text-xs"
+                >
+                  <span className="text-ink/90">{g.label}</span>
+                  <span className="font-mono text-[10px] font-semibold text-[#89b4c4] tabular-nums">
+                    {g.count}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

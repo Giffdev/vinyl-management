@@ -435,6 +435,47 @@ class AcquisitionPoint(BaseModel):
     spend_usd: float
 
 
+class RarityItem(BaseModel):
+    release_id: int
+    title: str
+    artists: list[str]
+    year: int | None = None
+    cover_image: str | None = None
+    have: int
+    want: int
+    want_have_ratio: float
+    num_for_sale: int | None = None
+    lowest_price: float | None = None
+    display_price: float | None = None
+    pressing_label: str | None = None
+    edition_stamp: str | None = None
+
+
+class RaritySummary(BaseModel):
+    tracked_count: int = 0
+    median_have: int = 0
+    high_demand_count: int = 0
+    off_market_count: int = 0
+    numbered_count: int = 0
+
+
+class PressingBucket(BaseModel):
+    label: str
+    count: int
+    pct: float = 0.0
+    spend_usd: float = 0.0
+    value_usd: float = 0.0
+
+
+class PressingBreakdown(BaseModel):
+    total_discs: int = 0
+    colored_count: int = 0
+    standard_black_count: int = 0
+    by_finish: list[PressingBucket] = Field(default_factory=list)
+    by_disc_config: list[PressingBucket] = Field(default_factory=list)
+    by_edition_trait: list[PressingBucket] = Field(default_factory=list)
+
+
 class PortfolioStats(BaseModel):
     total_records: int
     records_with_purchase: int
@@ -471,6 +512,10 @@ class PortfolioStats(BaseModel):
     acquisitions_confirmed_by_month: list[AcquisitionPoint] = Field(default_factory=list)
     flatline_start: str | None = None
     flatline_end: str | None = None
+    rarest_pressings: list[RarityItem] = Field(default_factory=list)
+    highest_demand: list[RarityItem] = Field(default_factory=list)
+    rarity_summary: RaritySummary = Field(default_factory=RaritySummary)
+    pressing_breakdown: PressingBreakdown = Field(default_factory=PressingBreakdown)
 
 
 class ParsedNoteHint(BaseModel):

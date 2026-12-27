@@ -436,6 +436,47 @@ export interface AcquisitionPoint {
   spend_usd: number;
 }
 
+export interface RarityItem {
+  release_id: number;
+  title: string;
+  artists: string[];
+  year: number | null;
+  cover_image: string | null;
+  have: number;
+  want: number;
+  want_have_ratio: number;
+  num_for_sale: number | null;
+  lowest_price: number | null;
+  display_price: number | null;
+  pressing_label: string | null;
+  edition_stamp: string | null;
+}
+
+export interface RaritySummary {
+  tracked_count: number;
+  median_have: number;
+  high_demand_count: number;
+  off_market_count: number;
+  numbered_count: number;
+}
+
+export interface PressingBucket {
+  label: string;
+  count: number;
+  pct: number;
+  spend_usd: number;
+  value_usd: number;
+}
+
+export interface PressingBreakdown {
+  total_discs: number;
+  colored_count: number;
+  standard_black_count: number;
+  by_finish: PressingBucket[];
+  by_disc_config: PressingBucket[];
+  by_edition_trait: PressingBucket[];
+}
+
 export interface PortfolioStats {
   total_records: number;
   records_with_purchase: number;
@@ -472,6 +513,10 @@ export interface PortfolioStats {
   acquisitions_confirmed_by_month: AcquisitionPoint[];
   flatline_start: string | null;
   flatline_end: string | null;
+  rarest_pressings?: RarityItem[];
+  highest_demand?: RarityItem[];
+  rarity_summary?: RaritySummary;
+  pressing_breakdown?: PressingBreakdown;
 }
 
 export interface ParsedNoteHint {
