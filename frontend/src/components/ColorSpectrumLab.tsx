@@ -275,7 +275,23 @@ export function ColorSpectrumLab({
   const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
 
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const hitAreaRef = useRef<HTMLDivElement | null>(null);
   const spotlightBtnRef = useRef<HTMLButtonElement | null>(null);
+  const hasItems = items.length > 0;
+
+  useEffect(() => {
+    const el = hitAreaRef.current;
+    if (!el) return;
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+    };
+    el.addEventListener("touchmove", handleTouchMove, { passive: false });
+    return () => {
+      el.removeEventListener("touchmove", handleTouchMove);
+    };
+  }, [hasItems]);
   const pointerStateRef = useRef<{
     active: boolean;
     pointerId: number | null;
@@ -643,7 +659,7 @@ export function ColorSpectrumLab({
   );
 
   const handleWheelPointerDown = useCallback(
-    (e: React.PointerEvent<SVGGElement>) => {
+    (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.button !== 0 && e.pointerType === "mouse") return;
       const pt = clientToSvgPoint(e.clientX, e.clientY);
       if (!pt) return;
@@ -661,7 +677,7 @@ export function ColorSpectrumLab({
       try {
         e.currentTarget.setPointerCapture?.(e.pointerId);
       } catch {
-        // Ignore if engine rejects pointer capture on SVG <g>
+        // Ignore if engine rejects pointer capture
       }
       const wasAlreadySelected = selectedId === hitId;
       pointerStateRef.current = {
@@ -682,7 +698,7 @@ export function ColorSpectrumLab({
   );
 
   const handleWheelPointerMove = useCallback(
-    (e: React.PointerEvent<SVGGElement>) => {
+    (e: React.PointerEvent<HTMLDivElement>) => {
       const pt = clientToSvgPoint(e.clientX, e.clientY);
       if (!pt) return;
       const ps = pointerStateRef.current;
@@ -708,13 +724,13 @@ export function ColorSpectrumLab({
   );
 
   const handleWheelPointerUp = useCallback(
-    (e: React.PointerEvent<SVGGElement>) => {
+    (e: React.PointerEvent<HTMLDivElement>) => {
       const ps = pointerStateRef.current;
       if (!ps.active || ps.pointerId !== e.pointerId) return;
       try {
         e.currentTarget.releasePointerCapture?.(e.pointerId);
       } catch {
-        // Ignore if engine rejects pointer capture release on SVG <g>
+        // Ignore if engine rejects pointer capture release
       }
       const elapsed = performance.now() - ps.startTime;
       const isQuickTap = ps.moved < 8 && elapsed < 350;
@@ -741,7 +757,7 @@ export function ColorSpectrumLab({
     [onOpenRelease],
   );
 
-  const handleWheelPointerLeave = useCallback((e: React.PointerEvent<SVGGElement>) => {
+  const handleWheelPointerLeave = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse" && !pointerStateRef.current.active) {
       setHoverId(null);
       setIsScrubbing(false);
@@ -870,14 +886,18 @@ export function ColorSpectrumLab({
               No releases to display.
             </div>
           ) : (
-            <svg
-              ref={svgRef}
-              viewBox={`0 0 ${WHEEL_SIZE} ${WHEEL_SIZE}`}
-              role="img"
-              aria-label="Interactive RGB Color Wheel of collection covers"
-              style={{ touchAction: "auto", pointerEvents: "none" }}
-              className="w-full max-w-[330px] select-none sm:max-w-[388px] lg:max-h-[540px] lg:max-w-[540px]"
+            <div
+              className="relative aspect-square w-full max-w-[330px] select-none sm:max-w-[388px] lg:max-h-[540px] lg:max-w-[540px]"
+              style={{ touchAction: "auto" }}
             >
+              <svg
+                ref={svgRef}
+                viewBox={`0 0 ${WHEEL_SIZE} ${WHEEL_SIZE}`}
+                role="img"
+                aria-label="Interactive RGB Color Wheel of collection covers"
+                style={{ touchAction: "auto", pointerEvents: "none" }}
+                className="block h-full w-full select-none"
+              >
               <defs>
                 <clipPath id="wheel-hub-clip">
                   <circle
@@ -899,18 +919,6 @@ export function ColorSpectrumLab({
                 strokeWidth={1}
                 pointerEvents="none"
               />
-
-              {/* Circular interactive wheel group: captures touch only inside r <= 264 */}
-              <g
-                style={{ pointerEvents: "auto", touchAction: "none" }}
-                className="cursor-crosshair"
-                onPointerDown={handleWheelPointerDown}
-                onPointerMove={handleWheelPointerMove}
-                onPointerUp={handleWheelPointerUp}
-                onPointerLeave={handleWheelPointerLeave}
-                onPointerCancel={handleWheelPointerCancel}
-              >
-                <circle cx={WHEEL_CENTER} cy={WHEEL_CENTER} r={264} fill="transparent" />
 
               {/* Subtle ring tracks for Cover Art mode */}
               {faceMode === "cover" &&
@@ -1192,8 +1200,26 @@ export function ColorSpectrumLab({
                     />
                   </g>
                 ))}
-              </g>
-            </svg>
+              </svg>
+              {/* Circular HTML hit-target overlay: native touch-action:none & pointer capture */}
+              <div
+                ref={hitAreaRef}
+                data-testid="color-wheel-hit-area"
+                aria-hidden="true"
+                className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 cursor-crosshair select-none rounded-full"
+                style={{
+                  width: "94.2857%",
+                  height: "94.2857%",
+                  touchAction: "none",
+                  pointerEvents: "auto",
+                }}
+                onPointerDown={handleWheelPointerDown}
+                onPointerMove={handleWheelPointerMove}
+                onPointerUp={handleWheelPointerUp}
+                onPointerLeave={handleWheelPointerLeave}
+                onPointerCancel={handleWheelPointerCancel}
+              />
+            </div>
           )}
         </div>
 

@@ -269,8 +269,12 @@ describe("StatsPage Portfolio & Collector DNA sub-tabs", () => {
     const touchGroups = Array.from(wheelSvg.querySelectorAll("g")).filter(
       (g) => g.style.touchAction === "none",
     );
-    expect(touchGroups).toHaveLength(1);
-    expect(touchGroups[0].style.pointerEvents).toBe("auto");
+    expect(touchGroups).toHaveLength(0);
+    const hitArea = screen.getByTestId("color-wheel-hit-area");
+    expect(hitArea.tagName).toBe("DIV");
+    expect(hitArea).toHaveClass("rounded-full");
+    expect(hitArea.style.touchAction).toBe("none");
+    expect(hitArea.style.pointerEvents).toBe("auto");
     expect(screen.queryByText("Chromatic Hive")).not.toBeInTheDocument();
     expect(screen.getByText("Interactive Wax Crate")).toBeInTheDocument();
     expect(screen.getByText("Pressing Crate")).toBeInTheDocument();
@@ -361,6 +365,131 @@ describe("StatsPage Portfolio & Collector DNA sub-tabs", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Portfolio" }));
     fireEvent.click(screen.getByRole("tab", { name: "Collector DNA" }));
     expect(paletteSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("scrubs across angles on the circular HTML color-wheel hit area and prevents native touchmove", async () => {
+    const origPointerEvent = window.PointerEvent;
+    class TestPointerEvent extends MouseEvent {
+      pointerId: number;
+      pointerType: string;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerId = init.pointerId ?? 1;
+        this.pointerType = init.pointerType ?? "mouse";
+      }
+    }
+    vi.stubGlobal("PointerEvent", TestPointerEvent);
+
+    const paletteSpy = vi.spyOn(api, "getCoverPalettes").mockResolvedValue({
+      palettes: {
+        "1": {
+          primary: "#c0392b",
+          secondary: "#2c1e1a",
+          accent: "#e74c3c",
+          is_monochrome: false,
+          raw_primary: "#c0392b",
+          raw_secondary: "#2c1e1a",
+          raw_accent: "#e74c3c",
+        },
+        "2": {
+          primary: "#2980b9",
+          secondary: "#12202b",
+          accent: "#3498db",
+          is_monochrome: false,
+          raw_primary: "#2980b9",
+          raw_secondary: "#12202b",
+          raw_accent: "#3498db",
+        },
+      },
+    });
+    const onSelectRelease = vi.fn();
+    let rectSpy: ReturnType<typeof vi.spyOn> | undefined;
+
+    try {
+      render(
+        <StatsPage
+          items={[
+            makeRelease(1, "Crimson Tide", "Red Splatter"),
+            makeRelease(2, "Azure Sky", "Blue Marble"),
+          ]}
+          stats={BASE_STATS}
+          activeSubTab="dna"
+          loading={false}
+          onSelectRelease={onSelectRelease}
+        />,
+      );
+
+      await waitFor(() => expect(paletteSpy).toHaveBeenCalledTimes(1));
+
+      const wheelSvg = screen.getByRole("img", {
+        name: "Interactive RGB Color Wheel of collection covers",
+      });
+      const hitArea = screen.getByTestId("color-wheel-hit-area");
+      rectSpy = vi.spyOn(wheelSvg, "getBoundingClientRect").mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 560,
+        bottom: 560,
+        width: 560,
+        height: 560,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      } as DOMRect);
+
+      const wheelSection = screen.getByRole("heading", { name: "RGB Color Wheel" }).closest("section")!;
+      const wheelScope = within(wheelSection);
+
+      const touchMove = new Event("touchmove", { bubbles: true, cancelable: true });
+      hitArea.dispatchEvent(touchMove);
+      expect(touchMove.defaultPrevented).toBe(true);
+
+      fireEvent.pointerDown(hitArea, {
+        pointerId: 1,
+        button: 0,
+        pointerType: "touch",
+        clientX: 480,
+        clientY: 280,
+      });
+      expect(wheelScope.getAllByText("Crimson Tide").length).toBeGreaterThan(0);
+      expect(wheelScope.queryByText("Azure Sky")).not.toBeInTheDocument();
+
+      fireEvent.pointerMove(hitArea, {
+        pointerId: 1,
+        pointerType: "touch",
+        clientX: 80,
+        clientY: 280,
+      });
+      expect(wheelScope.getAllByText("Azure Sky").length).toBeGreaterThan(0);
+      expect(wheelScope.queryByText("Crimson Tide")).not.toBeInTheDocument();
+
+      fireEvent.pointerMove(hitArea, {
+        pointerId: 1,
+        pointerType: "touch",
+        clientX: 480,
+        clientY: 280,
+      });
+      expect(wheelScope.getAllByText("Crimson Tide").length).toBeGreaterThan(0);
+      expect(wheelScope.queryByText("Azure Sky")).not.toBeInTheDocument();
+
+      fireEvent.pointerUp(hitArea, {
+        pointerId: 1,
+        pointerType: "touch",
+        clientX: 480,
+        clientY: 280,
+      });
+      expect(onSelectRelease).not.toHaveBeenCalled();
+    } finally {
+      rectSpy?.mockRestore();
+      if (origPointerEvent === undefined) {
+        delete (window as { PointerEvent?: typeof PointerEvent }).PointerEvent;
+      } else {
+        Object.defineProperty(window, "PointerEvent", {
+          value: origPointerEvent,
+          configurable: true,
+        });
+      }
+    }
   });
 
   it("gracefully omits interactive labs and falls back to Formats & Editions when items and pressing_breakdown are absent", () => {
