@@ -427,11 +427,12 @@ export function getDiscSprite(
   req: DiscSpriteRequest,
   onSpriteReady?: () => void,
 ): HTMLCanvasElement | null {
-  const key = req.cacheKey ?? buildDiscSpriteKey(req);
+  const fallbackKey = req.fallbackKey ?? buildDiscFallbackKey(req.disc);
+  const isPatternFree = req.disc.finish === "black" || req.disc.finish === "solid";
+  const key = isPatternFree ? fallbackKey : (req.cacheKey ?? buildDiscSpriteKey(req));
   const upgraded = upgradedCache.get(key);
   if (upgraded) return upgraded;
 
-  const fallbackKey = req.fallbackKey ?? buildDiscFallbackKey(req.disc);
   let fallback = fallbackCache.get(fallbackKey);
   if (!fallback) {
     fallback = buildFallbackSprite(req.disc) ?? undefined;

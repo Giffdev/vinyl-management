@@ -155,4 +155,61 @@ describe("discSpriteCache", () => {
     expect(sprite.width).toBe(0);
     expect(sprite.height).toBe(0);
   });
+
+  it("shares upgraded canvases by visual style for pattern-free black and solid finishes", async () => {
+    installMockCanvas();
+    const texSpy = vi
+      .spyOn(vinylTexture, "requestVinylDiscTextureUrl")
+      .mockResolvedValue("blob:http://localhost/shared-disc");
+    vi.spyOn(vinylTexture, "requestVinylGroovesOverlayUrl").mockResolvedValue(null);
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
+
+    const origImage = globalThis.Image;
+    class MockImage {
+      naturalWidth = 128;
+      naturalHeight = 128;
+      width = 128;
+      height = 128;
+      referrerPolicy = "";
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal("Image", MockImage);
+
+    try {
+      const solidDisc: VinylDiscSpec = {
+        label: "Solid Gold",
+        finish: "solid",
+        base: "#c89648",
+        secondary: "#e2b870",
+        labelColor: "#1a1714",
+      };
+      getDiscSprite({ releaseId: 101, discIdx: 0, disc: BLACK_DISC });
+      getDiscSprite({ releaseId: 102, discIdx: 1, disc: { ...BLACK_DISC } });
+      getDiscSprite({ releaseId: 201, discIdx: 0, disc: solidDisc });
+      getDiscSprite({ releaseId: 202, discIdx: 0, disc: { ...solidDisc } });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      // Only 1 upgrade request per distinct pattern-free style (black + solid)
+      expect(texSpy).toHaveBeenCalledTimes(2);
+
+      const blackA = getDiscSprite({ releaseId: 101, discIdx: 0, disc: BLACK_DISC });
+      const blackB = getDiscSprite({ releaseId: 999, discIdx: 2, disc: { ...BLACK_DISC } });
+      const solidA = getDiscSprite({ releaseId: 201, discIdx: 0, disc: solidDisc });
+      const solidB = getDiscSprite({ releaseId: 888, discIdx: 1, disc: { ...solidDisc } });
+
+      expect(blackA).toBe(blackB);
+      expect(solidA).toBe(solidB);
+      expect(blackA).not.toBe(solidA);
+    } finally {
+      vi.stubGlobal("Image", origImage);
+    }
+  });
 });

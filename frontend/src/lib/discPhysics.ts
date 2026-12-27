@@ -147,7 +147,8 @@ export function computeAdaptiveDiscRadius(
   const targetDiscArea = safeW * safeH * 0.4;
   const rawR = Math.sqrt(targetDiscArea / (safeCount * Math.PI));
   const maxR = Math.min(44, Math.max(22, Math.min(safeW, safeH) * 0.115));
-  const minFloor = safeCount > 130 ? 9.5 : 13;
+  const minFloor =
+    safeCount > 500 ? 5.5 : safeCount > 250 ? 7.0 : safeCount > 130 ? 9.5 : 13;
   const minR = Math.min(minFloor, safeW * 0.042);
   return Math.round(Math.max(minR, Math.min(maxR, rawR)) * 10) / 10;
 }

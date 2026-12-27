@@ -2,6 +2,7 @@ import {
   ArrowRight,
   Disc3,
   RotateCcw,
+  Shuffle,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
@@ -11,10 +12,18 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CoverArt } from "./CoverArt";
 import {
+  CRATE_PREF_BOUNDS,
+  DEFAULT_CRATE_PREFS,
+  loadCratePrefs,
+  resetCratePrefs,
+  sampleCrateEntries,
+  saveCratePrefs,
+  type CratePrefs,
+} from "../lib/cratePrefs";
+import {
   applyCrateShake,
   applyEmptySpaceRipple,
   clampVelocity,
-  DEFAULT_CRATE_TUNING,
   DEFAULT_GRAVITY_Y,
   MAX_NORMAL_OMEGA,
   spawnBodiesForCrate,
@@ -125,9 +134,6 @@ type OrientationPermissionCtor = {
 
 type DiscMode = "hero" | "all";
 
-const DEFAULT_BACKDROP_BRIGHTNESS = 82;
-const DEFAULT_LINK_CONTRAST = 1.2;
-
 export function PhysicsPressingCrate({
   items,
   onOpenRelease,
@@ -140,11 +146,22 @@ export function PhysicsPressingCrate({
   const [tiltSupported, setTiltSupported] = useState(false);
   const [tiltEnabled, setTiltEnabled] = useState(false);
   const [showTuning, setShowTuning] = useState(false);
-  const [tuning, setTuning] = useState<CrateTuningParams>(() => ({ ...DEFAULT_CRATE_TUNING }));
-  const [backdropBrightness, setBackdropBrightness] = useState(DEFAULT_BACKDROP_BRIGHTNESS);
-  const [linkContrast, setLinkContrast] = useState(DEFAULT_LINK_CONTRAST);
+  const [prefs, setPrefs] = useState<CratePrefs>(() => loadCratePrefs());
+  const [shuffleSeed, setShuffleSeed] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dropNonce, setDropNonce] = useState(0);
+
+  const tuning = useMemo<CrateTuningParams>(
+    () => ({
+      explosionPower: prefs.explosionPower,
+      throwThreshold: prefs.throwThreshold,
+      bounciness: prefs.bounciness,
+    }),
+    [prefs.explosionPower, prefs.throwThreshold, prefs.bounciness],
+  );
+  const backdropBrightness = prefs.backdropBrightness;
+  const linkContrast = prefs.linkContrast;
+  const maxVisibleDiscs = prefs.maxVisibleDiscs;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -216,34 +233,35 @@ export function PhysicsPressingCrate({
     linkContrastRef.current = linkContrast;
   }, [linkContrast]);
 
-  const updateTuning = useCallback((key: keyof CrateTuningParams, value: number) => {
-    setTuning((prev) => {
-      const next = { ...prev, [key]: value };
-      tuningRef.current = next;
+  const updatePref = useCallback(<K extends keyof CratePrefs>(key: K, value: CratePrefs[K]) => {
+    setPrefs((prev) => {
+      const next: CratePrefs = { ...prev, [key]: value };
+      tuningRef.current = {
+        explosionPower: next.explosionPower,
+        throwThreshold: next.throwThreshold,
+        bounciness: next.bounciness,
+      };
+      backdropBrightnessRef.current = next.backdropBrightness;
+      linkContrastRef.current = next.linkContrast;
+      saveCratePrefs(next);
       return next;
     });
-  }, []);
-
-  const updateBackdropBrightness = useCallback((value: number) => {
-    backdropBrightnessRef.current = value;
-    setBackdropBrightness(value);
-    drawFrameRef.current();
-  }, []);
-
-  const updateLinkContrast = useCallback((value: number) => {
-    linkContrastRef.current = value;
-    setLinkContrast(value);
-    drawFrameRef.current();
+    if (key === "backdropBrightness" || key === "linkContrast") {
+      drawFrameRef.current();
+    }
   }, []);
 
   const resetTuning = useCallback(() => {
-    const next = { ...DEFAULT_CRATE_TUNING };
-    tuningRef.current = next;
-    setTuning(next);
-    backdropBrightnessRef.current = DEFAULT_BACKDROP_BRIGHTNESS;
-    setBackdropBrightness(DEFAULT_BACKDROP_BRIGHTNESS);
-    linkContrastRef.current = DEFAULT_LINK_CONTRAST;
-    setLinkContrast(DEFAULT_LINK_CONTRAST);
+    const next: CratePrefs = { ...DEFAULT_CRATE_PREFS };
+    resetCratePrefs();
+    tuningRef.current = {
+      explosionPower: next.explosionPower,
+      throwThreshold: next.throwThreshold,
+      bounciness: next.bounciness,
+    };
+    backdropBrightnessRef.current = next.backdropBrightness;
+    linkContrastRef.current = next.linkContrast;
+    setPrefs(next);
     drawFrameRef.current();
   }, []);
 
@@ -358,13 +376,20 @@ export function PhysicsPressingCrate({
     [activePool],
   );
 
-  const visibleEntries = useMemo(() => {
+  const filteredEntries = useMemo(() => {
     return activePool.filter((entry) => {
       if (finishFilter !== "ALL") return entry.bucket === finishFilter;
       if (!includeBlack && entry.bucket === "Classic Black") return false;
       return true;
     });
   }, [activePool, finishFilter, includeBlack]);
+
+  const visibleEntries = useMemo(
+    () => sampleCrateEntries(filteredEntries, maxVisibleDiscs, shuffleSeed),
+    [filteredEntries, maxVisibleDiscs, shuffleSeed],
+  );
+
+  const isSampled = filteredEntries.length > visibleEntries.length;
 
   const selectedEntry = useMemo(
     () => (selectedId ? visibleEntries.find((e) => e.id === selectedId) ?? null : null),
@@ -1186,6 +1211,11 @@ export function PhysicsPressingCrate({
     startLoopRef.current();
   }, [tiltEnabled]);
 
+  const handleShuffle = useCallback(() => {
+    userDismissedRef.current = false;
+    setShuffleSeed((s) => s + 1);
+  }, []);
+
   const handleShake = useCallback(() => {
     applyCrateShake(bodiesRef.current, Date.now());
     startLoopRef.current();
@@ -1421,7 +1451,7 @@ export function PhysicsPressingCrate({
           </p>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.06em] lg:flex-nowrap">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.06em] lg:justify-end xl:flex-nowrap">
           <div
             role="group"
             aria-label="Disc mode"
@@ -1451,9 +1481,19 @@ export function PhysicsPressingCrate({
                 discMode === "all" ? "bg-accent/15 text-accent" : "text-muted hover:text-ink"
               }`}
             >
-              All LPs ({allLpsPool.length})
+              All LPs ({allLpsPool.length.toLocaleString()})
             </button>
           </div>
+          {isSampled && (
+            <button
+              type="button"
+              onClick={handleShuffle}
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] bg-surface/70 px-2.5 py-1.5 text-ink/90 transition hover:border-accent/50 hover:text-accent"
+            >
+              <Shuffle className="h-3.5 w-3.5" />
+              <span>Shuffle</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleShake}
@@ -1521,9 +1561,9 @@ export function PhysicsPressingCrate({
           className="rounded-[2px] border border-ink/[0.12] bg-[#16120e] px-3 py-2.5"
         >
           <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:gap-4">
-            <div className="grid flex-1 grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3 lg:grid-cols-5">
+            <div className="grid flex-1 grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3 lg:grid-cols-6">
               <label className="min-w-0 space-y-1">
-                <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
+                <div className="flex items-center justify-between gap-2 font-mono text-[9px] uppercase tracking-[0.02em]">
                   <span className="truncate text-muted">Explosion Power</span>
                   <span className="shrink-0 text-accent tabular-nums">
                     {tuning.explosionPower.toFixed(1)}×
@@ -1532,17 +1572,17 @@ export function PhysicsPressingCrate({
                 <input
                   type="range"
                   aria-label="Explosion Power"
-                  min={0.3}
-                  max={4.0}
-                  step={0.1}
+                  min={CRATE_PREF_BOUNDS.explosionPower.min}
+                  max={CRATE_PREF_BOUNDS.explosionPower.max}
+                  step={CRATE_PREF_BOUNDS.explosionPower.step}
                   value={tuning.explosionPower}
-                  onChange={(e) => updateTuning("explosionPower", Number(e.target.value))}
+                  onChange={(e) => updatePref("explosionPower", Number(e.target.value))}
                   className="h-1.5 w-full cursor-pointer accent-[#d6a054]"
                 />
               </label>
 
               <label className="min-w-0 space-y-1">
-                <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
+                <div className="flex items-center justify-between gap-2 font-mono text-[9px] uppercase tracking-[0.02em]">
                   <span className="truncate text-muted">Fling Threshold</span>
                   <span className="shrink-0 text-accent tabular-nums">
                     {Math.round(tuning.throwThreshold)} px/s
@@ -1551,17 +1591,17 @@ export function PhysicsPressingCrate({
                 <input
                   type="range"
                   aria-label="Fling Threshold"
-                  min={250}
-                  max={1000}
-                  step={25}
+                  min={CRATE_PREF_BOUNDS.throwThreshold.min}
+                  max={CRATE_PREF_BOUNDS.throwThreshold.max}
+                  step={CRATE_PREF_BOUNDS.throwThreshold.step}
                   value={tuning.throwThreshold}
-                  onChange={(e) => updateTuning("throwThreshold", Number(e.target.value))}
+                  onChange={(e) => updatePref("throwThreshold", Number(e.target.value))}
                   className="h-1.5 w-full cursor-pointer accent-[#d6a054]"
                 />
               </label>
 
               <label className="min-w-0 space-y-1">
-                <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
+                <div className="flex items-center justify-between gap-2 font-mono text-[9px] uppercase tracking-[0.02em]">
                   <span className="truncate text-muted">Bounciness</span>
                   <span className="shrink-0 text-accent tabular-nums">
                     {tuning.bounciness.toFixed(2)}
@@ -1570,17 +1610,17 @@ export function PhysicsPressingCrate({
                 <input
                   type="range"
                   aria-label="Bounciness"
-                  min={0.15}
-                  max={0.85}
-                  step={0.05}
+                  min={CRATE_PREF_BOUNDS.bounciness.min}
+                  max={CRATE_PREF_BOUNDS.bounciness.max}
+                  step={CRATE_PREF_BOUNDS.bounciness.step}
                   value={tuning.bounciness}
-                  onChange={(e) => updateTuning("bounciness", Number(e.target.value))}
+                  onChange={(e) => updatePref("bounciness", Number(e.target.value))}
                   className="h-1.5 w-full cursor-pointer accent-[#d6a054]"
                 />
               </label>
 
               <label className="min-w-0 space-y-1">
-                <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
+                <div className="flex items-center justify-between gap-2 font-mono text-[9px] uppercase tracking-[0.02em]">
                   <span className="truncate text-muted">Backdrop Brightness</span>
                   <span className="shrink-0 text-accent tabular-nums">
                     {Math.round(backdropBrightness)}%
@@ -1589,17 +1629,17 @@ export function PhysicsPressingCrate({
                 <input
                   type="range"
                   aria-label="Backdrop Brightness"
-                  min={45}
-                  max={100}
-                  step={5}
+                  min={CRATE_PREF_BOUNDS.backdropBrightness.min}
+                  max={CRATE_PREF_BOUNDS.backdropBrightness.max}
+                  step={CRATE_PREF_BOUNDS.backdropBrightness.step}
                   value={backdropBrightness}
-                  onChange={(e) => updateBackdropBrightness(Number(e.target.value))}
+                  onChange={(e) => updatePref("backdropBrightness", Number(e.target.value))}
                   className="h-1.5 w-full cursor-pointer accent-[#d6a054]"
                 />
               </label>
 
               <label className="min-w-0 space-y-1">
-                <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
+                <div className="flex items-center justify-between gap-2 font-mono text-[9px] uppercase tracking-[0.02em]">
                   <span className="truncate text-muted">Link Contrast</span>
                   <span className="shrink-0 text-accent tabular-nums">
                     {linkContrast.toFixed(1)}×
@@ -1608,13 +1648,37 @@ export function PhysicsPressingCrate({
                 <input
                   type="range"
                   aria-label="Link Contrast"
-                  min={0.5}
-                  max={2.0}
-                  step={0.1}
+                  min={CRATE_PREF_BOUNDS.linkContrast.min}
+                  max={CRATE_PREF_BOUNDS.linkContrast.max}
+                  step={CRATE_PREF_BOUNDS.linkContrast.step}
                   value={linkContrast}
-                  onChange={(e) => updateLinkContrast(Number(e.target.value))}
+                  onChange={(e) => updatePref("linkContrast", Number(e.target.value))}
                   className="h-1.5 w-full cursor-pointer accent-[#d6a054]"
                 />
+              </label>
+
+              <label className="min-w-0 space-y-1">
+                <div className="flex items-center justify-between gap-2 font-mono text-[9px] uppercase tracking-[0.02em]">
+                  <span className="truncate text-muted">Max Visible Discs</span>
+                  <span className="shrink-0 text-accent tabular-nums">
+                    {Math.round(maxVisibleDiscs)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Max Visible Discs"
+                  min={CRATE_PREF_BOUNDS.maxVisibleDiscs.min}
+                  max={CRATE_PREF_BOUNDS.maxVisibleDiscs.max}
+                  step={CRATE_PREF_BOUNDS.maxVisibleDiscs.step}
+                  value={maxVisibleDiscs}
+                  onChange={(e) => updatePref("maxVisibleDiscs", Number(e.target.value))}
+                  className="h-1.5 w-full cursor-pointer accent-[#d6a054]"
+                />
+                {maxVisibleDiscs > 400 && (
+                  <p className="font-mono text-[8.5px] leading-tight text-[#f4c26b]">
+                    High counts may reduce mobile FPS
+                  </p>
+                )}
               </label>
             </div>
 
@@ -1678,7 +1742,7 @@ export function PhysicsPressingCrate({
             }`}
           >
             <span>All Discs</span>
-            <span className="tabular-nums opacity-75">{activePool.length}</span>
+            <span className="tabular-nums opacity-75">{activePool.length.toLocaleString()}</span>
           </button>
 
           <button
@@ -1695,7 +1759,7 @@ export function PhysicsPressingCrate({
             }`}
           >
             <span>All Colored</span>
-            <span className="tabular-nums opacity-75">{coloredCount}</span>
+            <span className="tabular-nums opacity-75">{coloredCount.toLocaleString()}</span>
           </button>
 
           {finishMix.map((stat) => {
@@ -1758,7 +1822,10 @@ export function PhysicsPressingCrate({
             </div>
           )}
           <div className="pointer-events-none absolute left-2.5 top-2 z-10 rounded-[2px] border border-ink/[0.1] bg-[#15120f]/90 px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.06em] text-dim tabular-nums">
-            {visibleEntries.length} discs{zeroG ? " · Zero-G" : ""}
+            {isSampled
+              ? `${visibleEntries.length} / ${filteredEntries.length.toLocaleString()} discs`
+              : `${visibleEntries.length} discs`}
+            {zeroG ? " · Zero-G" : ""}
           </div>
 
           {!selectedEntry && visibleEntries.length > 0 && (

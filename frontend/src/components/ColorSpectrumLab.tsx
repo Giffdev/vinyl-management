@@ -1,4 +1,4 @@
-import { ArrowRight, Palette } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight, Palette, Shuffle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CoverArt } from "./CoverArt";
 import { withCoverWidth } from "../lib/coverUrl";
@@ -52,6 +52,21 @@ interface WheelCell {
   ringType: "mono" | "main" | "cover";
 }
 
+interface WheelBin {
+  key: string;
+  ringType: "mono" | "main";
+  binIdx: number;
+  entries: SpectrumEntry[];
+  representative: SpectrumEntry;
+  wheelHex: string;
+  startAngle: number;
+  endAngle: number;
+  angleRad: number;
+  innerR: number;
+  outerR: number;
+  wedgePath: string;
+}
+
 const TWO_PI = Math.PI * 2;
 const WHEEL_SIZE = 560;
 const WHEEL_CENTER = WHEEL_SIZE / 2;
@@ -70,11 +85,153 @@ const PRISM_GROOVE_IN = 101;
 const PRISM_GROOVE_OUT = 107;
 const PRISM_MAIN_IN = 107;
 const PRISM_MAIN_OUT = 260;
+const JEWEL_OUTER_R = 257;
+const JEWEL_RIM_R = 263;
+const SMALL_COLOR_LIMIT = 16;
+const BINNED_COLOR_THRESHOLD = 180;
+const SMALL_COVER_LIMIT = 12;
+const LARGE_COVER_THRESHOLD = 120;
+const COVER_SAMPLE_CAP = 96;
+const MONO_BIN_THRESHOLD = 36;
+const HUE_BIN_COUNT = 72;
+const MONO_BIN_COUNT = 24;
 const PRISM_MICRO_GROOVES: ReadonlyArray<number> = [118, 140, 162, 184, 206, 228, 250];
+const FULL_MICRO_GROOVES: ReadonlyArray<number> = [
+  82, 98, 114, 130, 146, 162, 178, 194, 210, 226, 242, 254,
+];
 const PRISM_SHEEN_PATHS: ReadonlyArray<string> = [
   buildAnnularWedgePath(WHEEL_CENTER, WHEEL_CENTER, PRISM_MAIN_IN, PRISM_MAIN_OUT, -2.48, -1.9),
   buildAnnularWedgePath(WHEEL_CENTER, WHEEL_CENTER, PRISM_MAIN_IN, PRISM_MAIN_OUT, 0.66, 1.24),
 ];
+const FULL_SHEEN_PATHS: ReadonlyArray<string> = [
+  buildAnnularWedgePath(WHEEL_CENTER, WHEEL_CENTER, PRISM_MONO_IN, PRISM_MAIN_OUT, -2.48, -1.9),
+  buildAnnularWedgePath(WHEEL_CENTER, WHEEL_CENTER, PRISM_MONO_IN, PRISM_MAIN_OUT, 0.66, 1.24),
+];
+const JEWEL_TICK_ANGLES: ReadonlyArray<number> = Array.from({ length: 24 }, (_, i) => i * 15);
+const JEWEL_RIM_SEGMENTS: ReadonlyArray<{ d: string; color: string; key: number }> = Array.from(
+  { length: 72 },
+  (_, i) => {
+    const startRad = -Math.PI / 2 + ((i * 5) * Math.PI) / 180;
+    const endRad = -Math.PI / 2 + (((i + 1) * 5 + 0.15) * Math.PI) / 180;
+    const x1 = WHEEL_CENTER + JEWEL_RIM_R * Math.cos(startRad);
+    const y1 = WHEEL_CENTER + JEWEL_RIM_R * Math.sin(startRad);
+    const x2 = WHEEL_CENTER + JEWEL_RIM_R * Math.cos(endRad);
+    const y2 = WHEEL_CENTER + JEWEL_RIM_R * Math.sin(endRad);
+    return {
+      key: i,
+      color: hslToHex(i * 5 + 2.5, 0.72, 0.52),
+      d: `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${JEWEL_RIM_R} ${JEWEL_RIM_R} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`,
+    };
+  },
+);
+const DENSITY_TICK_SEGMENTS: ReadonlyArray<{
+  key: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}> = Array.from({ length: HUE_BIN_COUNT }, (_, i) => {
+  const rad = -Math.PI / 2 + ((i * 5) * Math.PI) / 180;
+  const isMajor = i % 6 === 0;
+  const r0 = isMajor ? 252 : 256;
+  return {
+    key: i,
+    x1: WHEEL_CENTER + r0 * Math.cos(rad),
+    y1: WHEEL_CENTER + r0 * Math.sin(rad),
+    x2: WHEEL_CENTER + PRISM_MAIN_OUT * Math.cos(rad),
+    y2: WHEEL_CENTER + PRISM_MAIN_OUT * Math.sin(rad),
+  };
+});
+
+function makeSeededRng(seed: number): () => number {
+  let state = (Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b) >>> 0) || 0x6d2b79f5;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function shortestSignedDeg(fromDeg: number, toDeg: number): number {
+  return (((toDeg - fromDeg + 540) % 360) - 180);
+}
+
+function layoutJewelAngles(sortedTargetDegs: number[], minGapDeg: number): number[] {
+  const n = sortedTargetDegs.length;
+  if (n <= 1) return sortedTargetDegs.map((d) => ((d % 360) + 360) % 360);
+  const effectiveGap = Math.min(minGapDeg, 360 / n);
+  const u = sortedTargetDegs.map((d) => ((d % 360) + 360) % 360);
+  for (let iter = 0; iter < 56; iter++) {
+    let adjusted = false;
+    for (let i = 0; i < n; i++) {
+      const next = (i + 1) % n;
+      const isWrap = next === 0;
+      const delta = isWrap ? u[0] + 360 - u[n - 1] : u[next] - u[i];
+      if (delta < effectiveGap) {
+        const push = (effectiveGap - delta) * 0.5;
+        u[i] -= push;
+        u[next] += push;
+        adjusted = true;
+      }
+    }
+    if (!adjusted) break;
+  }
+  return u.map((d) => ((d % 360) + 360) % 360);
+}
+
+function stratifiedSample<T>(items: T[], targetCount: number, seed: number): T[] {
+  if (targetCount <= 0 || items.length === 0) return [];
+  if (items.length <= targetCount) return [...items];
+  const out: T[] = [];
+  if (seed === 0) {
+    for (let i = 0; i < targetCount; i++) {
+      const idx = Math.min(
+        items.length - 1,
+        Math.floor(((i + 0.5) * items.length) / targetCount),
+      );
+      out.push(items[idx]);
+    }
+    return out;
+  }
+  const rng = makeSeededRng(seed);
+  for (let i = 0; i < targetCount; i++) {
+    const start = Math.floor((i * items.length) / targetCount);
+    const end = Math.max(start + 1, Math.floor(((i + 1) * items.length) / targetCount));
+    const idx = Math.min(items.length - 1, start + Math.floor(rng() * (end - start)));
+    out.push(items[idx]);
+  }
+  return out;
+}
+
+function sampleCoverEntries(
+  mono: SpectrumEntry[],
+  chromatic: SpectrumEntry[],
+  cap: number,
+  seed: number,
+): { monoSample: SpectrumEntry[]; chromaticSample: SpectrumEntry[] } {
+  const total = mono.length + chromatic.length;
+  if (total <= cap) {
+    return { monoSample: mono, chromaticSample: chromatic };
+  }
+  let monoTarget =
+    mono.length === 0
+      ? 0
+      : Math.min(mono.length, Math.max(8, Math.round((mono.length / total) * cap)));
+  let chromTarget = Math.min(chromatic.length, cap - monoTarget);
+  if (monoTarget + chromTarget < cap && mono.length > monoTarget) {
+    monoTarget = Math.min(mono.length, cap - chromTarget);
+  }
+  const sortedChromatic = sortChromaticByHueSmooth(chromatic);
+  return {
+    monoSample: stratifiedSample(mono, monoTarget, seed === 0 ? 0 : seed * 3 + 1),
+    chromaticSample: stratifiedSample(
+      sortedChromatic,
+      chromTarget,
+      seed === 0 ? 0 : seed * 7 + 2,
+    ),
+  };
+}
 
 function sortChromaticByHueSmooth(entries: SpectrumEntry[]): SpectrumEntry[] {
   if (entries.length <= 1) return [...entries];
@@ -269,6 +426,7 @@ export function ColorSpectrumLab({
 }: ColorSpectrumLabProps) {
   const [faceMode, setFaceMode] = useState<FaceMode>("color");
   const [hueSource, setHueSource] = useState<HueSource>("accent");
+  const [coverShuffleSeed, setCoverShuffleSeed] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [hoverId, setHoverId] = useState<number | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
@@ -382,76 +540,328 @@ export function ColorSpectrumLab({
     }, [items, palettes, hueSource]);
 
   useEffect(() => {
-    if (entries.length === 0) return;
+    if (entries.length === 0 || paletteStatus === "loading") return;
     setSelectedId((cur) => {
       if (cur !== null && entries.some((e) => e.item.release_id === cur)) {
         return cur;
       }
       return defaultVividId;
     });
-  }, [entries, defaultVividId]);
+  }, [entries, defaultVividId, paletteStatus]);
 
-  const { prismMonoCells, prismMainCells, prismWheelCells } = useMemo((): {
-    prismMonoCells: WheelCell[];
-    prismMainCells: WheelCell[];
-    prismWheelCells: WheelCell[];
-  } => {
-    const buildRing = (
-      ringEntries: SpectrumEntry[],
-      innerR: number,
-      outerR: number,
-      ringType: "mono" | "main",
-    ): WheelCell[] => {
-      if (ringEntries.length === 0) return [];
-      const midR = (innerR + outerR) / 2;
-      const stepRad = TWO_PI / ringEntries.length;
-      return ringEntries.map((entry, idx) => {
-        const startAngle = -Math.PI / 2 + idx * stepRad;
-        const endAngle = startAngle + stepRad;
-        const angleRad = (startAngle + endAngle) / 2;
-        return {
-          entry,
-          wheelHex: entry.wheelHex,
-          cx: WHEEL_CENTER + midR * Math.cos(angleRad),
-          cy: WHEEL_CENTER + midR * Math.sin(angleRad),
-          midR,
-          angleRad,
-          startAngle,
-          endAngle,
-          innerR,
-          outerR,
-          tileR: 0,
-          wedgePath: buildAnnularWedgePath(
-            WHEEL_CENTER,
-            WHEEL_CENTER,
-            innerR,
-            outerR,
+  const hasMono = monoEntries.length > 0;
+  const hasChromatic = chromaticEntries.length > 0;
+  const isSmallColorMode =
+    hasChromatic &&
+    chromaticEntries.length < SMALL_COLOR_LIMIT &&
+    entries.length < SMALL_COLOR_LIMIT;
+  const isBinnedColorMode = chromaticEntries.length > BINNED_COLOR_THRESHOLD;
+  const isMonoBinned = isBinnedColorMode && monoEntries.length > MONO_BIN_THRESHOLD;
+  const isSmallCoverMode = entries.length <= SMALL_COVER_LIMIT;
+  const isLargeCoverMode = entries.length > LARGE_COVER_THRESHOLD;
+  const colorMainIn = hasMono ? PRISM_MAIN_IN : PRISM_MONO_IN;
+  const colorMonoOut = hasChromatic ? PRISM_MONO_OUT : PRISM_MAIN_OUT;
+
+  const { prismMonoCells, prismMainCells, prismWheelCells, prismMonoBins, prismHueBins } =
+    useMemo((): {
+      prismMonoCells: WheelCell[];
+      prismMainCells: WheelCell[];
+      prismWheelCells: WheelCell[];
+      prismMonoBins: WheelBin[];
+      prismHueBins: WheelBin[];
+    } => {
+      const buildRing = (
+        ringEntries: SpectrumEntry[],
+        innerR: number,
+        outerR: number,
+        ringType: "mono" | "main",
+        gapDeg = 0,
+      ): WheelCell[] => {
+        if (ringEntries.length === 0) return [];
+        const midR = (innerR + outerR) / 2;
+        const stepRad = TWO_PI / ringEntries.length;
+        const gapRad = gapDeg > 0 ? Math.min(stepRad * 0.35, (gapDeg * Math.PI) / 180) : 0;
+        return ringEntries.map((entry, idx) => {
+          const startAngle = -Math.PI / 2 + idx * stepRad + gapRad / 2;
+          const endAngle = -Math.PI / 2 + (idx + 1) * stepRad - gapRad / 2;
+          const angleRad = (startAngle + endAngle) / 2;
+          return {
+            entry,
+            wheelHex: entry.wheelHex,
+            cx: WHEEL_CENTER + midR * Math.cos(angleRad),
+            cy: WHEEL_CENTER + midR * Math.sin(angleRad),
+            midR,
+            angleRad,
             startAngle,
             endAngle,
-          ),
-          ringType,
-        };
-      });
-    };
+            innerR,
+            outerR,
+            tileR: 0,
+            wedgePath: buildAnnularWedgePath(
+              WHEEL_CENTER,
+              WHEEL_CENTER,
+              innerR,
+              outerR,
+              startAngle,
+              endAngle,
+            ),
+            ringType,
+          };
+        });
+      };
 
-    const monoSorted = monoEntries;
-    const mainSorted = sortChromaticByHueSmooth(chromaticEntries);
-    const monoCells = buildRing(monoSorted, PRISM_MONO_IN, PRISM_MONO_OUT, "mono");
-    const mainCells = buildRing(mainSorted, PRISM_MAIN_IN, PRISM_MAIN_OUT, "main");
-    return {
-      prismMonoCells: monoCells,
-      prismMainCells: mainCells,
-      prismWheelCells: [...monoCells, ...mainCells],
-    };
-  }, [monoEntries, chromaticEntries]);
+      if (isSmallColorMode) {
+        const sorted = [...chromaticEntries].sort(
+          (a, b) =>
+            (a.hsl?.h ?? 0) - (b.hsl?.h ?? 0) ||
+            (a.hsl?.l ?? 0) - (b.hsl?.l ?? 0) ||
+            a.item.title.localeCompare(b.item.title),
+        );
+        const spanDeg = Math.max(16, Math.min(26, 24 - sorted.length * 0.5));
+        const placedDegs = layoutJewelAngles(
+          sorted.map((e) => e.hsl?.h ?? 0),
+          spanDeg + 3,
+        );
+        const halfSpanRad = ((spanDeg * 0.5) * Math.PI) / 180;
+        const innerR = colorMainIn;
+        const outerR = JEWEL_OUTER_R;
+        const midR = (innerR + outerR) / 2;
+
+        const mainCells: WheelCell[] = sorted.map((entry, idx) => {
+          const angleRad = -Math.PI / 2 + (placedDegs[idx] * Math.PI) / 180;
+          const startAngle = angleRad - halfSpanRad;
+          const endAngle = angleRad + halfSpanRad;
+          return {
+            entry,
+            wheelHex: entry.wheelHex,
+            cx: WHEEL_CENTER + midR * Math.cos(angleRad),
+            cy: WHEEL_CENTER + midR * Math.sin(angleRad),
+            midR,
+            angleRad,
+            startAngle,
+            endAngle,
+            innerR,
+            outerR,
+            tileR: 0,
+            wedgePath: buildAnnularWedgePath(
+              WHEEL_CENTER,
+              WHEEL_CENTER,
+              innerR,
+              outerR,
+              startAngle,
+              endAngle,
+            ),
+            ringType: "main",
+          };
+        });
+
+        const monoCells = buildRing(monoEntries, PRISM_MONO_IN, PRISM_MONO_OUT, "mono", 3);
+        return {
+          prismMonoCells: monoCells,
+          prismMainCells: mainCells,
+          prismWheelCells: [...monoCells, ...mainCells],
+          prismMonoBins: [],
+          prismHueBins: [],
+        };
+      }
+
+      if (isBinnedColorMode) {
+        const hueBuckets: SpectrumEntry[][] = Array.from({ length: HUE_BIN_COUNT }, () => []);
+        for (const entry of chromaticEntries) {
+          const h = (((entry.hsl?.h ?? 0) % 360) + 360) % 360;
+          const binIdx = Math.min(HUE_BIN_COUNT - 1, Math.floor(h / (360 / HUE_BIN_COUNT)));
+          hueBuckets[binIdx].push(entry);
+        }
+        let maxHueCount = 1;
+        for (const bucket of hueBuckets) {
+          bucket.sort(
+            (a, b) =>
+              b.vividness - a.vividness ||
+              (b.hsl?.l ?? 0) - (a.hsl?.l ?? 0) ||
+              a.item.title.localeCompare(b.item.title),
+          );
+          if (bucket.length > maxHueCount) maxHueCount = bucket.length;
+        }
+        const hueStepRad = TWO_PI / HUE_BIN_COUNT;
+        const hueBins: WheelBin[] = [];
+        for (let binIdx = 0; binIdx < HUE_BIN_COUNT; binIdx++) {
+          const bucket = hueBuckets[binIdx];
+          if (bucket.length === 0) continue;
+          const representative = bucket[0];
+          const startAngle = -Math.PI / 2 + binIdx * hueStepRad;
+          const endAngle = startAngle + hueStepRad;
+          const outerR = 192 + 68 * Math.sqrt(bucket.length / maxHueCount);
+          hueBins.push({
+            key: `hbin-${binIdx}`,
+            ringType: "main",
+            binIdx,
+            entries: bucket,
+            representative,
+            wheelHex: representative.wheelHex,
+            startAngle,
+            endAngle,
+            angleRad: (startAngle + endAngle) / 2,
+            innerR: colorMainIn,
+            outerR,
+            wedgePath: buildAnnularWedgePath(
+              WHEEL_CENTER,
+              WHEEL_CENTER,
+              colorMainIn,
+              outerR,
+              startAngle,
+              endAngle,
+            ),
+          });
+        }
+
+        const monoBins: WheelBin[] = [];
+        let monoCells: WheelCell[] = [];
+        if (isMonoBinned) {
+          const monoBuckets: SpectrumEntry[][] = Array.from({ length: MONO_BIN_COUNT }, () => []);
+          for (const entry of monoEntries) {
+            const lightness = entry.isMissing ? 0 : Math.max(0, Math.min(0.9999, entry.hsl?.l ?? 0));
+            const binIdx = Math.min(
+              MONO_BIN_COUNT - 1,
+              Math.floor((1 - lightness) * MONO_BIN_COUNT),
+            );
+            monoBuckets[binIdx].push(entry);
+          }
+          const monoStepRad = TWO_PI / MONO_BIN_COUNT;
+          for (let binIdx = 0; binIdx < MONO_BIN_COUNT; binIdx++) {
+            const bucket = monoBuckets[binIdx];
+            if (bucket.length === 0) continue;
+            bucket.sort(
+              (a, b) =>
+                (a.isMissing === b.isMissing ? 0 : a.isMissing ? 1 : -1) ||
+                (b.hsl?.l ?? 0) - (a.hsl?.l ?? 0) ||
+                a.item.title.localeCompare(b.item.title),
+            );
+            const representative = bucket[0];
+            const startAngle = -Math.PI / 2 + binIdx * monoStepRad;
+            const endAngle = startAngle + monoStepRad;
+            monoBins.push({
+              key: `mbin-${binIdx}`,
+              ringType: "mono",
+              binIdx,
+              entries: bucket,
+              representative,
+              wheelHex: representative.wheelHex,
+              startAngle,
+              endAngle,
+              angleRad: (startAngle + endAngle) / 2,
+              innerR: PRISM_MONO_IN,
+              outerR: PRISM_MONO_OUT,
+              wedgePath: buildAnnularWedgePath(
+                WHEEL_CENTER,
+                WHEEL_CENTER,
+                PRISM_MONO_IN,
+                PRISM_MONO_OUT,
+                startAngle,
+                endAngle,
+              ),
+            });
+          }
+        } else {
+          monoCells = buildRing(monoEntries, PRISM_MONO_IN, PRISM_MONO_OUT, "mono");
+        }
+
+        return {
+          prismMonoCells: monoCells,
+          prismMainCells: [],
+          prismWheelCells: monoCells,
+          prismMonoBins: monoBins,
+          prismHueBins: hueBins,
+        };
+      }
+
+      const monoCells = buildRing(monoEntries, PRISM_MONO_IN, colorMonoOut, "mono");
+      const mainSorted = sortChromaticByHueSmooth(chromaticEntries);
+      const mainCells = buildRing(mainSorted, colorMainIn, PRISM_MAIN_OUT, "main");
+      return {
+        prismMonoCells: monoCells,
+        prismMainCells: mainCells,
+        prismWheelCells: [...monoCells, ...mainCells],
+        prismMonoBins: [],
+        prismHueBins: [],
+      };
+    }, [
+      monoEntries,
+      chromaticEntries,
+      isSmallColorMode,
+      isBinnedColorMode,
+      isMonoBinned,
+      colorMainIn,
+      colorMonoOut,
+    ]);
 
   const coverWheelCells = useMemo((): WheelCell[] => {
     if (entries.length === 0) return [];
     const cells: WheelCell[] = [];
-    const hasInnerMono = monoEntries.length > 0;
-    const ringData: SpectrumEntry[][] = hasInnerMono
-      ? [monoEntries, ...splitIntoChromaticTiers(chromaticEntries, 3)]
-      : splitIntoChromaticTiers(chromaticEntries, 4);
+
+    if (isSmallCoverMode) {
+      const ordered = [...sortChromaticByHueSmooth(chromaticEntries), ...monoEntries];
+      const midR = 165;
+      const stepRad = TWO_PI / ordered.length;
+      const tileR = Math.max(
+        24,
+        Math.min(42, ((Math.PI * midR) / ordered.length) * 0.82),
+      );
+      ordered.forEach((entry, idx) => {
+        const startAngle = -Math.PI / 2 + idx * stepRad;
+        const endAngle = startAngle + stepRad;
+        const angleRad = (startAngle + endAngle) / 2;
+        const cx = WHEEL_CENTER + midR * Math.cos(angleRad);
+        const cy = WHEEL_CENTER + midR * Math.sin(angleRad);
+        cells.push({
+          entry,
+          wheelHex: entry.wheelHex,
+          cx,
+          cy,
+          midR,
+          angleRad,
+          startAngle,
+          endAngle,
+          innerR: midR - tileR,
+          outerR: midR + tileR,
+          tileR,
+          wedgePath: buildAnnularWedgePath(
+            WHEEL_CENTER,
+            WHEEL_CENTER,
+            midR - tileR,
+            midR + tileR,
+            startAngle,
+            endAngle,
+          ),
+          ringType: "cover",
+        });
+      });
+      return cells;
+    }
+
+    const { monoSample, chromaticSample } = isLargeCoverMode
+      ? sampleCoverEntries(monoEntries, chromaticEntries, COVER_SAMPLE_CAP, coverShuffleSeed)
+      : { monoSample: monoEntries, chromaticSample: chromaticEntries };
+
+    const hasSampleMono = monoSample.length > 0;
+    const hasSampleChromatic = chromaticSample.length > 0;
+    let ringData: SpectrumEntry[][];
+    if (!hasSampleChromatic) {
+      // Distribute all-monochrome collections across the 4 orbital bands
+      const weights = [0.16, 0.23, 0.29, 0.32];
+      ringData = [];
+      let cursor = 0;
+      for (let i = 0; i < 4; i++) {
+        const remaining = monoSample.length - cursor;
+        const take =
+          i === 3 ? remaining : Math.max(0, Math.min(remaining, Math.round(weights[i] * monoSample.length)));
+        ringData.push(monoSample.slice(cursor, cursor + take));
+        cursor += take;
+      }
+    } else if (hasSampleMono) {
+      ringData = [monoSample, ...splitIntoChromaticTiers(chromaticSample, 3)];
+    } else {
+      ringData = splitIntoChromaticTiers(chromaticSample, 4);
+    }
 
     ringData.forEach((ringEntries, ringIdx) => {
       if (ringEntries.length === 0) return;
@@ -496,12 +906,36 @@ export function ColorSpectrumLab({
     });
 
     return cells;
-  }, [entries.length, monoEntries, chromaticEntries]);
+  }, [entries.length, monoEntries, chromaticEntries, isSmallCoverMode, isLargeCoverMode, coverShuffleSeed]);
 
   const activeId = hoverId ?? selectedId ?? defaultVividId;
   const activeEntry = useMemo(
     () => entries.find((e) => e.item.release_id === activeId) ?? entries[0] ?? null,
     [entries, activeId],
+  );
+
+  const activeBinInfo = useMemo((): { bin: WheelBin; index: number } | null => {
+    if (!isBinnedColorMode || activeId === null) return null;
+    for (const bin of prismHueBins) {
+      const idx = bin.entries.findIndex((e) => e.item.release_id === activeId);
+      if (idx !== -1) return { bin, index: idx };
+    }
+    for (const bin of prismMonoBins) {
+      const idx = bin.entries.findIndex((e) => e.item.release_id === activeId);
+      if (idx !== -1) return { bin, index: idx };
+    }
+    return null;
+  }, [isBinnedColorMode, activeId, prismHueBins, prismMonoBins]);
+
+  const stepActiveBin = useCallback(
+    (delta: number) => {
+      if (!activeBinInfo || activeBinInfo.bin.entries.length <= 1) return;
+      const list = activeBinInfo.bin.entries;
+      const nextIdx = (activeBinInfo.index + delta + list.length) % list.length;
+      setHoverId(null);
+      setSelectedId(list[nextIdx].item.release_id);
+    },
+    [activeBinInfo],
   );
 
   const activeWheelCells = faceMode === "color" ? prismWheelCells : coverWheelCells;
@@ -519,13 +953,13 @@ export function ColorSpectrumLab({
             key={`pmono-${relId}`}
             d={cell.wedgePath}
             fill={cell.wheelHex}
-            stroke={cell.wheelHex}
-            strokeWidth={0.55}
+            stroke={isSmallColorMode ? "#0f0c0a" : cell.wheelHex}
+            strokeWidth={isSmallColorMode ? 1.0 : 0.55}
             strokeLinejoin="round"
           />
         );
       }),
-    [prismMonoCells],
+    [prismMonoCells, isSmallColorMode],
   );
 
   const prismMainPaths = useMemo(
@@ -537,13 +971,39 @@ export function ColorSpectrumLab({
             key={`pmain-${relId}`}
             d={cell.wedgePath}
             fill={cell.wheelHex}
-            stroke={cell.wheelHex}
-            strokeWidth={0.55}
+            stroke={isSmallColorMode ? "#0f0c0a" : cell.wheelHex}
+            strokeWidth={isSmallColorMode ? 1.2 : 0.55}
             strokeLinejoin="round"
           />
         );
       }),
-    [prismMainCells],
+    [prismMainCells, isSmallColorMode],
+  );
+
+  const prismBinPaths = useMemo(
+    () => ({
+      mono: prismMonoBins.map((bin) => (
+        <path
+          key={bin.key}
+          d={bin.wedgePath}
+          fill={bin.wheelHex}
+          stroke="#15120f"
+          strokeWidth={0.6}
+          strokeLinejoin="round"
+        />
+      )),
+      hue: prismHueBins.map((bin) => (
+        <path
+          key={bin.key}
+          d={bin.wedgePath}
+          fill={bin.wheelHex}
+          stroke="#15120f"
+          strokeWidth={0.55}
+          strokeLinejoin="round"
+        />
+      )),
+    }),
+    [prismMonoBins, prismHueBins],
   );
 
   const coverClipPaths = useMemo(
@@ -636,7 +1096,59 @@ export function ColorSpectrumLab({
         let normAng = Math.atan2(dy, dx);
         if (normAng < -Math.PI / 2) normAng += TWO_PI;
         const relAngle = normAng + Math.PI / 2;
-        const ring = dist <= 105 ? prismMonoCells : prismMainCells;
+        const isMonoZone = hasMono && (!hasChromatic || dist <= 105);
+
+        if (isBinnedColorMode) {
+          if (isMonoZone && isMonoBinned) {
+            const binIdx = Math.min(
+              MONO_BIN_COUNT - 1,
+              Math.max(0, Math.floor(relAngle / (TWO_PI / MONO_BIN_COUNT))),
+            );
+            const hitBin = prismMonoBins.find((b) => b.binIdx === binIdx);
+            if (!hitBin) return null;
+            if (selectedId !== null && hitBin.entries.some((e) => e.item.release_id === selectedId)) {
+              return selectedId;
+            }
+            return hitBin.representative.item.release_id;
+          }
+          if (isMonoZone) {
+            if (prismMonoCells.length === 0) return null;
+            const stepRad = TWO_PI / prismMonoCells.length;
+            const idx = Math.min(
+              prismMonoCells.length - 1,
+              Math.max(0, Math.floor(relAngle / stepRad)),
+            );
+            return prismMonoCells[idx].entry.item.release_id;
+          }
+          const binIdx = Math.min(
+            HUE_BIN_COUNT - 1,
+            Math.max(0, Math.floor(relAngle / (TWO_PI / HUE_BIN_COUNT))),
+          );
+          const hitBin = prismHueBins.find((b) => b.binIdx === binIdx);
+          if (!hitBin) return null;
+          if (selectedId !== null && hitBin.entries.some((e) => e.item.release_id === selectedId)) {
+            return selectedId;
+          }
+          return hitBin.representative.item.release_id;
+        }
+
+        if (isSmallColorMode && !isMonoZone) {
+          if (prismMainCells.length === 0) return null;
+          const relDeg = (relAngle * 180) / Math.PI;
+          let bestId: number | null = null;
+          let bestDeg = Infinity;
+          for (const cell of prismMainCells) {
+            const cellDeg = (((cell.angleRad + Math.PI / 2) * 180) / Math.PI + 360) % 360;
+            const diff = Math.abs(shortestSignedDeg(relDeg, cellDeg));
+            if (diff < bestDeg) {
+              bestDeg = diff;
+              bestId = cell.entry.item.release_id;
+            }
+          }
+          return bestId;
+        }
+
+        const ring = isMonoZone ? prismMonoCells : prismMainCells;
         if (ring.length === 0) return null;
         const stepRad = TWO_PI / ring.length;
         const idx = Math.min(ring.length - 1, Math.max(0, Math.floor(relAngle / stepRad)));
@@ -646,16 +1158,31 @@ export function ColorSpectrumLab({
       // Cover art circle tiles: nearest center
       let bestId: number | null = null;
       let bestDist = Infinity;
+      let bestTileR = 0;
       for (const cell of coverWheelCells) {
         const d = Math.hypot(vx - cell.cx, vy - cell.cy);
         if (d < bestDist) {
           bestDist = d;
           bestId = cell.entry.item.release_id;
+          bestTileR = cell.tileR;
         }
       }
-      return bestDist < 42 ? bestId : null;
+      return bestDist < Math.max(42, bestTileR + 10) ? bestId : null;
     },
-    [faceMode, prismMonoCells, prismMainCells, coverWheelCells],
+    [
+      faceMode,
+      hasMono,
+      hasChromatic,
+      isBinnedColorMode,
+      isMonoBinned,
+      isSmallColorMode,
+      prismMonoBins,
+      prismHueBins,
+      prismMonoCells,
+      prismMainCells,
+      coverWheelCells,
+      selectedId,
+    ],
   );
 
   const handleWheelPointerDown = useCallback(
@@ -811,14 +1338,33 @@ export function ColorSpectrumLab({
                 ? "Loading palettes..."
                 : paletteStatus === "error"
                   ? "Palette load failed"
-                  : `${chromaticEntries.length} chromatic · ${monoCount} mono${
-                      missingCount > 0 ? ` · ${missingCount} missing` : ""
-                    }`}
+                  : isBinnedColorMode
+                    ? `${HUE_BIN_COUNT} hue bins · ${chromaticEntries.length.toLocaleString()} chromatic · ${monoCount.toLocaleString()} mono${
+                        missingCount > 0 ? ` · ${missingCount.toLocaleString()} missing` : ""
+                      }`
+                    : `${chromaticEntries.length} chromatic · ${monoCount} mono${
+                        missingCount > 0 ? ` · ${missingCount} missing` : ""
+                      }`}
             </p>
+            {faceMode === "cover" && isLargeCoverMode && (
+              <span className="rounded-[2px] border border-ink/[0.12] bg-canvas-deep px-1.5 py-0.5 font-mono text-[9.5px] text-dim tabular-nums">
+                Showing {coverWheelCells.length} of {entries.length.toLocaleString()} covers
+              </span>
+            )}
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {faceMode === "cover" && isLargeCoverMode && (
+            <button
+              type="button"
+              onClick={() => setCoverShuffleSeed((s) => s + 1)}
+              className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] bg-surface/70 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] text-ink/90 transition hover:border-accent/50 hover:text-accent sm:px-2.5 sm:py-1.5"
+            >
+              <Shuffle className="h-3 w-3" />
+              <span>Shuffle</span>
+            </button>
+          )}
           {/* Face toggle */}
           <div
             role="group"
@@ -922,59 +1468,156 @@ export function ColorSpectrumLab({
 
               {/* Subtle ring tracks for Cover Art mode */}
               {faceMode === "cover" &&
-                WHEEL_RING_BANDS.map(([rIn, rOut], idx) => (
+                (isSmallCoverMode ? (
                   <circle
-                    key={`track-${idx}`}
                     cx={WHEEL_CENTER}
                     cy={WHEEL_CENTER}
-                    r={(rIn + rOut) / 2}
+                    r={165}
                     fill="none"
-                    stroke="rgba(242,236,225,0.06)"
+                    stroke="rgba(242,236,225,0.08)"
                     strokeWidth={1}
                   />
+                ) : (
+                  WHEEL_RING_BANDS.map(([rIn, rOut], idx) => (
+                    <circle
+                      key={`track-${idx}`}
+                      cx={WHEEL_CENTER}
+                      cy={WHEEL_CENTER}
+                      r={(rIn + rOut) / 2}
+                      fill="none"
+                      stroke="rgba(242,236,225,0.06)"
+                      strokeWidth={1}
+                    />
+                  ))
                 ))}
 
               {faceMode === "color" ? (
                 <>
-                  {/* Inner Monochrome Ring (r = 70 -> 101) */}
-                  <g>{prismMonoPaths}</g>
+                  {/* Matte obsidian LP platter base for small jewel dial & binned density modes */}
+                  {(isSmallColorMode || isBinnedColorMode) && (
+                    <g pointerEvents="none">
+                      <circle
+                        cx={WHEEL_CENTER}
+                        cy={WHEEL_CENTER}
+                        r={PRISM_MAIN_OUT}
+                        fill="#17130f"
+                        stroke="rgba(242,236,225,0.12)"
+                        strokeWidth={0.9}
+                      />
+                      {FULL_MICRO_GROOVES.map((gr) => (
+                        <circle
+                          key={`platter-groove-${gr}`}
+                          cx={WHEEL_CENTER}
+                          cy={WHEEL_CENTER}
+                          r={gr}
+                          fill="none"
+                          stroke="rgba(255,255,255,0.045)"
+                          strokeWidth={0.6}
+                        />
+                      ))}
+                      {FULL_SHEEN_PATHS.map((d, idx) => (
+                        <path
+                          key={`platter-sheen-${idx}`}
+                          d={d}
+                          fill="rgba(255,255,255,0.032)"
+                        />
+                      ))}
+                    </g>
+                  )}
 
-                  {/* Run-Out Groove Separator (r = 101 -> 107) */}
-                  <circle
-                    cx={WHEEL_CENTER}
-                    cy={WHEEL_CENTER}
-                    r={(PRISM_GROOVE_IN + PRISM_GROOVE_OUT) / 2}
-                    fill="none"
-                    stroke="#120e0b"
-                    strokeWidth={PRISM_GROOVE_OUT - PRISM_GROOVE_IN}
-                    pointerEvents="none"
-                  />
-                  <circle
-                    cx={WHEEL_CENTER}
-                    cy={WHEEL_CENTER}
-                    r={(PRISM_GROOVE_IN + PRISM_GROOVE_OUT) / 2}
-                    fill="none"
-                    stroke="rgba(242,236,225,0.10)"
-                    strokeWidth={0.75}
-                    pointerEvents="none"
-                  />
+                  {/* Small Jewel Dial: perimeter degree ticks + subtle 2.5px reference hue rim */}
+                  {isSmallColorMode && (
+                    <g pointerEvents="none">
+                      {JEWEL_TICK_ANGLES.map((deg) => {
+                        const rad = -Math.PI / 2 + (deg * Math.PI) / 180;
+                        const major = deg % 90 === 0;
+                        const r0 = major ? 250 : 254;
+                        return (
+                          <line
+                            key={`jtick-${deg}`}
+                            x1={WHEEL_CENTER + r0 * Math.cos(rad)}
+                            y1={WHEEL_CENTER + r0 * Math.sin(rad)}
+                            x2={WHEEL_CENTER + PRISM_MAIN_OUT * Math.cos(rad)}
+                            y2={WHEEL_CENTER + PRISM_MAIN_OUT * Math.sin(rad)}
+                            stroke={major ? "rgba(242,236,225,0.28)" : "rgba(242,236,225,0.14)"}
+                            strokeWidth={major ? 1.1 : 0.75}
+                          />
+                        );
+                      })}
+                      {JEWEL_RIM_SEGMENTS.map((seg) => (
+                        <path
+                          key={`jrim-${seg.key}`}
+                          d={seg.d}
+                          fill="none"
+                          stroke={seg.color}
+                          strokeOpacity={0.58}
+                          strokeWidth={2.5}
+                        />
+                      ))}
+                    </g>
+                  )}
 
-                  {/* Single Bold Chromatic Main Ring (r = 107 -> 260) */}
-                  <g>{prismMainPaths}</g>
+                  {/* Inner Monochrome Ring (skipped when 0 mono) */}
+                  {hasMono && <g>{isMonoBinned ? prismBinPaths.mono : prismMonoPaths}</g>}
+
+                  {/* Run-Out Groove Separator (only when both rings are present) */}
+                  {hasMono && hasChromatic && (
+                    <>
+                      <circle
+                        cx={WHEEL_CENTER}
+                        cy={WHEEL_CENTER}
+                        r={(PRISM_GROOVE_IN + PRISM_GROOVE_OUT) / 2}
+                        fill="none"
+                        stroke="#120e0b"
+                        strokeWidth={PRISM_GROOVE_OUT - PRISM_GROOVE_IN}
+                        pointerEvents="none"
+                      />
+                      <circle
+                        cx={WHEEL_CENTER}
+                        cy={WHEEL_CENTER}
+                        r={(PRISM_GROOVE_IN + PRISM_GROOVE_OUT) / 2}
+                        fill="none"
+                        stroke="rgba(242,236,225,0.10)"
+                        strokeWidth={0.75}
+                        pointerEvents="none"
+                      />
+                    </>
+                  )}
+
+                  {/* Chromatic Main Ring (full wedges, jewel arcs, or 72 5° density bins) */}
+                  {hasChromatic && (
+                    <g>{isBinnedColorMode ? prismBinPaths.hue : prismMainPaths}</g>
+                  )}
 
                   {/* Vinyl Micro-Groove & Specular Sheen Overlay (zero blur) */}
                   <g pointerEvents="none">
-                    {PRISM_MICRO_GROOVES.map((gr) => (
+                    {(isSmallColorMode || isBinnedColorMode ? FULL_MICRO_GROOVES : PRISM_MICRO_GROOVES).map((gr) => (
                       <circle
                         key={`groove-${gr}`}
                         cx={WHEEL_CENTER}
                         cy={WHEEL_CENTER}
                         r={gr}
                         fill="none"
-                        stroke="rgba(255,255,255,0.065)"
+                        stroke={
+                          isSmallColorMode || isBinnedColorMode
+                            ? "rgba(255,255,255,0.04)"
+                            : "rgba(255,255,255,0.065)"
+                        }
                         strokeWidth={0.6}
                       />
                     ))}
+                    {isBinnedColorMode &&
+                      DENSITY_TICK_SEGMENTS.map((tick) => (
+                        <line
+                          key={`dtick-${tick.key}`}
+                          x1={tick.x1}
+                          y1={tick.y1}
+                          x2={tick.x2}
+                          y2={tick.y2}
+                          stroke="rgba(242,236,225,0.12)"
+                          strokeWidth={0.6}
+                        />
+                      ))}
                     <circle
                       cx={WHEEL_CENTER}
                       cy={WHEEL_CENTER}
@@ -983,9 +1626,11 @@ export function ColorSpectrumLab({
                       stroke="rgba(0,0,0,0.28)"
                       strokeWidth={1.1}
                     />
-                    {PRISM_SHEEN_PATHS.map((d, idx) => (
-                      <path key={`sheen-${idx}`} d={d} fill="rgba(255,255,255,0.05)" />
-                    ))}
+                    {!isSmallColorMode &&
+                      !isBinnedColorMode &&
+                      PRISM_SHEEN_PATHS.map((d, idx) => (
+                        <path key={`sheen-${idx}`} d={d} fill="rgba(255,255,255,0.05)" />
+                      ))}
                     <circle
                       cx={WHEEL_CENTER}
                       cy={WHEEL_CENTER}
@@ -1089,22 +1734,29 @@ export function ColorSpectrumLab({
                 );
               })()}
 
-              {/* Thin brass radial pointer line to active cell */}
-              {activeWheelCell && (() => {
+              {/* Thin brass radial pointer line to active cell / bin */}
+              {(() => {
+                const activeHighlight =
+                  faceMode === "color"
+                    ? (activeBinInfo?.bin ?? activeWheelCell)
+                    : activeWheelCell;
+                if (!activeHighlight) return null;
                 const hubR = faceMode === "color" ? PRISM_HUB_R : WHEEL_HUB_R;
                 const targetR =
                   faceMode === "color"
-                    ? activeWheelCell.ringType === "mono"
+                    ? activeHighlight.ringType === "mono"
                       ? 68
-                      : 104
-                    : activeWheelCell.innerR;
+                      : hasMono
+                        ? 104
+                        : 68
+                    : activeHighlight.innerR;
                 return (
                   <line
                     pointerEvents="none"
-                    x1={WHEEL_CENTER + hubR * Math.cos(activeWheelCell.angleRad)}
-                    y1={WHEEL_CENTER + hubR * Math.sin(activeWheelCell.angleRad)}
-                    x2={WHEEL_CENTER + targetR * Math.cos(activeWheelCell.angleRad)}
-                    y2={WHEEL_CENTER + targetR * Math.sin(activeWheelCell.angleRad)}
+                    x1={WHEEL_CENTER + hubR * Math.cos(activeHighlight.angleRad)}
+                    y1={WHEEL_CENTER + hubR * Math.sin(activeHighlight.angleRad)}
+                    x2={WHEEL_CENTER + targetR * Math.cos(activeHighlight.angleRad)}
+                    y2={WHEEL_CENTER + targetR * Math.sin(activeHighlight.angleRad)}
                     stroke="#d6a054"
                     strokeWidth={1.8}
                     strokeLinecap="round"
@@ -1112,94 +1764,102 @@ export function ColorSpectrumLab({
                 );
               })()}
 
-              {/* Active cell rendered LAST on top */}
-              {activeWheelCell &&
-                (faceMode === "color" ? (() => {
-                  const halfSlice = (activeWheelCell.endAngle - activeWheelCell.startAngle) / 2;
-                  const isMonoRing = activeWheelCell.ringType === "mono";
-                  const pinHalf = Math.max(
-                    halfSlice,
-                    ((isMonoRing ? 5.0 : 4.2) * Math.PI) / 180,
-                  );
-                  const pinPath = buildAnnularWedgePath(
-                    WHEEL_CENTER,
-                    WHEEL_CENTER,
-                    isMonoRing ? 68 : 104,
-                    isMonoRing ? 110 : 274,
-                    activeWheelCell.angleRad - pinHalf,
-                    activeWheelCell.angleRad + pinHalf,
-                  );
-                  return (
-                    <g pointerEvents="none">
-                      <path
-                        d={pinPath}
+              {/* Active cell / bin rendered LAST on top */}
+              {faceMode === "color"
+                ? (() => {
+                    const activeTarget = activeBinInfo?.bin ?? activeWheelCell;
+                    if (!activeTarget) return null;
+                    const halfSlice = (activeTarget.endAngle - activeTarget.startAngle) / 2;
+                    const isMonoRing = activeTarget.ringType === "mono";
+                    const isBinTarget = Boolean(activeBinInfo);
+                    const pinHalf = isBinTarget
+                      ? halfSlice
+                      : Math.max(halfSlice, ((isMonoRing ? 5.0 : 4.2) * Math.PI) / 180);
+                    const pinInnerR = isMonoRing ? 68 : hasMono ? 104 : 68;
+                    const pinOuterR = isMonoRing ? (hasChromatic ? 110 : 274) : 274;
+                    const pinPath = buildAnnularWedgePath(
+                      WHEEL_CENTER,
+                      WHEEL_CENTER,
+                      pinInnerR,
+                      pinOuterR,
+                      activeTarget.angleRad - pinHalf,
+                      activeTarget.angleRad + pinHalf,
+                    );
+                    return (
+                      <g pointerEvents="none">
+                        <path
+                          d={pinPath}
+                          fill="none"
+                          stroke="#f2ece1"
+                          strokeWidth={4.2}
+                          strokeLinejoin="round"
+                        />
+                        <path
+                          d={pinPath}
+                          fill={activeTarget.wheelHex}
+                          stroke="#d6a054"
+                          strokeWidth={1.6}
+                          strokeLinejoin="round"
+                        />
+                      </g>
+                    );
+                  })()
+                : activeWheelCell && (
+                    <g
+                      pointerEvents="none"
+                      transform={`translate(${activeWheelCell.cx.toFixed(2)} ${activeWheelCell.cy.toFixed(2)}) scale(1.42) translate(${(-activeWheelCell.cx).toFixed(2)} ${(-activeWheelCell.cy).toFixed(2)})`}
+                    >
+                      <circle
+                        cx={activeWheelCell.cx}
+                        cy={activeWheelCell.cy}
+                        r={activeWheelCell.tileR}
+                        fill={activeWheelCell.entry.swatchHex}
+                      />
+                      {activeWheelCell.entry.item.cover_image &&
+                      !failedImages.has(activeWheelCell.entry.item.cover_image) ? (
+                        <image
+                          href={
+                            withCoverWidth(activeWheelCell.entry.item.cover_image, 160) ??
+                            activeWheelCell.entry.item.cover_image
+                          }
+                          x={activeWheelCell.cx - activeWheelCell.tileR}
+                          y={activeWheelCell.cy - activeWheelCell.tileR}
+                          width={activeWheelCell.tileR * 2}
+                          height={activeWheelCell.tileR * 2}
+                          preserveAspectRatio="xMidYMid slice"
+                          clipPath={`url(#wclip-${activeWheelCell.entry.item.release_id})`}
+                        />
+                      ) : (
+                        <text
+                          x={activeWheelCell.cx}
+                          y={activeWheelCell.cy}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fill="#f2ece1"
+                          fontSize={Math.max(6.5, activeWheelCell.tileR * 0.68)}
+                          fontFamily="monospace"
+                        >
+                          {activeWheelCell.entry.monogram}
+                        </text>
+                      )}
+                      <circle
+                        cx={activeWheelCell.cx}
+                        cy={activeWheelCell.cy}
+                        r={activeWheelCell.tileR + 1}
                         fill="none"
                         stroke="#f2ece1"
-                        strokeWidth={4.2}
-                        strokeLinejoin="round"
+                        strokeWidth={2.8}
                       />
-                      <path
-                        d={pinPath}
-                        fill={activeWheelCell.wheelHex}
+                      <circle
+                        cx={activeWheelCell.cx}
+                        cy={activeWheelCell.cy}
+                        r={activeWheelCell.tileR + 1}
+                        fill="none"
                         stroke="#d6a054"
-                        strokeWidth={1.6}
-                        strokeLinejoin="round"
+                        strokeWidth={1.3}
                       />
                     </g>
-                  );
-                })() : (
-                  <g
-                    pointerEvents="none"
-                    transform={`translate(${activeWheelCell.cx.toFixed(2)} ${activeWheelCell.cy.toFixed(2)}) scale(1.42) translate(${(-activeWheelCell.cx).toFixed(2)} ${(-activeWheelCell.cy).toFixed(2)})`}
-                  >
-                    <circle
-                      cx={activeWheelCell.cx}
-                      cy={activeWheelCell.cy}
-                      r={activeWheelCell.tileR}
-                      fill={activeWheelCell.entry.swatchHex}
-                    />
-                    {activeWheelCell.entry.item.cover_image &&
-                    !failedImages.has(activeWheelCell.entry.item.cover_image) ? (
-                      <image
-                        href={withCoverWidth(activeWheelCell.entry.item.cover_image, 160) ?? activeWheelCell.entry.item.cover_image}
-                        x={activeWheelCell.cx - activeWheelCell.tileR}
-                        y={activeWheelCell.cy - activeWheelCell.tileR}
-                        width={activeWheelCell.tileR * 2}
-                        height={activeWheelCell.tileR * 2}
-                        preserveAspectRatio="xMidYMid slice"
-                        clipPath={`url(#wclip-${activeWheelCell.entry.item.release_id})`}
-                      />
-                    ) : (
-                      <text
-                        x={activeWheelCell.cx}
-                        y={activeWheelCell.cy}
-                        textAnchor="middle"
-                        dominantBaseline="central"
-                        fill="#f2ece1"
-                        fontSize={Math.max(6.5, activeWheelCell.tileR * 0.68)}
-                        fontFamily="monospace"
-                      >
-                        {activeWheelCell.entry.monogram}
-                      </text>
-                    )}
-                    <circle
-                      cx={activeWheelCell.cx}
-                      cy={activeWheelCell.cy}
-                      r={activeWheelCell.tileR + 1}
-                      fill="none"
-                      stroke="#f2ece1"
-                      strokeWidth={2.8}
-                    />
-                    <circle
-                      cx={activeWheelCell.cx}
-                      cy={activeWheelCell.cy}
-                      r={activeWheelCell.tileR + 1}
-                      fill="none"
-                      stroke="#d6a054"
-                      strokeWidth={1.3}
-                    />
-                  </g>
-                ))}
+                  )}
               </svg>
               {/* Circular HTML hit-target overlay: native touch-action:none & pointer capture */}
               <div
@@ -1292,6 +1952,34 @@ export function ColorSpectrumLab({
                 </div>
               )}
 
+              {/* Bin stepper for dense hue / tone bins */}
+              {faceMode === "color" && activeBinInfo && activeBinInfo.bin.entries.length > 1 && (
+                <div className="flex items-center justify-between gap-2 rounded-[2px] border border-ink/[0.12] bg-canvas-deep px-2 py-1.5 font-mono text-[10px] tabular-nums">
+                  <button
+                    type="button"
+                    aria-label="Previous record in bin"
+                    onClick={() => stepActiveBin(-1)}
+                    className="inline-flex items-center gap-0.5 rounded-[2px] border border-ink/[0.14] px-1.5 py-1 uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/55 hover:text-accent"
+                  >
+                    <ChevronLeft className="h-3 w-3" />
+                    <span>Prev</span>
+                  </button>
+                  <span className="truncate text-dim">
+                    {activeBinInfo.index + 1} of {activeBinInfo.bin.entries.length} in{" "}
+                    {activeBinInfo.bin.ringType === "main" ? "hue" : "tone"}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Next record in bin"
+                    onClick={() => stepActiveBin(1)}
+                    className="inline-flex items-center gap-0.5 rounded-[2px] border border-ink/[0.14] px-1.5 py-1 uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/55 hover:text-accent"
+                  >
+                    <span>Next</span>
+                    <ChevronRight className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+
               <button
                 ref={spotlightBtnRef}
                 type="button"
@@ -1311,54 +1999,82 @@ export function ColorSpectrumLab({
 
         {/* Mobile / iPad compact horizontal Spotlight Dock (< lg) */}
         {activeEntry && (
-          <div className="flex items-center gap-3 rounded-[3px] border border-ink/[0.14] bg-surface/85 p-2.5 lg:hidden">
-            <button
-              type="button"
-              onClick={(e) => onOpenRelease(e.currentTarget, activeEntry.item.release_id)}
-              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-            >
-              <div className="h-12 w-12 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep">
-                <CoverArt
-                  src={activeEntry.item.cover_image}
-                  title={activeEntry.item.title}
-                  className="h-full w-full"
-                  eager
-                />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-serif text-[14px] leading-tight text-ink">
-                  {activeEntry.item.title}
+          <div className="space-y-2 rounded-[3px] border border-ink/[0.14] bg-surface/85 p-2.5 lg:hidden">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={(e) => onOpenRelease(e.currentTarget, activeEntry.item.release_id)}
+                className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+              >
+                <div className="h-12 w-12 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep">
+                  <CoverArt
+                    src={activeEntry.item.cover_image}
+                    title={activeEntry.item.title}
+                    className="h-full w-full"
+                    eager
+                  />
                 </div>
-                <div className="truncate font-mono text-[10px] text-muted">{activeArtists}</div>
-                <div className="mt-1 flex items-center gap-1.5">
-                  {swatchChips.map((chip) => (
-                    <span
-                      key={`dock-${chip.label}`}
-                      className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-ink/20"
-                      style={{ backgroundColor: chip.hex }}
-                      aria-hidden="true"
-                    />
-                  ))}
-                  <span className="truncate font-mono text-[9px] text-dim tabular-nums">
-                    {activeEntry.palette && activeEntry.hsl
-                      ? activeEntry.isMono
-                        ? `Mono L${Math.round(activeEntry.hsl.l * 100)}%`
-                        : `H${Math.round(activeEntry.hsl.h)}° S${Math.round(
-                            activeEntry.hsl.s * 100,
-                          )}%`
-                      : "No palette"}
-                  </span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-serif text-[14px] leading-tight text-ink">
+                    {activeEntry.item.title}
+                  </div>
+                  <div className="truncate font-mono text-[10px] text-muted">{activeArtists}</div>
+                  <div className="mt-1 flex items-center gap-1.5">
+                    {swatchChips.map((chip) => (
+                      <span
+                        key={`dock-${chip.label}`}
+                        className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-ink/20"
+                        style={{ backgroundColor: chip.hex }}
+                        aria-hidden="true"
+                      />
+                    ))}
+                    <span className="truncate font-mono text-[9px] text-dim tabular-nums">
+                      {activeEntry.palette && activeEntry.hsl
+                        ? activeEntry.isMono
+                          ? `Mono L${Math.round(activeEntry.hsl.l * 100)}%`
+                          : `H${Math.round(activeEntry.hsl.h)}° S${Math.round(
+                              activeEntry.hsl.s * 100,
+                            )}%`
+                        : "No palette"}
+                    </span>
+                  </div>
                 </div>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => onOpenRelease(e.currentTarget, activeEntry.item.release_id)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-accent/55 bg-accent/15 px-2.5 py-2 font-mono text-[10px] uppercase tracking-[0.06em] text-accent transition hover:bg-accent/25"
+              >
+                <span>Open</span>
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            </div>
+            {faceMode === "color" && activeBinInfo && activeBinInfo.bin.entries.length > 1 && (
+              <div className="flex items-center justify-between gap-2 border-t border-ink/[0.1] pt-2 font-mono text-[9.5px] tabular-nums">
+                <button
+                  type="button"
+                  aria-label="Previous record in bin"
+                  onClick={() => stepActiveBin(-1)}
+                  className="inline-flex items-center gap-0.5 rounded-[2px] border border-ink/[0.14] px-2 py-1 uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/55 hover:text-accent"
+                >
+                  <ChevronLeft className="h-3 w-3" />
+                  <span>Prev</span>
+                </button>
+                <span className="truncate text-dim">
+                  {activeBinInfo.index + 1} of {activeBinInfo.bin.entries.length} in{" "}
+                  {activeBinInfo.bin.ringType === "main" ? "hue" : "tone"}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Next record in bin"
+                  onClick={() => stepActiveBin(1)}
+                  className="inline-flex items-center gap-0.5 rounded-[2px] border border-ink/[0.14] px-2 py-1 uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/55 hover:text-accent"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="h-3 w-3" />
+                </button>
               </div>
-            </button>
-            <button
-              type="button"
-              onClick={(e) => onOpenRelease(e.currentTarget, activeEntry.item.release_id)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-accent/55 bg-accent/15 px-2.5 py-2 font-mono text-[10px] uppercase tracking-[0.06em] text-accent transition hover:bg-accent/25"
-            >
-              <span>Open</span>
-              <ArrowRight className="h-3 w-3" />
-            </button>
+            )}
           </div>
         )}
       </div>

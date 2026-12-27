@@ -598,4 +598,54 @@ describe("discPhysics", () => {
     expect(lobbed.throwArmed).toBe(false);
     expect(lobBlasts).toBe(0);
   });
+
+  it("scales radius cleanly across 251..1,000 discs and keeps 1,000 discs strictly contained with zero NaN", () => {
+    const mobileBounds = { width: 390, height: 430 };
+    const desktopBounds = { width: 1200, height: 500 };
+
+    const r300 = computeAdaptiveDiscRadius(mobileBounds.width, mobileBounds.height, 300);
+    const r1000 = computeAdaptiveDiscRadius(mobileBounds.width, mobileBounds.height, 1000);
+    expect(r300).toBeGreaterThanOrEqual(7.0);
+    expect(r300).toBeLessThan(9.5);
+    expect(r1000).toBeGreaterThanOrEqual(5.5);
+    expect(r1000).toBeLessThan(7.0);
+
+    const specs = Array.from({ length: 1000 }, (_, i) => ({
+      id: `mass-${i}`,
+      releaseId: Math.floor(i / 2) + 1,
+      discIdx: i % 2,
+      finishBucket: i % 3 === 0 ? "Classic Black" : "Solid Colored",
+    }));
+    const bodies = spawnBodiesForCrate(specs, desktopBounds, { seedOffset: 777 });
+
+    const start = performance.now();
+    let elapsedMs = 0;
+    let totalBlasts = 0;
+    for (let i = 0; i < 90; i++) {
+      elapsedMs += 1000 / 60;
+      const res = stepDiscPhysics(
+        bodies,
+        desktopBounds,
+        { gx: 0, gy: DEFAULT_GRAVITY_Y, zeroG: false, elapsedMs },
+        1 / 60,
+      );
+      totalBlasts += res.blasts.length;
+    }
+    const elapsedRuntimeMs = performance.now() - start;
+    console.info(`[discPhysics] 1,000 discs x 90 steps completed in ${elapsedRuntimeMs.toFixed(1)} ms`);
+
+    expect(totalBlasts).toBe(0);
+    for (const b of bodies) {
+      expect(b.spawned).toBe(true);
+      expect(Number.isFinite(b.x)).toBe(true);
+      expect(Number.isFinite(b.y)).toBe(true);
+      expect(Number.isFinite(b.vx)).toBe(true);
+      expect(Number.isFinite(b.vy)).toBe(true);
+      expect(Number.isFinite(b.omega)).toBe(true);
+      expect(b.x).toBeGreaterThanOrEqual(b.r - 0.01);
+      expect(b.x).toBeLessThanOrEqual(desktopBounds.width - b.r + 0.01);
+      expect(b.y).toBeGreaterThanOrEqual(b.r - 0.01);
+      expect(b.y).toBeLessThanOrEqual(desktopBounds.height - b.r + 0.01);
+    }
+  });
 });

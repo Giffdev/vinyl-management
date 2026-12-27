@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { PhysicsPressingCrate } from "../components/PhysicsPressingCrate";
+import { CRATE_PREFS_STORAGE_KEY } from "../lib/cratePrefs";
 import * as discPhysics from "../lib/discPhysics";
 import * as useAnimatedMount from "../lib/useAnimatedMount";
 import type { ReleaseSummary } from "../types";
@@ -60,6 +61,10 @@ function makeRelease(
 }
 
 describe("PhysicsPressingCrate", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -160,7 +165,7 @@ describe("PhysicsPressingCrate", () => {
     expect(screen.getByText(/Tap any disc to inspect/i)).toBeInTheDocument();
   });
 
-  it("starts with tuning drawer collapsed, opens on Tune click with 5 sliders, updates without respawning, resets, and collapses", () => {
+  it("starts with tuning drawer collapsed, opens on Tune click with 6 sliders, persists across remount, resets, and collapses", () => {
     vi.spyOn(useAnimatedMount, "prefersReducedMotion").mockReturnValue(true);
     const spawnSpy = vi.spyOn(discPhysics, "spawnBodiesForCrate");
     const items = [
@@ -168,7 +173,7 @@ describe("PhysicsPressingCrate", () => {
       makeRelease(2, "Golden Hour", "Translucent Gold"),
     ];
 
-    render(<PhysicsPressingCrate items={items} onOpenRelease={vi.fn()} />);
+    const firstRender = render(<PhysicsPressingCrate items={items} onOpenRelease={vi.fn()} />);
 
     const initialCalls = spawnSpy.mock.calls.length;
     const tuneBtn = screen.getByRole("button", { name: /Tune/i });
@@ -183,13 +188,16 @@ describe("PhysicsPressingCrate", () => {
     const bounceSlider = screen.getByRole("slider", { name: "Bounciness" });
     const brightnessSlider = screen.getByRole("slider", { name: "Backdrop Brightness" });
     const linkContrastSlider = screen.getByRole("slider", { name: "Link Contrast" });
+    const maxVisibleSlider = screen.getByRole("slider", { name: "Max Visible Discs" });
 
-    expect(screen.getAllByRole("slider")).toHaveLength(5);
+    expect(screen.getAllByRole("slider")).toHaveLength(6);
     expect(explosionSlider).toHaveValue("3");
     expect(thresholdSlider).toHaveValue("500");
     expect(bounceSlider).toHaveValue("0.7");
     expect(brightnessSlider).toHaveValue("82");
     expect(linkContrastSlider).toHaveValue("1.2");
+    expect(maxVisibleSlider).toHaveValue("250");
+    expect(screen.queryByText(/High counts may reduce mobile FPS/i)).not.toBeInTheDocument();
 
     fireEvent.change(explosionSlider, { target: { value: "3.6" } });
     fireEvent.change(thresholdSlider, { target: { value: "725" } });
@@ -204,18 +212,58 @@ describe("PhysicsPressingCrate", () => {
     expect(screen.getByText("1.8×")).toBeInTheDocument();
     expect(spawnSpy.mock.calls.length).toBe(initialCalls);
 
-    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-    expect(explosionSlider).toHaveValue("3");
-    expect(thresholdSlider).toHaveValue("500");
-    expect(bounceSlider).toHaveValue("0.7");
-    expect(brightnessSlider).toHaveValue("82");
-    expect(linkContrastSlider).toHaveValue("1.2");
-    expect(screen.getByText("82%")).toBeInTheDocument();
-    expect(screen.getByText("1.2×")).toBeInTheDocument();
+    fireEvent.change(maxVisibleSlider, { target: { value: "500" } });
+    expect(screen.getByText("500")).toBeInTheDocument();
+    expect(screen.getByText(/High counts may reduce mobile FPS/i)).toBeInTheDocument();
+    expect(window.localStorage.getItem(CRATE_PREFS_STORAGE_KEY)).toBeTruthy();
 
-    fireEvent.click(tuneBtn);
-    expect(tuneBtn).toHaveAttribute("aria-pressed", "false");
+    // Remount and verify all 6 values persisted from localStorage
+    firstRender.unmount();
+    render(<PhysicsPressingCrate items={items} onOpenRelease={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Tune/i }));
+    expect(screen.getByRole("slider", { name: "Explosion Power" })).toHaveValue("3.6");
+    expect(screen.getByRole("slider", { name: "Fling Threshold" })).toHaveValue("725");
+    expect(screen.getByRole("slider", { name: "Bounciness" })).toHaveValue("0.75");
+    expect(screen.getByRole("slider", { name: "Backdrop Brightness" })).toHaveValue("100");
+    expect(screen.getByRole("slider", { name: "Link Contrast" })).toHaveValue("1.8");
+    expect(screen.getByRole("slider", { name: "Max Visible Discs" })).toHaveValue("500");
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByRole("slider", { name: "Explosion Power" })).toHaveValue("3");
+    expect(screen.getByRole("slider", { name: "Fling Threshold" })).toHaveValue("500");
+    expect(screen.getByRole("slider", { name: "Bounciness" })).toHaveValue("0.7");
+    expect(screen.getByRole("slider", { name: "Backdrop Brightness" })).toHaveValue("82");
+    expect(screen.getByRole("slider", { name: "Link Contrast" })).toHaveValue("1.2");
+    expect(screen.getByRole("slider", { name: "Max Visible Discs" })).toHaveValue("250");
+    expect(screen.queryByText(/High counts may reduce mobile FPS/i)).not.toBeInTheDocument();
+    expect(window.localStorage.getItem(CRATE_PREFS_STORAGE_KEY)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Tune/i }));
     expect(screen.queryByRole("slider", { name: "Explosion Power" })).not.toBeInTheDocument();
+  });
+
+  it("samples large collections to maxVisibleDiscs, shows ratio badge and Shuffle button, and keeps full pool counts", () => {
+    vi.spyOn(useAnimatedMount, "prefersReducedMotion").mockReturnValue(true);
+    const spawnSpy = vi.spyOn(discPhysics, "spawnBodiesForCrate");
+    const items = Array.from({ length: 160 }, (_, i) =>
+      makeRelease(i + 1, `Release ${i + 1}`, i % 3 === 0 ? "Red Splatter" : "Black", "2"),
+    );
+
+    render(<PhysicsPressingCrate items={items} onOpenRelease={vi.fn()} />);
+
+    // Full pool has 320 discs, capped to default 250
+    expect(screen.getByRole("button", { name: /All LPs \(320\)/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /All Discs\s*320/i })).toBeInTheDocument();
+    expect(screen.getByText(/250 \/ 320 discs/i)).toBeInTheDocument();
+    expect(spawnSpy.mock.calls[0][0]).toHaveLength(250);
+
+    const shuffleBtn = screen.getByRole("button", { name: /Shuffle/i });
+    const firstIds = spawnSpy.mock.calls[0][0].map((d) => d.id).join(",");
+    fireEvent.click(shuffleBtn);
+    const nextIds = spawnSpy.mock.calls[spawnSpy.mock.calls.length - 1][0]
+      .map((d) => d.id)
+      .join(",");
+    expect(nextIds).not.toBe(firstIds);
   });
 
   it("cancels sprite cleanup on mount, schedules cleanup and zeroes canvas on unmount, and respects paused prop", () => {
