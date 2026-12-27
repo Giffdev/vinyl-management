@@ -43,6 +43,7 @@ interface ReleaseTableProps {
   onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
   interactionLocked?: boolean;
   showcase?: boolean;
+  formatCoverSrc?: (url: string | null) => string | null;
 }
 
 export function ReleaseTable({
@@ -51,6 +52,7 @@ export function ReleaseTable({
   onPrepareTransition,
   interactionLocked = false,
   showcase = false,
+  formatCoverSrc,
 }: ReleaseTableProps) {
   const handleRowClick = (e: MouseEvent<HTMLTableRowElement>, releaseId: number) => {
     if (interactionLocked) return;
@@ -99,7 +101,11 @@ export function ReleaseTable({
                       >
                         <div data-transition-cover-media className="h-full w-full">
                           <CoverArt
-                            src={item.thumb || item.cover_image}
+                            src={
+                              formatCoverSrc
+                                ? formatCoverSrc(item.thumb || item.cover_image)
+                                : item.thumb || item.cover_image
+                            }
                             title={item.title}
                             className="h-full w-full"
                           />
@@ -191,7 +197,11 @@ export function ReleaseTable({
                     >
                       <div data-transition-cover-media className="h-full w-full">
                         <CoverArt
-                          src={item.thumb || item.cover_image}
+                          src={
+                            formatCoverSrc
+                              ? formatCoverSrc(item.thumb || item.cover_image)
+                              : item.thumb || item.cover_image
+                          }
                           title={item.title}
                           className="h-full w-full"
                         />

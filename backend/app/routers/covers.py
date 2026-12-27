@@ -14,6 +14,7 @@ from app.models import (
     CoverUploadInput,
 )
 from app.services.cover_service import (
+    ALLOWED_THUMB_WIDTHS,
     CoverError,
     CoverFetchError,
     audit_release_cover,
@@ -24,9 +25,15 @@ router = APIRouter(prefix="/covers", tags=["covers"])
 
 
 @router.get("/{release_id}/image")
-async def get_cached_cover_image(release_id: int, request: Request) -> FileResponse:
+async def get_cached_cover_image(
+    release_id: int,
+    request: Request,
+    w: int | None = Query(default=None),
+) -> FileResponse:
+    if w is not None and w not in ALLOWED_THUMB_WIDTHS:
+        raise HTTPException(status_code=400, detail="Unsupported width; allowed: 160, 512")
     service = request.app.state.cover_service
-    found = service.get_cached_image_path(release_id)
+    found = service.get_cached_image_path(release_id, width=w)
     if not found:
         raise HTTPException(status_code=404, detail=f"No cached cover for release {release_id}")
     path, content_type = found

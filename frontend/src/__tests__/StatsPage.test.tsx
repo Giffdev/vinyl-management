@@ -7,6 +7,12 @@ import type { PortfolioStats, RarityItem, ReleaseSummary } from "../types";
 
 vi.mock("../lib/discSpriteCache", () => ({
   getDiscSprite: () => null,
+  buildDiscSpriteKey: (req: { releaseId: number; discIdx: number }) =>
+    `${req.releaseId}-${req.discIdx}`,
+  buildDiscFallbackKey: (disc: { finish: string; base: string }) =>
+    `${disc.finish}|${disc.base}`,
+  cancelDiscSpriteCacheCleanup: vi.fn(),
+  scheduleDiscSpriteCacheCleanup: vi.fn(),
 }));
 
 vi.mock("recharts", () => {

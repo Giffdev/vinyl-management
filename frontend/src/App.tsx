@@ -672,35 +672,71 @@ export function App() {
   // Poll sync progress while a sync job is active
   useEffect(() => {
     if (!syncStatus?.progress.running) return;
-    const timer = window.setInterval(async () => {
+    let active = true;
+    let inFlight = false;
+    const poll = async () => {
+      if (!active || inFlight || document.hidden) return;
+      inFlight = true;
       try {
         const next = await api.getSyncStatus();
+        if (!active) return;
         setSyncStatus(next);
         if (!next.progress.running) {
           await loadAll();
         }
       } catch {
         // retry on next tick
+      } finally {
+        inFlight = false;
       }
+    };
+    const timer = window.setInterval(() => {
+      void poll();
     }, 1500);
-    return () => window.clearInterval(timer);
+    const onVisibility = () => {
+      if (!document.hidden) void poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [syncStatus?.progress.running, loadAll]);
 
   // Poll wantlist monitor progress while active
   useEffect(() => {
     if (!wantlistStatus?.progress.running) return;
-    const timer = window.setInterval(async () => {
+    let active = true;
+    let inFlight = false;
+    const poll = async () => {
+      if (!active || inFlight || document.hidden) return;
+      inFlight = true;
       try {
         const next = await api.getWantlistStatus();
+        if (!active) return;
         setWantlistStatus(next);
         if (!next.progress.running) {
           await loadAll();
         }
       } catch {
         // retry on next tick
+      } finally {
+        inFlight = false;
       }
+    };
+    const timer = window.setInterval(() => {
+      void poll();
     }, 1500);
-    return () => window.clearInterval(timer);
+    const onVisibility = () => {
+      if (!document.hidden) void poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [wantlistStatus?.progress.running, loadAll]);
 
   // Lightweight background poll for fresh restock alerts across all tabs
@@ -750,7 +786,7 @@ export function App() {
     };
   }, [authChecked, authRequired, processFreshWantlistAlerts]);
 
-  const handleTriggerSync = async (jobType: JobType) => {
+  const handleTriggerSync = useCallback(async (jobType: JobType) => {
     try {
       await api.triggerSync(jobType);
       const next = await api.getSyncStatus();
@@ -758,19 +794,54 @@ export function App() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not start sync");
     }
-  };
+  }, []);
 
-  const handleRefreshWantlistAll = async (
-    opts: { silent?: boolean; only_unpriced?: boolean } = {},
-  ) => {
-    try {
-      await api.refreshWantlistAll(opts);
-      const next = await api.getWantlistStatus();
-      setWantlistStatus(next);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not start wantlist price check");
-    }
-  };
+  const handleQuickSync = useCallback(() => {
+    void handleTriggerSync("light");
+  }, [handleTriggerSync]);
+
+  const handleOpenSettings = useCallback(() => navigate("settings"), [navigate]);
+  const handleSelectCollectionRelease = useCallback(
+    (id: number) => openRelease(id, "collection"),
+    [openRelease],
+  );
+  const handleSelectStatsRelease = useCallback(
+    (id: number) => openRelease(id, "stats"),
+    [openRelease],
+  );
+  const handleSelectPurchasesRelease = useCallback(
+    (id: number) => openRelease(id, "purchases"),
+    [openRelease],
+  );
+  const handleSelectDetailRelease = useCallback(
+    (id: number) => openRelease(id, returnTab),
+    [openRelease, returnTab],
+  );
+  const handleConsumeWantlistFocus = useCallback(() => setWantlistFocusReleaseId(null), []);
+
+  const handleRefreshWantlistAll = useCallback(
+    async (opts: { silent?: boolean; only_unpriced?: boolean } = {}) => {
+      try {
+        await api.refreshWantlistAll(opts);
+        const next = await api.getWantlistStatus();
+        setWantlistStatus(next);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not start wantlist price check");
+      }
+    },
+    [],
+  );
+
+  const handleRefreshWantlistBaseline = useCallback(
+    () => handleRefreshWantlistAll({ silent: true, only_unpriced: true }),
+    [handleRefreshWantlistAll],
+  );
+
+  const handleSettingsSaved = useCallback(
+    (next: SyncStatus["settings"]) =>
+      setSyncStatus((cur) => (cur ? { ...cur, settings: next } : cur)),
+    [],
+  );
 
   const collectionSummary = useMemo(() => {
     if (!stats && items.length === 0) return null;
@@ -868,7 +939,7 @@ export function App() {
         discogsConfigured={syncStatus?.discogs_configured ?? false}
         onBack={requestCloseRelease}
         onDiscFocusChange={setDiscFocused}
-        onSelectRelease={(id) => openRelease(id, returnTab)}
+        onSelectRelease={handleSelectDetailRelease}
         onChanged={loadAll}
         onFilterSeries={handleFilterSeries}
         onFilterArtist={handleFilterArtist}
@@ -888,7 +959,7 @@ export function App() {
       syncStatus={syncStatus}
       collectionSummary={collectionSummary}
       collectionGainPct={stats ? stats.traded_gain_pct : null}
-      onQuickSync={() => handleTriggerSync("light")}
+      onQuickSync={handleQuickSync}
       scrollContainerRef={scrollContainerRef}
       overlay={releaseOverlay}
       overlayScrollRef={overlayScrollRef}
@@ -918,11 +989,11 @@ export function App() {
               syncStatus={syncStatus}
               readOnly={Boolean(authStatus?.read_only)}
               onTriggerSync={handleTriggerSync}
-              onOpenSettings={() => navigate("settings")}
+              onOpenSettings={handleOpenSettings}
               viewState={collectionViewState}
               onViewStateChange={setCollectionViewState}
               onVisibleOrderChange={setCollectionNavIds}
-              onSelectRelease={(id) => openRelease(id, "collection")}
+              onSelectRelease={handleSelectCollectionRelease}
               onPrepareTransition={handlePrepareTransition}
               onOpenInbox={handleOpenInbox}
               onRefresh={loadAll}
@@ -934,11 +1005,12 @@ export function App() {
               items={items}
               stats={stats}
               loading={loading}
-              onSelectRelease={(id) => openRelease(id, "stats")}
+              onSelectRelease={handleSelectStatsRelease}
               onPrepareTransition={handlePrepareTransition}
               onOpenTriage={handleOpenTriage}
               activeSubTab={statsSubTab}
               onSelectSubTab={navigateStatsSubTab}
+              overlayOpen={overlayState === "open"}
             />
           )}
 
@@ -950,7 +1022,7 @@ export function App() {
               releases={items}
               retailers={retailers}
               onRefresh={loadAll}
-              onSelectRelease={(id) => openRelease(id, "purchases")}
+              onSelectRelease={handleSelectPurchasesRelease}
               onPrepareTransition={handlePrepareTransition}
               activeSubTab={purchasesSubTab}
               onSelectSubTab={navigatePurchasesSubTab}
@@ -964,7 +1036,7 @@ export function App() {
               monitorStatus={wantlistStatus}
               discogsConfigured={syncStatus?.discogs_configured ?? false}
               focusReleaseId={wantlistFocusReleaseId}
-              onConsumeFocusReleaseId={() => setWantlistFocusReleaseId(null)}
+              onConsumeFocusReleaseId={handleConsumeWantlistFocus}
               onTestRestockToast={handleTestRestockToast}
               onRefresh={loadAll}
               onRefreshAllPrices={handleRefreshWantlistAll}
@@ -976,12 +1048,8 @@ export function App() {
               syncStatus={syncStatus}
               runs={syncRuns}
               onTriggerSync={handleTriggerSync}
-              onRefreshWantlistBaseline={() =>
-                handleRefreshWantlistAll({ silent: true, only_unpriced: true })
-              }
-              onSettingsSaved={(next) =>
-                setSyncStatus((cur) => (cur ? { ...cur, settings: next } : cur))
-              }
+              onRefreshWantlistBaseline={handleRefreshWantlistBaseline}
+              onSettingsSaved={handleSettingsSaved}
             />
           )}
         </div>

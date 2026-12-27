@@ -288,6 +288,36 @@ describe("vinylTexture", () => {
     expect(peekVinylDiscTextureUrl({ disc, seed: "async-1", size: 64 })).toBeNull();
   });
 
+  it("bypasses discTextureCache when cache is false and zeroes temporary canvases", async () => {
+    const { created } = installMockCanvas2D();
+    const origCreate = document.createElement.bind(document);
+    const createdEls: HTMLCanvasElement[] = [];
+    vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
+      const el = origCreate(tag);
+      if (tag.toLowerCase() === "canvas") {
+        createdEls.push(el as HTMLCanvasElement);
+      }
+      return el;
+    });
+    const disc = ALL_FINISHES[1];
+
+    const u = await requestVinylDiscTextureUrl(
+      { disc, seed: "uncached-1", size: 64, cache: false },
+      "high",
+    );
+    expect(u).toBeTruthy();
+    expect(peekVinylDiscTextureUrl({ disc, seed: "uncached-1", size: 64 })).toBeNull();
+    // 1x1 support probe canvas + 64x64 texture render canvas
+    expect(created.filter((c) => c.width === 64).length).toBe(1);
+    expect(createdEls.every((el) => el.width === 0 && el.height === 0)).toBe(true);
+
+    const uSync = getVinylDiscTextureUrl({ disc, seed: "uncached-2", size: 64, cache: false });
+    expect(uSync).toBeTruthy();
+    expect(peekVinylDiscTextureUrl({ disc, seed: "uncached-2", size: 64 })).toBeNull();
+    expect(created.filter((c) => c.width === 64).length).toBe(2);
+    expect(createdEls.every((el) => el.width === 0 && el.height === 0)).toBe(true);
+  });
+
   it("contains zero blur APIs, zero backdrop-filter, and zero private paths/hosts across core and worker", () => {
     for (const [label, raw] of [
       ["vinylTexture.ts", vinylTextureSource],

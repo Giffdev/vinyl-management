@@ -23,7 +23,13 @@ import {
   type CrateTuningParams,
   type DiscBody,
 } from "../lib/discPhysics";
-import { getDiscSprite } from "../lib/discSpriteCache";
+import {
+  buildDiscFallbackKey,
+  buildDiscSpriteKey,
+  cancelDiscSpriteCacheCleanup,
+  getDiscSprite,
+  scheduleDiscSpriteCacheCleanup,
+} from "../lib/discSpriteCache";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import {
   resolveVinylPressing,
@@ -35,6 +41,7 @@ import type { ReleaseSummary } from "../types";
 interface PhysicsPressingCrateProps {
   items: ReleaseSummary[];
   onOpenRelease: (el: HTMLElement | null, releaseId: number) => void;
+  paused?: boolean;
 }
 
 const FINISH_ORDER = [
@@ -91,6 +98,8 @@ interface CrateDiscEntry {
   discIdx: number;
   bucket: FinishBucket;
   badge: string | null;
+  spriteKey: string;
+  fallbackKey: string;
 }
 
 interface RippleRing {
@@ -116,7 +125,14 @@ type OrientationPermissionCtor = {
 
 type DiscMode = "hero" | "all";
 
-export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCrateProps) {
+const DEFAULT_BACKDROP_BRIGHTNESS = 82;
+const DEFAULT_LINK_CONTRAST = 1.2;
+
+export function PhysicsPressingCrate({
+  items,
+  onOpenRelease,
+  paused = false,
+}: PhysicsPressingCrateProps) {
   const [discMode, setDiscMode] = useState<DiscMode>("all");
   const [includeBlack, setIncludeBlack] = useState(true);
   const [finishFilter, setFinishFilter] = useState<"ALL" | FinishBucket>("ALL");
@@ -125,6 +141,8 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
   const [tiltEnabled, setTiltEnabled] = useState(false);
   const [showTuning, setShowTuning] = useState(false);
   const [tuning, setTuning] = useState<CrateTuningParams>(() => ({ ...DEFAULT_CRATE_TUNING }));
+  const [backdropBrightness, setBackdropBrightness] = useState(DEFAULT_BACKDROP_BRIGHTNESS);
+  const [linkContrast, setLinkContrast] = useState(DEFAULT_LINK_CONTRAST);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dropNonce, setDropNonce] = useState(0);
 
@@ -145,6 +163,8 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
   const gravityRef = useRef<{ gx: number; gy: number }>({ gx: 0, gy: DEFAULT_GRAVITY_Y });
   const zeroGRef = useRef(false);
   const tuningRef = useRef<CrateTuningParams>(tuning);
+  const backdropBrightnessRef = useRef(backdropBrightness);
+  const linkContrastRef = useRef(linkContrast);
   const selectedIdRef = useRef<string | null>(null);
   const hoveredIdRef = useRef<string | null>(null);
   const grabTargetRef = useRef<{ id: string; x: number; y: number } | null>(null);
@@ -176,6 +196,9 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
   const lastFrameMsRef = useRef<number>(0);
   const dropStartMsRef = useRef<number>(0);
   const sleepingRef = useRef<boolean>(false);
+  const isPausedRef = useRef<boolean>(paused);
+  const isHiddenRef = useRef<boolean>(typeof document !== "undefined" ? document.hidden : false);
+  const isInViewRef = useRef<boolean>(true);
 
   useEffect(() => {
     zeroGRef.current = zeroG;
@@ -185,6 +208,14 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
     tuningRef.current = tuning;
   }, [tuning]);
 
+  useEffect(() => {
+    backdropBrightnessRef.current = backdropBrightness;
+  }, [backdropBrightness]);
+
+  useEffect(() => {
+    linkContrastRef.current = linkContrast;
+  }, [linkContrast]);
+
   const updateTuning = useCallback((key: keyof CrateTuningParams, value: number) => {
     setTuning((prev) => {
       const next = { ...prev, [key]: value };
@@ -193,10 +224,27 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
     });
   }, []);
 
+  const updateBackdropBrightness = useCallback((value: number) => {
+    backdropBrightnessRef.current = value;
+    setBackdropBrightness(value);
+    drawFrameRef.current();
+  }, []);
+
+  const updateLinkContrast = useCallback((value: number) => {
+    linkContrastRef.current = value;
+    setLinkContrast(value);
+    drawFrameRef.current();
+  }, []);
+
   const resetTuning = useCallback(() => {
     const next = { ...DEFAULT_CRATE_TUNING };
     tuningRef.current = next;
     setTuning(next);
+    backdropBrightnessRef.current = DEFAULT_BACKDROP_BRIGHTNESS;
+    setBackdropBrightness(DEFAULT_BACKDROP_BRIGHTNESS);
+    linkContrastRef.current = DEFAULT_LINK_CONTRAST;
+    setLinkContrast(DEFAULT_LINK_CONTRAST);
+    drawFrameRef.current();
   }, []);
 
   useEffect(() => {
@@ -234,6 +282,12 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
             : spec.packaging === "boxset"
               ? "BOX"
               : null;
+        const spriteReq = {
+          releaseId: item.release_id,
+          discIdx: idx,
+          disc,
+          coverSrc: item.cover_image,
+        };
         all.push({
           id: `${item.release_id}-${idx}`,
           item,
@@ -241,6 +295,8 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
           discIdx: idx,
           bucket,
           badge: discBadge,
+          spriteKey: buildDiscSpriteKey(spriteReq),
+          fallbackKey: buildDiscFallbackKey(disc),
         });
       });
       const heroDisc = discs[bestIdx];
@@ -250,6 +306,12 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
           : discs.length >= 2
             ? `${discs.length}LP`
             : null;
+      const heroSpriteReq = {
+        releaseId: item.release_id,
+        discIdx: bestIdx,
+        disc: heroDisc,
+        coverSrc: item.cover_image,
+      };
       heroes.push({
         id: `${item.release_id}-${bestIdx}`,
         item,
@@ -257,6 +319,8 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
         discIdx: bestIdx,
         bucket: FINISH_TO_BUCKET[heroDisc.finish] ?? "Classic Black",
         badge: heroBadge,
+        spriteKey: buildDiscSpriteKey(heroSpriteReq),
+        fallbackKey: buildDiscFallbackKey(heroDisc),
       });
     }
     const sortEntries = (list: CrateDiscEntry[]) =>
@@ -582,6 +646,8 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
           discIdx: entry.discIdx,
           disc: entry.disc,
           coverSrc: entry.item.cover_image,
+          cacheKey: entry.spriteKey,
+          fallbackKey: entry.fallbackKey,
         },
         handleSpriteReady,
       );
@@ -614,23 +680,25 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
         ctx.stroke();
       } else if (options?.spotlight) {
         const isPrimary = options.spotlight === "primary";
+        const c = linkContrastRef.current;
+        const goldColor = c >= 1.2 ? "#f7cf7d" : "#f4c26b";
         // Triple crisp spotlight halo (zero blur)
         ctx.beginPath();
         ctx.arc(body.x, body.y, drawR + 3.1, 0, Math.PI * 2);
         ctx.strokeStyle = "#120f0c";
-        ctx.lineWidth = 3.6;
+        ctx.lineWidth = 3.0 * c;
         ctx.stroke();
 
         ctx.beginPath();
         ctx.arc(body.x, body.y, drawR + 1.8, 0, Math.PI * 2);
-        ctx.strokeStyle = "#f4c26b";
-        ctx.lineWidth = isPrimary ? 3.0 : 2.6;
+        ctx.strokeStyle = goldColor;
+        ctx.lineWidth = (isPrimary ? 2.5 : 2.1) * c;
         ctx.stroke();
 
         ctx.beginPath();
         ctx.arc(body.x, body.y, drawR + 0.4, 0, Math.PI * 2);
         ctx.strokeStyle = "#f2ece1";
-        ctx.lineWidth = isPrimary ? 1.4 : 1.1;
+        ctx.lineWidth = (isPrimary ? 1.2 : 1.0) * c;
         ctx.stroke();
       } else if (body.grabbed) {
         ctx.beginPath();
@@ -653,8 +721,9 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
     }
 
     // Spotlight dimming veil when an album is selected (dismissed via X -> 0 veil)
-    if (selectedBody !== null) {
-      ctx.fillStyle = "rgba(15, 12, 10, 0.36)";
+    const veilAlpha = Math.max(0, (100 - backdropBrightnessRef.current) / 100);
+    if (selectedBody !== null && veilAlpha > 0) {
+      ctx.fillStyle = `rgba(15, 12, 10, ${veilAlpha.toFixed(3)})`;
       ctx.fillRect(0, 0, width, height);
     }
 
@@ -671,6 +740,8 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
     }
 
     // Album Spotlight Overlay Pass on top of dimming veil
+    const c = linkContrastRef.current;
+    const goldColor = c >= 1.2 ? "#f7cf7d" : "#f4c26b";
     const anchorDots: Array<{ x: number; y: number }> = [];
     if (selectedBody && siblingBodies.length > 0) {
       const primDrawR = selectedBody.r * 1.12;
@@ -691,8 +762,8 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
 
           // Dark contrast casing line
           ctx.setLineDash([]);
-          ctx.strokeStyle = "rgba(15, 12, 10, 0.88)";
-          ctx.lineWidth = 5.5;
+          ctx.strokeStyle = `rgba(15, 12, 10, ${Math.min(0.96, 0.72 * c).toFixed(3)})`;
+          ctx.lineWidth = 4.2 * c;
           ctx.beginPath();
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);
@@ -700,8 +771,8 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
 
           // Luminous dashed brass-gold core line
           ctx.setLineDash([7, 4]);
-          ctx.strokeStyle = "#f4c26b";
-          ctx.lineWidth = 2.8;
+          ctx.strokeStyle = goldColor;
+          ctx.lineWidth = 2.2 * c;
           ctx.beginPath();
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);
@@ -740,10 +811,11 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
     }
 
     // Solid brass anchor dots capping constellation lines
+    const anchorDotR = 3.0 * Math.sqrt(c);
     for (const dot of anchorDots) {
       ctx.beginPath();
-      ctx.arc(dot.x, dot.y, 3.6, 0, Math.PI * 2);
-      ctx.fillStyle = "#f4c26b";
+      ctx.arc(dot.x, dot.y, anchorDotR, 0, Math.PI * 2);
+      ctx.fillStyle = goldColor;
       ctx.fill();
       ctx.strokeStyle = "#120f0c";
       ctx.lineWidth = 1.6;
@@ -795,12 +867,28 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
 
   drawFrameRef.current = drawFrame;
 
+  const stopRaf = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  const canAnimate = useCallback(
+    () => !isPausedRef.current && !isHiddenRef.current && isInViewRef.current,
+    [],
+  );
+
   const startLoop = useCallback(() => {
     sleepingRef.current = false;
-    if (rafRef.current !== null) return;
+    if (!canAnimate() || rafRef.current !== null) return;
     lastFrameMsRef.current = performance.now();
 
     const tick = (nowMs: number) => {
+      if (!canAnimate()) {
+        rafRef.current = null;
+        return;
+      }
       const dt = Math.min(0.0333, Math.max(0.001, (nowMs - lastFrameMsRef.current) / 1000));
       lastFrameMsRef.current = nowMs;
 
@@ -871,7 +959,7 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
     };
 
     rafRef.current = window.requestAnimationFrame(tick);
-  }, []);
+  }, [canAnimate]);
 
   startLoopRef.current = startLoop;
 
@@ -1000,14 +1088,61 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
     respawnCrate(visibleEntries, width, height, dropNonce + 1);
   }, [visibleEntries, dropNonce, respawnCrate]);
 
+  const resumeLoopIfNeeded = useCallback(() => {
+    if (!canAnimate()) {
+      stopRaf();
+      return;
+    }
+    const needsMotion =
+      !sleepingRef.current ||
+      zeroGRef.current ||
+      ripplesRef.current.length > 0 ||
+      bodiesRef.current.some((b) => !b.spawned);
+    if (needsMotion) {
+      startLoopRef.current();
+    }
+  }, [canAnimate, stopRaf]);
+
   useEffect(() => {
-    return () => {
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
+    isPausedRef.current = paused;
+    resumeLoopIfNeeded();
+  }, [paused, resumeLoopIfNeeded]);
+
+  useEffect(() => {
+    cancelDiscSpriteCacheCleanup();
+    const canvas = canvasRef.current;
+    const container = containerRef.current;
+
+    const onVisibilityChange = () => {
+      isHiddenRef.current = document.hidden;
+      resumeLoopIfNeeded();
     };
-  }, []);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    const io =
+      container && typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver((entries) => {
+            const entry = entries[0];
+            if (!entry) return;
+            isInViewRef.current = entry.isIntersecting;
+            resumeLoopIfNeeded();
+          })
+        : null;
+    if (io && container) {
+      io.observe(container);
+    }
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      io?.disconnect();
+      stopRaf();
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      scheduleDiscSpriteCacheCleanup();
+    };
+  }, [resumeLoopIfNeeded, stopRaf]);
 
   // Device orientation tilt gravity
   useEffect(() => {
@@ -1379,71 +1514,111 @@ export function PhysicsPressingCrate({ items, onOpenRelease }: PhysicsPressingCr
         </div>
       </div>
 
-      {/* Live Physics Tuning Sliders */}
+      {/* Live Physics & Highlight Tuning Sliders */}
       {showTuning && (
         <div
           aria-label="Pressing Crate physics tuning"
           className="rounded-[2px] border border-ink/[0.12] bg-[#16120e] px-3 py-2.5"
         >
-          <div className="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-center">
-            <label className="min-w-0 space-y-1">
-              <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
-                <span className="truncate text-muted">Explosion Power</span>
-                <span className="shrink-0 text-accent tabular-nums">
-                  {tuning.explosionPower.toFixed(1)}×
-                </span>
-              </div>
-              <input
-                type="range"
-                aria-label="Explosion Power"
-                min={0.3}
-                max={4.0}
-                step={0.1}
-                value={tuning.explosionPower}
-                onChange={(e) => updateTuning("explosionPower", Number(e.target.value))}
-                className="h-1.5 w-full cursor-pointer accent-[#d6a054]"
-              />
-            </label>
+          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:gap-4">
+            <div className="grid flex-1 grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3 lg:grid-cols-5">
+              <label className="min-w-0 space-y-1">
+                <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
+                  <span className="truncate text-muted">Explosion Power</span>
+                  <span className="shrink-0 text-accent tabular-nums">
+                    {tuning.explosionPower.toFixed(1)}×
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Explosion Power"
+                  min={0.3}
+                  max={4.0}
+                  step={0.1}
+                  value={tuning.explosionPower}
+                  onChange={(e) => updateTuning("explosionPower", Number(e.target.value))}
+                  className="h-1.5 w-full cursor-pointer accent-[#d6a054]"
+                />
+              </label>
 
-            <label className="min-w-0 space-y-1">
-              <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
-                <span className="truncate text-muted">Fling Threshold</span>
-                <span className="shrink-0 text-accent tabular-nums">
-                  {Math.round(tuning.throwThreshold)} px/s
-                </span>
-              </div>
-              <input
-                type="range"
-                aria-label="Fling Threshold"
-                min={250}
-                max={1000}
-                step={25}
-                value={tuning.throwThreshold}
-                onChange={(e) => updateTuning("throwThreshold", Number(e.target.value))}
-                className="h-1.5 w-full cursor-pointer accent-[#d6a054]"
-              />
-            </label>
+              <label className="min-w-0 space-y-1">
+                <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
+                  <span className="truncate text-muted">Fling Threshold</span>
+                  <span className="shrink-0 text-accent tabular-nums">
+                    {Math.round(tuning.throwThreshold)} px/s
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Fling Threshold"
+                  min={250}
+                  max={1000}
+                  step={25}
+                  value={tuning.throwThreshold}
+                  onChange={(e) => updateTuning("throwThreshold", Number(e.target.value))}
+                  className="h-1.5 w-full cursor-pointer accent-[#d6a054]"
+                />
+              </label>
 
-            <label className="min-w-0 space-y-1">
-              <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
-                <span className="truncate text-muted">Bounciness</span>
-                <span className="shrink-0 text-accent tabular-nums">
-                  {tuning.bounciness.toFixed(2)}
-                </span>
-              </div>
-              <input
-                type="range"
-                aria-label="Bounciness"
-                min={0.15}
-                max={0.85}
-                step={0.05}
-                value={tuning.bounciness}
-                onChange={(e) => updateTuning("bounciness", Number(e.target.value))}
-                className="h-1.5 w-full cursor-pointer accent-[#d6a054]"
-              />
-            </label>
+              <label className="min-w-0 space-y-1">
+                <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
+                  <span className="truncate text-muted">Bounciness</span>
+                  <span className="shrink-0 text-accent tabular-nums">
+                    {tuning.bounciness.toFixed(2)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Bounciness"
+                  min={0.15}
+                  max={0.85}
+                  step={0.05}
+                  value={tuning.bounciness}
+                  onChange={(e) => updateTuning("bounciness", Number(e.target.value))}
+                  className="h-1.5 w-full cursor-pointer accent-[#d6a054]"
+                />
+              </label>
 
-            <div className="flex justify-end sm:col-span-3 lg:col-span-1">
+              <label className="min-w-0 space-y-1">
+                <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
+                  <span className="truncate text-muted">Backdrop Brightness</span>
+                  <span className="shrink-0 text-accent tabular-nums">
+                    {Math.round(backdropBrightness)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Backdrop Brightness"
+                  min={45}
+                  max={100}
+                  step={5}
+                  value={backdropBrightness}
+                  onChange={(e) => updateBackdropBrightness(Number(e.target.value))}
+                  className="h-1.5 w-full cursor-pointer accent-[#d6a054]"
+                />
+              </label>
+
+              <label className="min-w-0 space-y-1">
+                <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.05em]">
+                  <span className="truncate text-muted">Link Contrast</span>
+                  <span className="shrink-0 text-accent tabular-nums">
+                    {linkContrast.toFixed(1)}×
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Link Contrast"
+                  min={0.5}
+                  max={2.0}
+                  step={0.1}
+                  value={linkContrast}
+                  onChange={(e) => updateLinkContrast(Number(e.target.value))}
+                  className="h-1.5 w-full cursor-pointer accent-[#d6a054]"
+                />
+              </label>
+            </div>
+
+            <div className="flex shrink-0 justify-end">
               <button
                 type="button"
                 onClick={resetTuning}

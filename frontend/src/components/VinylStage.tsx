@@ -2,6 +2,7 @@ import { ArrowRight } from "lucide-react";
 import {
   type CSSProperties,
   forwardRef,
+  memo,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
   useCallback,
@@ -288,7 +289,7 @@ function measureLiveScale(stageEl: HTMLElement | null, fallback: number): number
   return w > 0 ? w / stageEl.offsetWidth : fallback || 1;
 }
 
-export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function VinylStage(
+export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(function VinylStage(
   {
     releaseId,
     title,
@@ -2440,4 +2441,4 @@ export const VinylStage = forwardRef<VinylStageHandle, VinylStageProps>(function
         )}
     </div>
   );
-});
+}));

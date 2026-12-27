@@ -1,6 +1,7 @@
 import { ArrowRight, Palette } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CoverArt } from "./CoverArt";
+import { withCoverWidth } from "../lib/coverUrl";
 import { extractCleanArtists } from "../lib/format";
 import type { CoverPaletteInfo, CoverPaletteMap, ReleaseSummary } from "../types";
 
@@ -493,6 +494,103 @@ export function ColorSpectrumLab({
     [activeWheelCells, activeId],
   );
 
+  const prismMonoPaths = useMemo(
+    () =>
+      prismMonoCells.map((cell) => {
+        const relId = cell.entry.item.release_id;
+        return (
+          <path
+            key={`pmono-${relId}`}
+            d={cell.wedgePath}
+            fill={cell.wheelHex}
+            stroke={cell.wheelHex}
+            strokeWidth={0.55}
+            strokeLinejoin="round"
+          />
+        );
+      }),
+    [prismMonoCells],
+  );
+
+  const prismMainPaths = useMemo(
+    () =>
+      prismMainCells.map((cell) => {
+        const relId = cell.entry.item.release_id;
+        return (
+          <path
+            key={`pmain-${relId}`}
+            d={cell.wedgePath}
+            fill={cell.wheelHex}
+            stroke={cell.wheelHex}
+            strokeWidth={0.55}
+            strokeLinejoin="round"
+          />
+        );
+      }),
+    [prismMainCells],
+  );
+
+  const coverClipPaths = useMemo(
+    () =>
+      coverWheelCells.map((cell) => (
+        <clipPath
+          key={`wclip-${cell.entry.item.release_id}`}
+          id={`wclip-${cell.entry.item.release_id}`}
+        >
+          <circle cx={cell.cx} cy={cell.cy} r={cell.tileR} />
+        </clipPath>
+      )),
+    [coverWheelCells],
+  );
+
+  const coverStaticTiles = useMemo(
+    () =>
+      coverWheelCells.map((cell) => {
+        const relId = cell.entry.item.release_id;
+        const coverUrl = cell.entry.item.cover_image;
+        const thumbUrl = coverUrl ? withCoverWidth(coverUrl, 160) : null;
+        const canShowCover = Boolean(coverUrl && thumbUrl && !failedImages.has(coverUrl));
+        return (
+          <g key={`wcell-${relId}`}>
+            <circle
+              cx={cell.cx}
+              cy={cell.cy}
+              r={cell.tileR}
+              fill={cell.entry.swatchHex}
+              stroke="#15120f"
+              strokeWidth={1.2}
+            />
+            {canShowCover && coverUrl && thumbUrl ? (
+              <image
+                href={thumbUrl}
+                x={cell.cx - cell.tileR}
+                y={cell.cy - cell.tileR}
+                width={cell.tileR * 2}
+                height={cell.tileR * 2}
+                preserveAspectRatio="xMidYMid slice"
+                clipPath={`url(#wclip-${relId})`}
+                onError={() => markImageFailed(coverUrl)}
+              />
+            ) : (
+              <text
+                x={cell.cx}
+                y={cell.cy}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fill="#f2ece1"
+                fillOpacity={0.9}
+                fontSize={Math.max(6.5, cell.tileR * 0.68)}
+                fontFamily="monospace"
+              >
+                {cell.entry.monogram}
+              </text>
+            )}
+          </g>
+        );
+      }),
+    [coverWheelCells, failedImages, markImageFailed],
+  );
+
   const clientToSvgPoint = useCallback(
     (clientX: number, clientY: number): { x: number; y: number } | null => {
       const svg = svgRef.current;
@@ -788,15 +886,7 @@ export function ColorSpectrumLab({
                     r={(faceMode === "color" ? PRISM_HUB_R : WHEEL_HUB_R) - 3}
                   />
                 </clipPath>
-                {faceMode === "cover" &&
-                  coverWheelCells.map((cell) => (
-                    <clipPath
-                      key={`wclip-${cell.entry.item.release_id}`}
-                      id={`wclip-${cell.entry.item.release_id}`}
-                    >
-                      <circle cx={cell.cx} cy={cell.cy} r={cell.tileR} />
-                    </clipPath>
-                  ))}
+                {faceMode === "cover" && coverClipPaths}
               </defs>
 
               {/* Ambient dial plate (non-interactive so outer corners always scroll) */}
@@ -839,21 +929,7 @@ export function ColorSpectrumLab({
               {faceMode === "color" ? (
                 <>
                   {/* Inner Monochrome Ring (r = 70 -> 101) */}
-                  <g>
-                    {prismMonoCells.map((cell) => {
-                      const relId = cell.entry.item.release_id;
-                      return (
-                        <path
-                          key={`pmono-${relId}`}
-                          d={cell.wedgePath}
-                          fill={cell.wheelHex}
-                          stroke={cell.wheelHex}
-                          strokeWidth={0.55}
-                          strokeLinejoin="round"
-                        />
-                      );
-                    })}
-                  </g>
+                  <g>{prismMonoPaths}</g>
 
                   {/* Run-Out Groove Separator (r = 101 -> 107) */}
                   <circle
@@ -876,21 +952,7 @@ export function ColorSpectrumLab({
                   />
 
                   {/* Single Bold Chromatic Main Ring (r = 107 -> 260) */}
-                  <g>
-                    {prismMainCells.map((cell) => {
-                      const relId = cell.entry.item.release_id;
-                      return (
-                        <path
-                          key={`pmain-${relId}`}
-                          d={cell.wedgePath}
-                          fill={cell.wheelHex}
-                          stroke={cell.wheelHex}
-                          strokeWidth={0.55}
-                          strokeLinejoin="round"
-                        />
-                      );
-                    })}
-                  </g>
+                  <g>{prismMainPaths}</g>
 
                   {/* Vinyl Micro-Groove & Specular Sheen Overlay (zero blur) */}
                   <g pointerEvents="none">
@@ -938,52 +1000,9 @@ export function ColorSpectrumLab({
                   />
                 </>
               ) : (
-                coverWheelCells.map((cell) => {
-                  const relId = cell.entry.item.release_id;
-                  if (relId === activeId) return null;
-                  const coverUrl = cell.entry.item.cover_image;
-                  const canShowCover = coverUrl && !failedImages.has(coverUrl);
-                  return (
-                    <g
-                      key={`wcell-${relId}`}
-                      style={{ opacity: nonActiveOpacity, transition: "opacity 140ms ease" }}
-                    >
-                      <circle
-                        cx={cell.cx}
-                        cy={cell.cy}
-                        r={cell.tileR}
-                        fill={cell.entry.swatchHex}
-                        stroke="#15120f"
-                        strokeWidth={1.2}
-                      />
-                      {canShowCover ? (
-                        <image
-                          href={coverUrl}
-                          x={cell.cx - cell.tileR}
-                          y={cell.cy - cell.tileR}
-                          width={cell.tileR * 2}
-                          height={cell.tileR * 2}
-                          preserveAspectRatio="xMidYMid slice"
-                          clipPath={`url(#wclip-${relId})`}
-                          onError={() => markImageFailed(coverUrl)}
-                        />
-                      ) : (
-                        <text
-                          x={cell.cx}
-                          y={cell.cy}
-                          textAnchor="middle"
-                          dominantBaseline="central"
-                          fill="#f2ece1"
-                          fillOpacity={0.9}
-                          fontSize={Math.max(6.5, cell.tileR * 0.68)}
-                          fontFamily="monospace"
-                        >
-                          {cell.entry.monogram}
-                        </text>
-                      )}
-                    </g>
-                  );
-                })
+                <g style={{ opacity: nonActiveOpacity, transition: "opacity 140ms ease" }}>
+                  {coverStaticTiles}
+                </g>
               )}
 
               {/* Center Hub live cover medallion */}
@@ -1134,7 +1153,7 @@ export function ColorSpectrumLab({
                     {activeWheelCell.entry.item.cover_image &&
                     !failedImages.has(activeWheelCell.entry.item.cover_image) ? (
                       <image
-                        href={activeWheelCell.entry.item.cover_image}
+                        href={withCoverWidth(activeWheelCell.entry.item.cover_image, 160) ?? activeWheelCell.entry.item.cover_image}
                         x={activeWheelCell.cx - activeWheelCell.tileR}
                         y={activeWheelCell.cy - activeWheelCell.tileR}
                         width={activeWheelCell.tileR * 2}

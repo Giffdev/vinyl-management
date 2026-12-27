@@ -5,8 +5,17 @@ import * as discPhysics from "../lib/discPhysics";
 import * as useAnimatedMount from "../lib/useAnimatedMount";
 import type { ReleaseSummary } from "../types";
 
+const cancelCleanupSpy = vi.fn();
+const scheduleCleanupSpy = vi.fn();
+
 vi.mock("../lib/discSpriteCache", () => ({
   getDiscSprite: () => null,
+  buildDiscSpriteKey: (req: { releaseId: number; discIdx: number }) =>
+    `${req.releaseId}-${req.discIdx}`,
+  buildDiscFallbackKey: (disc: { finish: string; base: string }) =>
+    `${disc.finish}|${disc.base}`,
+  cancelDiscSpriteCacheCleanup: (...args: unknown[]) => cancelCleanupSpy(...args),
+  scheduleDiscSpriteCacheCleanup: (...args: unknown[]) => scheduleCleanupSpy(...args),
 }));
 
 function makeRelease(
@@ -151,7 +160,7 @@ describe("PhysicsPressingCrate", () => {
     expect(screen.getByText(/Tap any disc to inspect/i)).toBeInTheDocument();
   });
 
-  it("starts with tuning drawer collapsed, opens on Tune click with 3 throw sliders, updates without respawning, resets, and collapses", () => {
+  it("starts with tuning drawer collapsed, opens on Tune click with 5 sliders, updates without respawning, resets, and collapses", () => {
     vi.spyOn(useAnimatedMount, "prefersReducedMotion").mockReturnValue(true);
     const spawnSpy = vi.spyOn(discPhysics, "spawnBodiesForCrate");
     const items = [
@@ -172,28 +181,68 @@ describe("PhysicsPressingCrate", () => {
     const explosionSlider = screen.getByRole("slider", { name: "Explosion Power" });
     const thresholdSlider = screen.getByRole("slider", { name: "Fling Threshold" });
     const bounceSlider = screen.getByRole("slider", { name: "Bounciness" });
+    const brightnessSlider = screen.getByRole("slider", { name: "Backdrop Brightness" });
+    const linkContrastSlider = screen.getByRole("slider", { name: "Link Contrast" });
 
-    expect(screen.getAllByRole("slider")).toHaveLength(3);
+    expect(screen.getAllByRole("slider")).toHaveLength(5);
     expect(explosionSlider).toHaveValue("3");
     expect(thresholdSlider).toHaveValue("500");
     expect(bounceSlider).toHaveValue("0.7");
+    expect(brightnessSlider).toHaveValue("82");
+    expect(linkContrastSlider).toHaveValue("1.2");
 
     fireEvent.change(explosionSlider, { target: { value: "3.6" } });
     fireEvent.change(thresholdSlider, { target: { value: "725" } });
     fireEvent.change(bounceSlider, { target: { value: "0.75" } });
+    fireEvent.change(brightnessSlider, { target: { value: "100" } });
+    fireEvent.change(linkContrastSlider, { target: { value: "1.8" } });
 
     expect(screen.getByText("3.6×")).toBeInTheDocument();
     expect(screen.getByText("725 px/s")).toBeInTheDocument();
     expect(screen.getByText("0.75")).toBeInTheDocument();
+    expect(screen.getByText("100%")).toBeInTheDocument();
+    expect(screen.getByText("1.8×")).toBeInTheDocument();
     expect(spawnSpy.mock.calls.length).toBe(initialCalls);
 
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
     expect(explosionSlider).toHaveValue("3");
     expect(thresholdSlider).toHaveValue("500");
     expect(bounceSlider).toHaveValue("0.7");
+    expect(brightnessSlider).toHaveValue("82");
+    expect(linkContrastSlider).toHaveValue("1.2");
+    expect(screen.getByText("82%")).toBeInTheDocument();
+    expect(screen.getByText("1.2×")).toBeInTheDocument();
 
     fireEvent.click(tuneBtn);
     expect(tuneBtn).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByRole("slider", { name: "Explosion Power" })).not.toBeInTheDocument();
+  });
+
+  it("cancels sprite cleanup on mount, schedules cleanup and zeroes canvas on unmount, and respects paused prop", () => {
+    cancelCleanupSpy.mockClear();
+    scheduleCleanupSpy.mockClear();
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(42);
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    const items = [makeRelease(1, "Crimson Tide", "Red Splatter")];
+
+    const { container, unmount, rerender } = render(
+      <PhysicsPressingCrate items={items} onOpenRelease={vi.fn()} paused />,
+    );
+
+    expect(cancelCleanupSpy).toHaveBeenCalledTimes(1);
+    expect(rafSpy).not.toHaveBeenCalled();
+
+    rerender(<PhysicsPressingCrate items={items} onOpenRelease={vi.fn()} paused={false} />);
+    expect(rafSpy).toHaveBeenCalled();
+
+    const canvas = container.querySelector("canvas")!;
+    canvas.width = 400;
+    canvas.height = 300;
+    unmount();
+
+    expect(cancelRafSpy).toHaveBeenCalled();
+    expect(canvas.width).toBe(0);
+    expect(canvas.height).toBe(0);
+    expect(scheduleCleanupSpy).toHaveBeenCalledTimes(1);
   });
 });

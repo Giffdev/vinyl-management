@@ -25,6 +25,7 @@ interface ReleaseCardProps {
   hideSeriesBadge?: boolean;
   disabled?: boolean;
   eager?: boolean;
+  formatCoverSrc?: (url: string | null) => string | null;
 }
 
 export const ReleaseCard = memo(function ReleaseCard({
@@ -33,6 +34,7 @@ export const ReleaseCard = memo(function ReleaseCard({
   onPrepareTransition,
   disabled = false,
   eager = false,
+  formatCoverSrc,
 }: ReleaseCardProps) {
   const handleClick = (e: MouseEvent<HTMLButtonElement>) => {
     if (disabled) return;
@@ -40,6 +42,8 @@ export const ReleaseCard = memo(function ReleaseCard({
   };
 
   const vinylSize = inferVinylSize(item.formats);
+  const rawCoverSrc = item.cover_image || item.thumb;
+  const coverSrc = formatCoverSrc ? formatCoverSrc(rawCoverSrc) : rawCoverSrc;
 
   return (
     <button
@@ -61,7 +65,7 @@ export const ReleaseCard = memo(function ReleaseCard({
         <div className="sleeve-art-clip">
           <div data-transition-cover-media className="h-full w-full">
             <CoverArt
-              src={item.cover_image || item.thumb}
+              src={coverSrc}
               title={item.title}
               eager={eager}
               className="h-full w-full"

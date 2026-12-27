@@ -342,7 +342,10 @@ export function PreviewCurationPanel({
   useEffect(() => {
     if (!aiAssist?.running) return;
     let active = true;
-    const intervalId = window.setInterval(async () => {
+    let inFlight = false;
+    const poll = async () => {
+      if (!active || inFlight || document.hidden) return;
+      inFlight = true;
       try {
         const next = await api.getPreviewAIAssistStatus();
         if (!active) return;
@@ -366,11 +369,21 @@ export function PreviewCurationPanel({
         }
       } catch {
         // Keep polling on transient error
+      } finally {
+        inFlight = false;
       }
+    };
+    const intervalId = window.setInterval(() => {
+      void poll();
     }, 1500);
+    const onVisibility = () => {
+      if (!document.hidden) void poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       active = false;
       window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [aiAssist?.running, selectedRelease?.release_id]); // eslint-disable-line react-hooks/exhaustive-deps
 

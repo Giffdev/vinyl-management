@@ -16,6 +16,7 @@ import {
   formatPreviewTime,
   type NowPlayingMeta,
   type TrackPreviewState,
+  usePreviewPlaybackTime,
 } from "../lib/useTrackPreviewAudio";
 import type { DiscFace } from "../lib/vinylPressing";
 import { VinylDiscSvg } from "./VinylDiscSvg";
@@ -85,6 +86,49 @@ function pickPuckCorner(centerX: number, centerY: number, vx: number, vy: number
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function PuckTimeLabel({ preview }: { preview: TrackPreviewState }) {
+  const { currentTime, duration } = usePreviewPlaybackTime(preview);
+  return (
+    <span className="shrink-0">
+      {formatPreviewTime(currentTime)} / {formatPreviewTime(duration)}
+    </span>
+  );
+}
+
+function PuckLinearProgress({ preview }: { preview: TrackPreviewState }) {
+  const { progress } = usePreviewPlaybackTime(preview);
+  const clamped = Math.min(1, Math.max(0, Number.isFinite(progress) ? progress : 0));
+  return (
+    <div
+      data-testid="floating-puck-linear-progress"
+      className="h-full rounded-full transition-[width] duration-150 ease-linear"
+      style={{
+        width: `${Math.round(clamped * 100)}%`,
+        backgroundColor: "var(--puck-accent)",
+      }}
+    />
+  );
+}
+
+function PuckProgressRing({ preview }: { preview: TrackPreviewState }) {
+  const { progress } = usePreviewPlaybackTime(preview);
+  const clamped = Math.min(1, Math.max(0, Number.isFinite(progress) ? progress : 0));
+  return (
+    <circle
+      cx="28"
+      cy="28"
+      r={RING_RADIUS}
+      stroke="var(--puck-accent)"
+      strokeWidth="2"
+      strokeLinecap="round"
+      fill="none"
+      strokeDasharray={CIRCUMFERENCE}
+      strokeDashoffset={CIRCUMFERENCE * (1 - clamped)}
+      data-puck-progress=""
+    />
+  );
 }
 
 export interface FloatingVinylPuckProps {
@@ -632,10 +676,6 @@ export function FloatingVinylPuck({
     activeMeta.discCount > 1
       ? `LP ${activeMeta.discIdx + 1} · ${activeMeta.sideLabel}`
       : activeMeta.sideLabel || activeMeta.releaseTitle;
-  const clampedProgress = Math.min(
-    1,
-    Math.max(0, Number.isFinite(preview.progress) ? preview.progress : 0),
-  );
   const animClass = exiting ? "floating-puck-slide-out" : "floating-puck-pop-in";
   const resolvedJumpLabel = jumpLabel || "Open playing album";
   const trayTabIndex = expanded ? 0 : -1;
@@ -689,19 +729,10 @@ export function FloatingVinylPuck({
                   <span className="truncate" data-testid="floating-puck-meta-label">
                     {metaLabel}
                   </span>
-                  <span className="shrink-0">
-                    {formatPreviewTime(preview.currentTime)} / {formatPreviewTime(preview.duration)}
-                  </span>
+                  <PuckTimeLabel preview={preview} />
                 </div>
                 <div className="mt-1 h-[2px] w-full overflow-hidden rounded-full bg-[rgba(246,241,232,0.12)]">
-                  <div
-                    data-testid="floating-puck-linear-progress"
-                    className="h-full rounded-full transition-[width] duration-150 ease-linear"
-                    style={{
-                      width: `${Math.round(clampedProgress * 100)}%`,
-                      backgroundColor: "var(--puck-accent)",
-                    }}
-                  />
+                  <PuckLinearProgress preview={preview} />
                 </div>
               </div>
 
@@ -835,18 +866,7 @@ export function FloatingVinylPuck({
               strokeWidth="2"
               fill="none"
             />
-            <circle
-              cx="28"
-              cy="28"
-              r={RING_RADIUS}
-              stroke="var(--puck-accent)"
-              strokeWidth="2"
-              strokeLinecap="round"
-              fill="none"
-              strokeDasharray={CIRCUMFERENCE}
-              strokeDashoffset={CIRCUMFERENCE * (1 - clampedProgress)}
-              data-puck-progress=""
-            />
+            <PuckProgressRing preview={preview} />
           </svg>
 
           <span

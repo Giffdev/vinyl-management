@@ -6,15 +6,18 @@ import binascii
 import difflib
 import ipaddress
 import logging
+import os
 import re
 import socket
 import struct
+import threading
 import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import httpx
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.db import VinylStore
 from app.services.discogs_client import DiscogsClient, DiscogsError
@@ -23,6 +26,7 @@ from app.services.palette import extract_cover_palette
 logger = logging.getLogger(__name__)
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
+ALLOWED_THUMB_WIDTHS: frozenset[int] = frozenset({160, 512})
 
 _VINYL_EXCLUSIVE_TITLE_KEYWORDS = (
     "box set",
@@ -884,6 +888,13 @@ class CoverService:
                 existing.unlink()
             except OSError:
                 pass
+        thumbs_dir = self.covers_dir / "thumbs"
+        if thumbs_dir.is_dir():
+            for existing in thumbs_dir.glob(f"rel_{release_id}_*"):
+                try:
+                    existing.unlink()
+                except OSError:
+                    pass
 
     async def _download_and_inspect(
         self, url: str
@@ -1057,7 +1068,69 @@ class CoverService:
         self.store.upsert_cover_palette(release_id, source_key=cover_url, **palette)
         return palette
 
-    def get_cached_image_path(self, release_id: int) -> tuple[Path, str] | None:
+    def _get_or_create_thumbnail(
+        self,
+        orig_path: Path,
+        orig_content_type: str,
+        width: int,
+    ) -> tuple[Path, str]:
+        thumbs_dir = self.covers_dir / "thumbs"
+        for ext, ct in (("jpg", "image/jpeg"), ("png", "image/png")):
+            candidate = thumbs_dir / f"{orig_path.stem}_w{width}.{ext}"
+            if candidate.is_file():
+                return candidate, ct
+
+        try:
+            with Image.open(orig_path) as raw_img:
+                orig_w, orig_h = raw_img.size
+                if max(orig_w, orig_h) <= width:
+                    return orig_path, orig_content_type
+
+                img = ImageOps.exif_transpose(raw_img)
+                has_alpha = img.mode in {"RGBA", "LA", "PA"} or (
+                    img.mode == "P" and "transparency" in img.info
+                )
+                if has_alpha:
+                    if img.mode not in {"RGBA", "LA"}:
+                        img = img.convert("RGBA")
+                    ext, content_type = "png", "image/png"
+                else:
+                    if img.mode != "RGB":
+                        img = img.convert("RGB")
+                    ext, content_type = "jpg", "image/jpeg"
+
+                img.thumbnail((width, width), Image.Resampling.LANCZOS)
+                thumbs_dir.mkdir(parents=True, exist_ok=True)
+                dest = thumbs_dir / f"{orig_path.stem}_w{width}.{ext}"
+                tmp = thumbs_dir / f".{dest.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+                try:
+                    if ext == "png":
+                        img.save(tmp, format="PNG", optimize=True)
+                    else:
+                        img.save(tmp, format="JPEG", quality=88, optimize=True)
+                    os.replace(tmp, dest)
+                except Exception:
+                    try:
+                        tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    raise
+                return dest, content_type
+        except (UnidentifiedImageError, OSError, ValueError):
+            logger.debug(
+                "Thumbnail generation failed for %s; serving original",
+                orig_path,
+                exc_info=True,
+            )
+            return orig_path, orig_content_type
+
+    def get_cached_image_path(
+        self,
+        release_id: int,
+        width: int | None = None,
+    ) -> tuple[Path, str] | None:
+        if width is not None and width not in ALLOWED_THUMB_WIDTHS:
+            raise ValueError("Unsupported width; allowed: 160, 512")
         override = self.store.get_cover_override(release_id)
         if not override or not override.get("local_filename"):
             return None
@@ -1072,4 +1145,6 @@ class CoverService:
         if not path.is_file():
             return None
         content_type = str(override.get("content_type") or "image/jpeg")
-        return path, content_type
+        if width is None:
+            return path, content_type
+        return self._get_or_create_thumbnail(path, content_type, width)

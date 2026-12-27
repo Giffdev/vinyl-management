@@ -631,3 +631,159 @@ def test_cover_upload_route_and_validation(tmp_path: Path):
         assert img_jpg.status_code == 200
         assert img_jpg.headers["content-type"] == "image/jpeg"
         assert img_jpg.content == jpeg_bytes
+
+
+def _make_real_rgba_png_bytes(width: int = 900, height: int = 700) -> bytes:
+    buf = io.BytesIO()
+    img = Image.new("RGBA", (width, height), color=(180, 72, 92, 190))
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_cover_thumbnails_resize_cache_reject_invalid_no_upscale_and_invalidate(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    store.upsert_releases_bulk(
+        [
+            {
+                "instance_id": 1,
+                "release_id": 700,
+                "folder_id": 1,
+                "date_added": "2026-09-01T00:00:00Z",
+                "rating": 5,
+                "title": "Thumb Test LP",
+                "artists": ["Band"],
+                "year": 2025,
+                "genres": ["Rock"],
+                "styles": [],
+                "labels": [],
+                "formats": [{"name": "Vinyl", "qty": "1", "descriptions": ["LP"]}],
+                "cover_image": "https://i.discogs.com/r/h:1000/w:1000/orig.jpeg",
+                "thumb": "https://i.discogs.com/r/h:150/w:150/orig.jpeg",
+                "master_id": None,
+                "tracklist": [],
+                "identifiers": [],
+                "community": {"have": 1, "want": 1, "rating": 5.0},
+                "videos": [],
+                "notes": [],
+                "media_condition": None,
+                "sleeve_condition": None,
+                "notes_text": None,
+                "lowest_price": 40.0,
+                "num_for_sale": 1,
+                "price_updated_at": None,
+                "details_fetched_at": None,
+                "synced_at": None,
+            }
+        ],
+        delete_missing=True,
+    )
+    discogs_client = DiscogsClient("mock-token", base_url="https://api.discogs.test")
+    settings = Settings(
+        data_dir=tmp_path,
+        db_path=tmp_path / "vinyl.db",
+        static_dir=tmp_path / "nonexistent",
+        discogs_token="mock-token",
+        discogs_username="tester",
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+    app = create_app(settings, store=store, discogs_client=discogs_client)
+    covers_dir = tmp_path / "covers"
+    thumbs_dir = covers_dir / "thumbs"
+    app.state.cover_service = CoverService(
+        store,
+        discogs_client,
+        covers_dir=covers_dir,
+        itunes_min_interval=0.0,
+        check_dns=False,
+    )
+
+    large_jpg = _make_real_image_bytes("JPEG", 1000, 800)
+    large_jpg_url = f"data:image/jpeg;base64,{base64.b64encode(large_jpg).decode()}"
+    rgba_png = _make_real_rgba_png_bytes(900, 700)
+    rgba_png_url = f"data:image/png;base64,{base64.b64encode(rgba_png).decode()}"
+    small_png = _make_real_image_bytes("PNG", 120, 100)
+    small_png_url = f"data:image/png;base64,{base64.b64encode(small_png).decode()}"
+
+    with TestClient(app) as client:
+        # Unsupported width rejected with 400
+        bad_w = client.get("/api/covers/700/image?w=999")
+        assert bad_w.status_code == 400
+        assert "160" in bad_w.json()["detail"] and "512" in bad_w.json()["detail"]
+
+        # Upload large JPEG and request ?w=512 and ?w=160
+        up_jpg = client.post(
+            "/api/covers/700/upload",
+            json={"image_data_url": large_jpg_url, "filename": "large.jpg"},
+        )
+        assert up_jpg.status_code == 200
+        base_url = up_jpg.json()["cover_image"]
+
+        r512 = client.get(f"{base_url}&w=512")
+        assert r512.status_code == 200
+        assert r512.headers["content-type"] == "image/jpeg"
+        assert "immutable" in r512.headers["cache-control"]
+        with Image.open(io.BytesIO(r512.content)) as im512:
+            assert im512.size == (512, 410)
+        thumb_512 = thumbs_dir / "rel_700_w512.jpg"
+        assert thumb_512.is_file()
+        mtime_512 = thumb_512.stat().st_mtime_ns
+
+        # Repeat request serves cached thumbnail directly
+        r512_again = client.get(f"{base_url}&w=512")
+        assert r512_again.status_code == 200
+        assert thumb_512.stat().st_mtime_ns == mtime_512
+
+        r160 = client.get(f"{base_url}&w=160")
+        assert r160.status_code == 200
+        assert r160.headers["content-type"] == "image/jpeg"
+        with Image.open(io.BytesIO(r160.content)) as im160:
+            assert im160.size == (160, 128)
+        assert (thumbs_dir / "rel_700_w160.jpg").is_file()
+
+        # Replace with RGBA PNG -> invalidates stale JPEG thumbs & preserves alpha as PNG
+        up_rgba = client.post(
+            "/api/covers/700/upload",
+            json={"image_data_url": rgba_png_url, "filename": "alpha.png"},
+        )
+        assert up_rgba.status_code == 200
+        assert list(thumbs_dir.glob("rel_700_*")) == []
+        rgba_url = up_rgba.json()["cover_image"]
+
+        r_alpha = client.get(f"{rgba_url}&w=160")
+        assert r_alpha.status_code == 200
+        assert r_alpha.headers["content-type"] == "image/png"
+        with Image.open(io.BytesIO(r_alpha.content)) as im_alpha:
+            assert im_alpha.mode == "RGBA"
+            assert im_alpha.size == (160, 124)
+            assert im_alpha.getpixel((0, 0))[3] == 190
+        assert (thumbs_dir / "rel_700_w160.png").is_file()
+
+        # Replace with small PNG -> invalidates old thumbs and does NOT upscale
+        up_small = client.post(
+            "/api/covers/700/upload",
+            json={"image_data_url": small_png_url, "filename": "small.png"},
+        )
+        assert up_small.status_code == 200
+        assert list(thumbs_dir.glob("rel_700_*")) == []
+        small_url = up_small.json()["cover_image"]
+        for width in (160, 512):
+            r_small = client.get(f"{small_url}&w={width}")
+            assert r_small.status_code == 200
+            assert r_small.content == small_png
+            assert list(thumbs_dir.glob("rel_700_*")) == []
+
+        # Re-upload large JPEG, generate thumb, then revert via DELETE -> removes thumbs too
+        up_jpg2 = client.post(
+            "/api/covers/700/upload",
+            json={"image_data_url": large_jpg_url, "filename": "large2.jpg"},
+        )
+        assert up_jpg2.status_code == 200
+        assert client.get(f"{up_jpg2.json()['cover_image']}&w=160").status_code == 200
+        assert (thumbs_dir / "rel_700_w160.jpg").is_file()
+
+        del_res = client.delete("/api/covers/700")
+        assert del_res.status_code == 200
+        assert list(covers_dir.glob("rel_700.*")) == []
+        assert list(thumbs_dir.glob("rel_700_*")) == []

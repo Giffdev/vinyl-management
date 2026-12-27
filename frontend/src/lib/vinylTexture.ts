@@ -14,12 +14,14 @@ export interface VinylTextureOptions {
   seed: string;
   size?: number;
   mini?: boolean;
+  cache?: boolean;
 }
 
 export type TexturePriority = "high" | "low";
 
 const MAX_CACHE_ENTRIES = 240;
 const MAX_LOW_QUEUE_DEPTH = 24;
+const WORKER_IDLE_TIMEOUT_MS = 15_000;
 
 const discTextureCache = new Map<string, string>();
 const groovesOverlayCache = new Map<string, string>();
@@ -38,6 +40,7 @@ interface PendingJob {
   mini?: boolean;
   isDark?: boolean;
   priority: TexturePriority;
+  cache: boolean;
   resolve: (url: string | null) => void;
 }
 
@@ -47,11 +50,49 @@ interface WorkerSlot {
 }
 
 const workerSlots: WorkerSlot[] = [];
+let idleShutdownTimer: ReturnType<typeof setTimeout> | null = null;
 let workersUnavailable = false;
 let nextJobId = 1;
 const highQueue: PendingJob[] = [];
 const lowQueue: PendingJob[] = [];
 const inFlight = new Map<string, Promise<string | null>>();
+
+function cancelIdleShutdown(): void {
+  if (idleShutdownTimer !== null) {
+    clearTimeout(idleShutdownTimer);
+    idleShutdownTimer = null;
+  }
+}
+
+function terminateWorkerPool(): void {
+  cancelIdleShutdown();
+  for (const slot of workerSlots) {
+    slot.busyJob = null;
+    try {
+      slot.worker.terminate();
+    } catch {
+      // Ignore worker termination errors
+    }
+  }
+  workerSlots.length = 0;
+}
+
+function scheduleIdleShutdownIfIdle(): void {
+  if (workerSlots.length === 0) return;
+  if (highQueue.length > 0 || lowQueue.length > 0) return;
+  if (workerSlots.some((slot) => slot.busyJob !== null)) return;
+  if (idleShutdownTimer !== null) return;
+  idleShutdownTimer = setTimeout(() => {
+    idleShutdownTimer = null;
+    if (
+      highQueue.length === 0 &&
+      lowQueue.length === 0 &&
+      workerSlots.every((slot) => slot.busyJob === null)
+    ) {
+      terminateWorkerPool();
+    }
+  }, WORKER_IDLE_TIMEOUT_MS);
+}
 
 function getTargetCache(target: "disc" | "grooves" | "sheen"): Map<string, string> {
   if (target === "grooves") return groovesOverlayCache;
@@ -125,17 +166,23 @@ function pixelsToDataUrl(pixels: Uint8ClampedArray, size: number): string | null
   const built = createCanvas(size);
   if (!built) return null;
   const { canvas, ctx } = built;
-  const img = ctx.createImageData(size, size);
-  img.data.set(pixels);
-  ctx.putImageData(img, 0, 0);
-  return canvasToUrl(canvas);
+  try {
+    const img = ctx.createImageData(size, size);
+    img.data.set(pixels);
+    ctx.putImageData(img, 0, 0);
+    return canvasToUrl(canvas);
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
 export function canRenderCanvasTextures(): boolean {
   if (cachedCanvasSupport === true) return true;
   if (typeof document === "undefined") return false;
+  let canvas: HTMLCanvasElement | null = null;
   try {
-    const canvas = document.createElement("canvas");
+    canvas = document.createElement("canvas");
     if (!canvas || typeof canvas.getContext !== "function") return false;
     canvas.width = 1;
     canvas.height = 1;
@@ -145,6 +192,11 @@ export function canRenderCanvasTextures(): boolean {
     return true;
   } catch {
     return false;
+  } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
 }
 
@@ -201,19 +253,28 @@ export function peekVinylSheenOverlayUrl(isDark = true, size?: number): string |
 // ---------- Synchronous Compatibility API (kept for tests & non-worker fallback) ----------
 
 export function getVinylDiscTextureUrl(opts: VinylTextureOptions): string | null {
+  const useCache = opts.cache !== false;
   const { key, size, mini } = buildDiscTextureKey(opts);
-  const cached = lruGet(discTextureCache, key);
-  if (cached !== undefined) return cached;
+  if (useCache) {
+    const cached = lruGet(discTextureCache, key);
+    if (cached !== undefined) return cached;
+  }
   const built = createCanvas(size);
   if (!built) return null;
   cachedCanvasSupport = true;
 
-  const pixels = renderDiscPixels({ disc: opts.disc, seed: opts.seed, size, mini });
-  const img = built.ctx.createImageData(size, size);
-  img.data.set(pixels);
-  built.ctx.putImageData(img, 0, 0);
-  const url = canvasToUrl(built.canvas);
-  if (url !== null) lruSet(discTextureCache, key, url);
+  let url: string | null = null;
+  try {
+    const pixels = renderDiscPixels({ disc: opts.disc, seed: opts.seed, size, mini });
+    const img = built.ctx.createImageData(size, size);
+    img.data.set(pixels);
+    built.ctx.putImageData(img, 0, 0);
+    url = canvasToUrl(built.canvas);
+  } finally {
+    built.canvas.width = 0;
+    built.canvas.height = 0;
+  }
+  if (url !== null && useCache) lruSet(discTextureCache, key, url);
   return url;
 }
 
@@ -225,11 +286,17 @@ export function getVinylGroovesOverlayUrl(size?: number): string | null {
   if (!built) return null;
   cachedCanvasSupport = true;
 
-  const pixels = renderGroovesOverlayPixels(s);
-  const img = built.ctx.createImageData(s, s);
-  img.data.set(pixels);
-  built.ctx.putImageData(img, 0, 0);
-  const url = canvasToUrl(built.canvas);
+  let url: string | null = null;
+  try {
+    const pixels = renderGroovesOverlayPixels(s);
+    const img = built.ctx.createImageData(s, s);
+    img.data.set(pixels);
+    built.ctx.putImageData(img, 0, 0);
+    url = canvasToUrl(built.canvas);
+  } finally {
+    built.canvas.width = 0;
+    built.canvas.height = 0;
+  }
   if (url !== null) groovesOverlayCache.set(key, url);
   return url;
 }
@@ -242,11 +309,17 @@ export function getVinylSheenOverlayUrl(isDark = true, size?: number): string | 
   if (!built) return null;
   cachedCanvasSupport = true;
 
-  const pixels = renderSheenOverlayPixels(isDark, s);
-  const img = built.ctx.createImageData(s, s);
-  img.data.set(pixels);
-  built.ctx.putImageData(img, 0, 0);
-  const url = canvasToUrl(built.canvas);
+  let url: string | null = null;
+  try {
+    const pixels = renderSheenOverlayPixels(isDark, s);
+    const img = built.ctx.createImageData(s, s);
+    img.data.set(pixels);
+    built.ctx.putImageData(img, 0, 0);
+    url = canvasToUrl(built.canvas);
+  } finally {
+    built.canvas.width = 0;
+    built.canvas.height = 0;
+  }
   if (url !== null) sheenOverlayCache.set(key, url);
   return url;
 }
@@ -254,16 +327,18 @@ export function getVinylSheenOverlayUrl(isDark = true, size?: number): string | 
 // ---------- Parallel Priority Web Worker Pool ----------
 
 function completeJob(job: PendingJob, url: string | null): void {
-  const fullKey = `${job.target}:${job.cacheKey}`;
-  if (url !== null) {
-    const cache = getTargetCache(job.target);
-    if (job.target === "disc") {
-      lruSet(cache, job.cacheKey, url);
-    } else {
-      cache.set(job.cacheKey, url);
+  if (job.cache) {
+    const fullKey = `${job.target}:${job.cacheKey}`;
+    if (url !== null) {
+      const cache = getTargetCache(job.target);
+      if (job.target === "disc") {
+        lruSet(cache, job.cacheKey, url);
+      } else {
+        cache.set(job.cacheKey, url);
+      }
     }
+    inFlight.delete(fullKey);
   }
-  inFlight.delete(fullKey);
   job.resolve(url);
 }
 
@@ -345,6 +420,7 @@ function scheduleMainThreadFallback(job: PendingJob): void {
           seed: job.seed ?? "",
           size: job.size,
           mini: job.mini,
+          cache: job.cache,
         });
       } else if (job.target === "grooves") {
         url = getVinylGroovesOverlayUrl(job.size);
@@ -368,6 +444,7 @@ function pumpQueues(): void {
     if (slot.busyJob !== null) continue;
     const nextJob = highQueue.shift() ?? lowQueue.shift();
     if (!nextJob) break;
+    cancelIdleShutdown();
     slot.busyJob = nextJob;
     slot.worker.postMessage({
       id: nextJob.id,
@@ -379,39 +456,46 @@ function pumpQueues(): void {
       isDark: nextJob.isDark,
     });
   }
+  scheduleIdleShutdownIfIdle();
 }
 
 function enqueueJob(
   spec: Omit<PendingJob, "id" | "resolve">,
 ): Promise<string | null> {
-  const cache = getTargetCache(spec.target);
-  const hit = spec.target === "disc" ? lruGet(cache, spec.cacheKey) : cache.get(spec.cacheKey);
-  if (hit !== undefined) return Promise.resolve(hit);
+  if (spec.cache) {
+    const cache = getTargetCache(spec.target);
+    const hit = spec.target === "disc" ? lruGet(cache, spec.cacheKey) : cache.get(spec.cacheKey);
+    if (hit !== undefined) return Promise.resolve(hit);
+  }
   if (!canRenderCanvasTextures()) return Promise.resolve(null);
 
   const fullKey = `${spec.target}:${spec.cacheKey}`;
-  const existing = inFlight.get(fullKey);
-  if (existing) {
-    if (spec.priority === "high") {
-      // Promote queued low-priority request straight to the front of highQueue
-      const idx = lowQueue.findIndex(
-        (j) => `${j.target}:${j.cacheKey}` === fullKey,
-      );
-      if (idx !== -1) {
-        const [promoted] = lowQueue.splice(idx, 1);
-        promoted.priority = "high";
-        highQueue.push(promoted);
-        pumpQueues();
+  if (spec.cache) {
+    const existing = inFlight.get(fullKey);
+    if (existing) {
+      if (spec.priority === "high") {
+        // Promote queued low-priority request straight to the front of highQueue
+        const idx = lowQueue.findIndex(
+          (j) => j.cache && `${j.target}:${j.cacheKey}` === fullKey,
+        );
+        if (idx !== -1) {
+          const [promoted] = lowQueue.splice(idx, 1);
+          promoted.priority = "high";
+          highQueue.push(promoted);
+          pumpQueues();
+        }
       }
+      return existing;
     }
-    return existing;
   }
 
   let resolveFn!: (url: string | null) => void;
   const promise = new Promise<string | null>((resolve) => {
     resolveFn = resolve;
   });
-  inFlight.set(fullKey, promise);
+  if (spec.cache) {
+    inFlight.set(fullKey, promise);
+  }
 
   const job: PendingJob = {
     ...spec,
@@ -431,7 +515,9 @@ function enqueueJob(
     while (lowQueue.length > MAX_LOW_QUEUE_DEPTH) {
       const dropped = lowQueue.shift();
       if (dropped) {
-        inFlight.delete(`${dropped.target}:${dropped.cacheKey}`);
+        if (dropped.cache) {
+          inFlight.delete(`${dropped.target}:${dropped.cacheKey}`);
+        }
         dropped.resolve(null);
       }
     }
@@ -453,6 +539,7 @@ export function requestVinylDiscTextureUrl(
     seed: opts.seed,
     mini,
     priority,
+    cache: opts.cache !== false,
   });
 }
 
@@ -466,6 +553,7 @@ export function requestVinylGroovesOverlayUrl(
     cacheKey: key,
     size: s,
     priority,
+    cache: true,
   });
 }
 
@@ -481,6 +569,7 @@ export function requestVinylSheenOverlayUrl(
     size: s,
     isDark,
     priority,
+    cache: true,
   });
 }
 
@@ -509,6 +598,7 @@ export function prefetchReleaseVinylTextures(
 }
 
 export function clearVinylTextureCache(): void {
+  terminateWorkerPool();
   for (const url of discTextureCache.values()) revokeBlobUrl(url);
   for (const url of groovesOverlayCache.values()) revokeBlobUrl(url);
   for (const url of sheenOverlayCache.values()) revokeBlobUrl(url);
@@ -517,9 +607,6 @@ export function clearVinylTextureCache(): void {
   sheenOverlayCache.clear();
   highQueue.length = 0;
   lowQueue.length = 0;
-  for (const slot of workerSlots) {
-    slot.busyJob = null;
-  }
   inFlight.clear();
   cachedCanvasSupport = null;
   overlaysWarmed = false;

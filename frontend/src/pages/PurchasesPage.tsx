@@ -177,10 +177,21 @@ export function PurchasesPage({
 
   useEffect(() => {
     if (!queueState?.running) return;
-    const timer = window.setInterval(() => {
+    let active = true;
+    const poll = () => {
+      if (!active || document.hidden) return;
       void refreshQueue();
-    }, POLL_INTERVAL_MS);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(poll, POLL_INTERVAL_MS);
+    const onVisibility = () => {
+      if (!document.hidden) poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [queueState?.running, refreshQueue]);
 
   const handleConfirmInbox = async (item: InboxItem) => {

@@ -38,9 +38,12 @@ export function capturePageSnapshot(
 
   const bodyRect = bodyEl.getBoundingClientRect();
   const scrollEl = stageEl.closest<HTMLElement>(".app-scroll");
-  const vpHeight = scrollEl
-    ? scrollEl.getBoundingClientRect().height || window.innerHeight || 800
+  const scrollRect = scrollEl ? scrollEl.getBoundingClientRect() : null;
+  const vpTop = scrollRect ? scrollRect.top : 0;
+  const vpHeight = scrollRect
+    ? scrollRect.height || window.innerHeight || 800
     : window.innerHeight || 800;
+  const vpBottom = vpTop + vpHeight;
   const prevScrollTop = opts?.resetScroll && scrollEl ? scrollEl.scrollTop : 0;
 
   const cs = window.getComputedStyle(bodyEl);
@@ -49,6 +52,8 @@ export function capturePageSnapshot(
   const startOpacity = parseOpacity(cs.opacity);
 
   const origImgs = Array.from(bodyEl.querySelectorAll<HTMLImageElement>("img"));
+  const origCanvases = Array.from(bodyEl.querySelectorAll<HTMLCanvasElement>("canvas"));
+  const origShelves = Array.from(bodyEl.querySelectorAll<HTMLElement>(".walnut-shelf-block"));
   const clone = bodyEl.cloneNode(true) as HTMLElement;
   clone.querySelectorAll(".page-ghost-layer").forEach((el) => el.remove());
 
@@ -58,6 +63,34 @@ export function capturePageSnapshot(
     if (orig && orig.complete && orig.naturalWidth > 0) {
       img.setAttribute("loading", "eager");
       img.setAttribute("decoding", "sync");
+    }
+  });
+
+  const cloneCanvases = Array.from(clone.querySelectorAll<HTMLCanvasElement>("canvas"));
+  cloneCanvases.forEach((canvas, idx) => {
+    const orig = origCanvases[idx];
+    if (!orig) return;
+    const rect = orig.getBoundingClientRect();
+    if (rect.height > 0 && (rect.bottom < vpTop - 80 || rect.top > vpBottom + 80)) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  });
+
+  const cloneShelves = Array.from(clone.querySelectorAll<HTMLElement>(".walnut-shelf-block"));
+  cloneShelves.forEach((shelf, idx) => {
+    const orig = origShelves[idx];
+    if (!orig) return;
+    const rect = orig.getBoundingClientRect();
+    if (rect.height > 0 && (rect.bottom < vpTop - 80 || rect.top > vpBottom + 80)) {
+      shelf.querySelectorAll<HTMLCanvasElement>("canvas").forEach((c) => {
+        c.width = 0;
+        c.height = 0;
+      });
+      const spacer = document.createElement("div");
+      spacer.setAttribute("aria-hidden", "true");
+      spacer.style.height = `${Math.ceil(rect.height)}px`;
+      shelf.replaceWith(spacer);
     }
   });
 
@@ -100,6 +133,13 @@ export function capturePageSnapshot(
   return { dir, ghostEl, startTransform, startOpacity };
 }
 
+function releaseGhostCanvases(root: HTMLElement): void {
+  root.querySelectorAll<HTMLCanvasElement>("canvas").forEach((c) => {
+    c.width = 0;
+    c.height = 0;
+  });
+}
+
 export function runPageTransition(
   stageEl: HTMLElement,
   incomingEl: HTMLElement,
@@ -107,6 +147,7 @@ export function runPageTransition(
   onComplete?: () => void,
 ): PageTransitionHandle {
   if (typeof Element === "undefined" || typeof Element.prototype.animate !== "function") {
+    releaseGhostCanvases(snapshot.ghostEl);
     onComplete?.();
     return { cancel: () => {} };
   }
@@ -133,6 +174,7 @@ export function runPageTransition(
         // ignore already-finished animations
       }
     }
+    releaseGhostCanvases(ghostEl);
     ghostEl.remove();
   };
 

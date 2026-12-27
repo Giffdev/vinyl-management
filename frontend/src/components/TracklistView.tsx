@@ -1,7 +1,11 @@
 import { Loader2, Pause, Play } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { DiscSideGroup } from "../lib/vinylPressing";
-import { formatPreviewTime, type TrackPreviewState } from "../lib/useTrackPreviewAudio";
+import {
+  formatPreviewTime,
+  type TrackPreviewState,
+  usePreviewPlaybackTime,
+} from "../lib/useTrackPreviewAudio";
 import type { TrackItem } from "../types";
 
 const UNAVAILABLE_TIP_TIMEOUT_MS = 2800;
@@ -83,6 +87,27 @@ export function makeTrackPreviewKey(
 ): string {
   const base = `${prefix}:${t.position}:${t.title}:${idx}`;
   return keyScope !== undefined ? `${keyScope}:${base}` : base;
+}
+
+function ActiveTrackTimer({ preview }: { preview: TrackPreviewState }) {
+  const { currentTime, duration } = usePreviewPlaybackTime(preview);
+  return <>{`${formatPreviewTime(currentTime)} / ${formatPreviewTime(duration)}`}</>;
+}
+
+function ActiveTrackProgressBar({ preview }: { preview: TrackPreviewState }) {
+  const { progress } = usePreviewPlaybackTime(preview);
+  return (
+    <span
+      aria-hidden="true"
+      data-preview-progress
+      className="pointer-events-none absolute bottom-0 left-0 right-0 h-[1.5px] bg-[rgba(246,241,232,0.12)]"
+    >
+      <span
+        className="block h-full origin-left bg-[var(--detail-accent,var(--accent))] transition-transform duration-150 ease-linear"
+        style={{ transform: `scaleX(${progress.toFixed(4)})` }}
+      />
+    </span>
+  );
 }
 
 export function TracklistView({
@@ -271,27 +296,18 @@ export function TracklistView({
           )}
         </div>
         <span className="font-mono text-[11px] text-[rgba(246,241,232,0.7)] tabular-nums">
-          {isActive && preview
-            ? `${formatPreviewTime(preview.currentTime)} / ${formatPreviewTime(preview.duration)}`
-            : isError
-              ? "Err"
-              : t.duration}
+          {isActive && preview ? (
+            <ActiveTrackTimer preview={preview} />
+          ) : isError ? (
+            "Err"
+          ) : (
+            t.duration
+          )}
         </span>
         {renderTrackActions ? (
           <div className="flex items-center gap-1">{renderTrackActions(t, trackIndex)}</div>
         ) : null}
-        {isActive && preview && (
-          <span
-            aria-hidden="true"
-            data-preview-progress
-            className="pointer-events-none absolute bottom-0 left-0 right-0 h-[1.5px] bg-[rgba(246,241,232,0.12)]"
-          >
-            <span
-              className="block h-full origin-left bg-[var(--detail-accent,var(--accent))] transition-transform duration-150 ease-linear"
-              style={{ transform: `scaleX(${preview.progress.toFixed(4)})` }}
-            />
-          </span>
-        )}
+        {isActive && preview && <ActiveTrackProgressBar preview={preview} />}
       </li>
     );
   };

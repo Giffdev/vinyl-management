@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -33,6 +34,7 @@ import { ReleaseTable } from "../components/ReleaseTable";
 import { SeriesManagerModal } from "../components/SeriesManagerModal";
 import { WalnutShelfGrid } from "../components/WalnutShelfGrid";
 import { mergeIdenticalArtistGroups } from "../lib/artistGroups";
+import { withCoverWidth } from "../lib/coverUrl";
 import {
   extractCleanArtists,
   extractFormatTags,
@@ -137,6 +139,9 @@ const MEDIA_TYPE_PILLS: Array<{ value: "ALL" | SeriesMediaType; label: string }>
 
 const MOBILE_FILTERS_QUERY = "(max-width: 639px)";
 
+const formatShelfCoverSrc = (url: string | null) => withCoverWidth(url, 512);
+const formatTableCoverSrc = (url: string | null) => withCoverWidth(url, 160);
+
 function getShelfCols(): number {
   if (typeof window === "undefined") return 4;
   if (window.innerWidth < 640) return 2;
@@ -152,7 +157,7 @@ function getIsMobileViewport(): boolean {
   return window.innerWidth < 640;
 }
 
-export function CollectionPage({
+export const CollectionPage = memo(function CollectionPage({
   items,
   facets,
   inboxCount,
@@ -1812,6 +1817,7 @@ export function CollectionPage({
                       onSelect={guardedSelectRelease}
                       onPrepareTransition={onPrepareTransition ? guardedPrepareTransition : undefined}
                       interactionLocked={isShelfTransitioning}
+                      formatCoverSrc={formatShelfCoverSrc}
                     />
                   ) : (
                     <ReleaseTable
@@ -1819,6 +1825,7 @@ export function CollectionPage({
                       onSelect={guardedSelectRelease}
                       onPrepareTransition={onPrepareTransition ? guardedPrepareTransition : undefined}
                       interactionLocked={isShelfTransitioning}
+                      formatCoverSrc={formatTableCoverSrc}
                     />
                   )}
                 </section>
@@ -1874,6 +1881,7 @@ export function CollectionPage({
                         onSelect={guardedSelectRelease}
                         onPrepareTransition={onPrepareTransition ? guardedPrepareTransition : undefined}
                         interactionLocked={isShelfTransitioning}
+                        formatCoverSrc={formatShelfCoverSrc}
                       />
                     ) : (
                       <ReleaseTable
@@ -1881,6 +1889,7 @@ export function CollectionPage({
                         onSelect={guardedSelectRelease}
                         onPrepareTransition={onPrepareTransition ? guardedPrepareTransition : undefined}
                         interactionLocked={isShelfTransitioning}
+                        formatCoverSrc={formatTableCoverSrc}
                       />
                     )}
                   </div>
@@ -1896,6 +1905,7 @@ export function CollectionPage({
               onSelect={guardedSelectRelease}
               onPrepareTransition={onPrepareTransition ? guardedPrepareTransition : undefined}
               interactionLocked={isShelfTransitioning}
+              formatCoverSrc={formatShelfCoverSrc}
             />
           </div>
         ) : (
@@ -1914,6 +1924,7 @@ export function CollectionPage({
               onSelect={guardedSelectRelease}
               onPrepareTransition={onPrepareTransition ? guardedPrepareTransition : undefined}
               interactionLocked={isShelfTransitioning}
+              formatCoverSrc={formatTableCoverSrc}
             />
           </div>
         )}
@@ -1942,4 +1953,4 @@ export function CollectionPage({
       />
     </div>
   );
-}
+});

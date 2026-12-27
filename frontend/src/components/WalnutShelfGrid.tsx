@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { memo, type CSSProperties } from "react";
 import { type EditionStampLike, formatEditionStamp, formatPct, formatUsd } from "../lib/format";
 import { revealAndSelectRelease } from "../lib/transitionOrigin";
 import { parseVinylPressing } from "../lib/vinylPressing";
@@ -32,9 +32,10 @@ interface WalnutShelfGridProps {
   interactionLocked?: boolean;
   eagerRows?: number;
   captionMode?: "full" | "showcase";
+  formatCoverSrc?: (url: string | null) => string | null;
 }
 
-export function WalnutShelfGrid({
+export const WalnutShelfGrid = memo(function WalnutShelfGrid({
   items,
   cols,
   onSelect,
@@ -42,6 +43,7 @@ export function WalnutShelfGrid({
   interactionLocked = false,
   eagerRows = 2,
   captionMode = "full",
+  formatCoverSrc,
 }: WalnutShelfGridProps) {
   const chunks: WalnutShelfItem[][] = [];
   for (let i = 0; i < items.length; i += cols) {
@@ -67,6 +69,7 @@ export function WalnutShelfGrid({
                 onPrepareTransition={onPrepareTransition}
                 disabled={interactionLocked}
                 eager={rowIdx < eagerRows}
+                formatCoverSrc={formatCoverSrc}
               />
             ))}
           </div>
@@ -160,4 +163,4 @@ export function WalnutShelfGrid({
       ))}
     </div>
   );
-}
+});

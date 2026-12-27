@@ -45,6 +45,7 @@ const DARK_NO_LABEL_OIL_DISC: VinylDiscSpec = {
 };
 
 function makeMockCanvasCtx() {
+  const createdCanvases: HTMLCanvasElement[] = [];
   const createdImageData = {
     data: new Uint8ClampedArray(192 * 192 * 4),
     width: 192,
@@ -58,6 +59,7 @@ function makeMockCanvasCtx() {
   const createSpy = vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
     const el = origCreate(tag);
     if (tag.toLowerCase() === "canvas") {
+      createdCanvases.push(el as HTMLCanvasElement);
       vi.spyOn(el as HTMLCanvasElement, "getContext").mockReturnValue(
         offscreenCtx as unknown as CanvasRenderingContext2D,
       );
@@ -83,7 +85,7 @@ function makeMockCanvasCtx() {
     lineWidth: 1,
   } as unknown as CanvasRenderingContext2D;
 
-  return { targetCtx, offscreenCtx, createdImageData, createSpy };
+  return { targetCtx, offscreenCtx, createdImageData, createdCanvases, createSpy };
 }
 
 function centerOfMass(seed: string): { cx: number; cy: number; count: number } {
@@ -296,13 +298,15 @@ describe("liquidSim", () => {
     expect(__LIQUID_SIM_INTERNALS.getRegistrySize()).toBe(0);
   });
 
-  it("renders static reduced-motion frames deterministically without polluting live registry", () => {
-    const { targetCtx, offscreenCtx, createdImageData } = makeMockCanvasCtx();
+  it("renders static reduced-motion frames deterministically without polluting live registry and disposes offscreen canvas", () => {
+    const { targetCtx, offscreenCtx, createdImageData, createdCanvases } = makeMockCanvasCtx();
     renderStaticLiquidFrame(targetCtx, 320, "static-seed", F1_OIL_DISC);
 
     expect(__LIQUID_SIM_INTERNALS.getRegistrySize()).toBe(0);
     expect(offscreenCtx.putImageData).toHaveBeenCalledTimes(1);
     expect(targetCtx.drawImage).toHaveBeenCalledTimes(1);
+    expect(createdCanvases[0].width).toBe(0);
+    expect(createdCanvases[0].height).toBe(0);
 
     // Verify annular pixels received non-zero alpha while center label stayed transparent.
     const centerIdx = (96 * 192 + 96) * 4 + 3;

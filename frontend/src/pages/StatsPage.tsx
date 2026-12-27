@@ -1,5 +1,5 @@
 import { Flame, Gem, Info, Palette, TrendingDown, TrendingUp, Wallet } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -18,6 +18,7 @@ import { ColorSpectrumLab } from "../components/ColorSpectrumLab";
 import { CoverArt } from "../components/CoverArt";
 import { PhysicsPressingCrate } from "../components/PhysicsPressingCrate";
 import { api } from "../lib/api";
+import { withCoverWidth } from "../lib/coverUrl";
 import { formatPct, formatUsd } from "../lib/format";
 import { prepareTransitionFromElement } from "../lib/transitionOrigin";
 import { useSlidingPill } from "../lib/useSlidingPill";
@@ -39,6 +40,7 @@ interface StatsPageProps {
   onOpenTriage?: () => void;
   activeSubTab?: StatsSubTab;
   onSelectSubTab?: (sub: StatsSubTab) => void;
+  overlayOpen?: boolean;
 }
 
 type RangeKey = "30D" | "90D" | "6M" | "ALL";
@@ -105,7 +107,7 @@ function RarityRow({
       >
         <div data-transition-cover-media className="h-full w-full">
           <CoverArt
-            src={item.cover_image}
+            src={withCoverWidth(item.cover_image, 160)}
             title={item.title}
             className="h-full w-full"
           />
@@ -157,7 +159,7 @@ function RarityRow({
   );
 }
 
-export function StatsPage({
+export const StatsPage = memo(function StatsPage({
   items = [],
   stats,
   loading,
@@ -166,6 +168,7 @@ export function StatsPage({
   onOpenTriage,
   activeSubTab,
   onSelectSubTab,
+  overlayOpen = false,
 }: StatsPageProps) {
   const [internalSubTab, setInternalSubTab] = useState<StatsSubTab>("portfolio");
   const currentSubTab = activeSubTab ?? internalSubTab;
@@ -668,7 +671,7 @@ export function StatsPage({
                 >
                   <div data-transition-cover-media className="h-full w-full">
                     <CoverArt
-                      src={w.cover_image}
+                      src={withCoverWidth(w.cover_image, 160)}
                       title={w.title}
                       className="h-full w-full"
                     />
@@ -718,7 +721,7 @@ export function StatsPage({
                 >
                   <div data-transition-cover-media className="h-full w-full">
                     <CoverArt
-                      src={l.cover_image}
+                      src={withCoverWidth(l.cover_image, 160)}
                       title={l.title}
                       className="h-full w-full"
                     />
@@ -904,7 +907,11 @@ export function StatsPage({
                 onOpenRelease={handleOpenLabRelease}
               />
 
-              <PhysicsPressingCrate items={items} onOpenRelease={handleOpenLabRelease} />
+              <PhysicsPressingCrate
+                items={items}
+                onOpenRelease={handleOpenLabRelease}
+                paused={overlayOpen}
+              />
             </>
           )}
 
@@ -1272,4 +1279,4 @@ export function StatsPage({
       )}
     </div>
   );
-}
+});

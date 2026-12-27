@@ -266,6 +266,7 @@ function resizeDataUrlToJpeg(dataUrl: string, maxDim = CAMERA_MAX_DIM): Promise<
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
+      let canvas: HTMLCanvasElement | null = null;
       try {
         const srcW = img.naturalWidth || img.width;
         const srcH = img.naturalHeight || img.height;
@@ -276,7 +277,7 @@ function resizeDataUrlToJpeg(dataUrl: string, maxDim = CAMERA_MAX_DIM): Promise<
         const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
         const dstW = Math.max(1, Math.round(srcW * scale));
         const dstH = Math.max(1, Math.round(srcH * scale));
-        const canvas = document.createElement("canvas");
+        canvas = document.createElement("canvas");
         canvas.width = dstW;
         canvas.height = dstH;
         const ctx = canvas.getContext("2d");
@@ -293,6 +294,11 @@ function resizeDataUrlToJpeg(dataUrl: string, maxDim = CAMERA_MAX_DIM): Promise<
         resolve(out);
       } catch (err) {
         reject(err instanceof Error ? err : new Error("Failed to resize camera photo"));
+      } finally {
+        if (canvas) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
       }
     };
     img.onerror = () => reject(new Error("Could not decode image"));

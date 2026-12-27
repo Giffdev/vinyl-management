@@ -155,4 +155,73 @@ describe("pageTransition", () => {
       Element.prototype.animate = origAnimate;
     }
   });
+
+  it("prunes offscreen walnut-shelf-block nodes and zeroes offscreen and cleaned-up canvases", () => {
+    const origAnimate = Element.prototype.animate;
+    Element.prototype.animate = vi.fn(() => {
+      let resolveFinished!: () => void;
+      const finished = new Promise<Animation>((resolve) => {
+        resolveFinished = () => resolve({} as Animation);
+      });
+      return {
+        finished,
+        cancel: vi.fn(),
+        finish: () => resolveFinished(),
+        play: vi.fn(),
+        pause: vi.fn(),
+        onfinish: null,
+        oncancel: null,
+      } as unknown as Animation;
+    });
+
+    try {
+      const scrollEl = document.createElement("div");
+      scrollEl.className = "app-scroll";
+      const stageEl = document.createElement("div");
+      const bodyEl = document.createElement("div");
+      bodyEl.innerHTML = `
+        <div class="walnut-shelf-block" id="shelf-above"><img src="/a.jpg" alt="a" /></div>
+        <div class="walnut-shelf-block" id="shelf-visible"><img src="/b.jpg" alt="b" /></div>
+        <div class="walnut-shelf-block" id="shelf-below"><img src="/c.jpg" alt="c" /></div>
+        <canvas id="canvas-visible" width="200" height="200"></canvas>
+        <canvas id="canvas-offscreen" width="200" height="200"></canvas>
+      `;
+      stageEl.appendChild(bodyEl);
+      scrollEl.appendChild(stageEl);
+      document.body.appendChild(scrollEl);
+
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        if (this === scrollEl) return makeRect(0, 0, 1024, 500);
+        if (this === stageEl) return makeRect(0, 0, 1024, 1500);
+        if (this.id === "shelf-above") return makeRect(-400, 0, 1024, 220);
+        if (this.id === "shelf-visible") return makeRect(100, 0, 1024, 220);
+        if (this.id === "shelf-below") return makeRect(900, 0, 1024, 220);
+        if (this.id === "canvas-visible") return makeRect(150, 0, 200, 200);
+        if (this.id === "canvas-offscreen") return makeRect(1100, 0, 200, 200);
+        return makeRect(0, 0, 1024, 1500);
+      });
+
+      const snap = capturePageSnapshot(stageEl, bodyEl, 1)!;
+      const ghost = snap.ghostEl;
+      expect(ghost.querySelectorAll("img")).toHaveLength(1);
+      expect(ghost.querySelector("img")?.getAttribute("src")).toBe("/b.jpg");
+
+      const clonedCanvases = Array.from(ghost.querySelectorAll("canvas"));
+      expect(clonedCanvases).toHaveLength(2);
+      expect(clonedCanvases[0].width).toBe(200);
+      expect(clonedCanvases[1].width).toBe(0);
+      expect(clonedCanvases[1].height).toBe(0);
+
+      const newBody = document.createElement("div");
+      stageEl.replaceChild(newBody, bodyEl);
+      const handle = runPageTransition(stageEl, newBody, snap);
+      handle.cancel();
+      expect(clonedCanvases[0].width).toBe(0);
+      expect(clonedCanvases[0].height).toBe(0);
+    } finally {
+      Element.prototype.animate = origAnimate;
+    }
+  });
 });

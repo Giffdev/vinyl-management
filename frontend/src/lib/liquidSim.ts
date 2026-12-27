@@ -1038,6 +1038,16 @@ class LiquidSimCore {
 
     this.drawSealedRims(ctx, size);
   }
+
+  dispose(): void {
+    if (this.offscreenCanvas) {
+      this.offscreenCanvas.width = 0;
+      this.offscreenCanvas.height = 0;
+      this.offscreenCanvas = null;
+    }
+    this.offscreenCtx = null;
+    this.imageData = null;
+  }
 }
 
 interface RegistryEntry {
@@ -1093,6 +1103,7 @@ export function acquireLiquidSim(seed: string, disc: VinylDiscSpec): LiquidSimHa
           const cur = simRegistry.get(seed);
           if (cur === entry && cur.refCount === 0) {
             cur.disposeTimer = null;
+            cur.sim.dispose();
             simRegistry.delete(seed);
           }
         }, GRACE_PERIOD_MS);
@@ -1123,14 +1134,18 @@ export function renderStaticLiquidFrame(
   mirrorX = false,
 ): void {
   const sim = new LiquidSimCore(seed, disc);
-  // Advance briefly so reduced-motion frames show settled asymmetric menisci and natural curvature.
-  for (let i = 0; i < 48; i++) {
-    sim.step(1 / 60);
+  try {
+    // Advance briefly so reduced-motion frames show settled asymmetric menisci and natural curvature.
+    for (let i = 0; i < 48; i++) {
+      sim.step(1 / 60);
+    }
+    if (mirrorX) {
+      sim.flipHorizontal(1, false);
+    }
+    sim.render(ctx, size);
+  } finally {
+    sim.dispose();
   }
-  if (mirrorX) {
-    sim.flipHorizontal(1, false);
-  }
-  sim.render(ctx, size);
 }
 
 export function resetLiquidSimRegistry(): void {
@@ -1139,6 +1154,7 @@ export function resetLiquidSimRegistry(): void {
       clearTimeout(entry.disposeTimer);
       entry.disposeTimer = null;
     }
+    entry.sim.dispose();
   }
   simRegistry.clear();
 }

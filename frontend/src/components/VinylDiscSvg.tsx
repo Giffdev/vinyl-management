@@ -1,4 +1,5 @@
 import {
+  memo,
   type PointerEvent as ReactPointerEvent,
   useEffect,
   useMemo,
@@ -680,7 +681,7 @@ function buildGlobule(
   };
 }
 
-export function VinylDiscSvg({
+export const VinylDiscSvg = memo(function VinylDiscSvg({
   disc,
   uid,
   mini = false,
@@ -731,6 +732,7 @@ export function VinylDiscSvg({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const syncLiquidLoopRef = useRef<() => void>(() => {});
   const isBackFaceRef = useRef(isBackFace);
   isBackFaceRef.current = isBackFace;
   const prevReducedBackFaceRef = useRef(isBackFace);
@@ -818,9 +820,16 @@ export function VinylDiscSvg({
   const waitingForWorkerTexture = canvasSupported && !isLiquid && !usePictureCover && textureUrl === null;
 
   useEffect(() => {
+    pausedRef.current = paused;
+    syncLiquidLoopRef.current();
+  }, [paused]);
+
+  useEffect(() => {
     if (!isLiveLiquid) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
+    if (canvas.width !== canvasSize) canvas.width = canvasSize;
+    if (canvas.height !== canvasSize) canvas.height = canvasSize;
     let ctx: CanvasRenderingContext2D | null = null;
     try {
       ctx = canvas.getContext("2d");
@@ -833,54 +842,87 @@ export function VinylDiscSvg({
     if (prefersReducedMotion()) {
       prevReducedBackFaceRef.current = isBackFaceRef.current;
       renderStaticLiquidFrame(ctx, size, seed, disc, isBackFaceRef.current);
-      return;
+      return () => {
+        canvas.width = 0;
+        canvas.height = 0;
+      };
     }
 
     const handle = acquireLiquidSim(seed, disc);
     handle.render(ctx, size);
 
-    let rafId = 0;
+    let rafId: number | null = null;
     let lastTime = performance.now();
-    let wasHidden = document.hidden;
-    let wasPaused = pausedRef.current;
+    let isHidden = document.hidden;
+    let isInView = true;
+    let wasPausedOrSuspended = !(!isHidden && isInView && !pausedRef.current);
+
+    const stopRaf = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+
+    const tick = (now: number) => {
+      if (isHidden || !isInView || pausedRef.current) {
+        rafId = null;
+        wasPausedOrSuspended = true;
+        return;
+      }
+      if (wasPausedOrSuspended) {
+        wasPausedOrSuspended = false;
+        lastTime = now;
+        handle.render(ctx!, size);
+      } else {
+        const dt = Math.min(0.033, Math.max(0, (now - lastTime) / 1000));
+        lastTime = now;
+        handle.stepAt(now, dt > 0 ? dt : 1 / 60);
+        handle.render(ctx!, size);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const syncLoop = () => {
+      if (isHidden || !isInView || pausedRef.current) {
+        wasPausedOrSuspended = true;
+        stopRaf();
+        return;
+      }
+      if (rafId === null) {
+        lastTime = performance.now();
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    syncLiquidLoopRef.current = syncLoop;
 
     const onVisibilityChange = () => {
-      if (!document.hidden && wasHidden) {
-        lastTime = performance.now();
-      }
-      wasHidden = document.hidden;
+      isHidden = document.hidden;
+      syncLoop();
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
 
-    const tick = (now: number) => {
-      rafId = window.requestAnimationFrame(tick);
-      if (document.hidden) {
-        wasHidden = true;
-        return;
-      }
-      if (pausedRef.current) {
-        wasPaused = true;
-        lastTime = now;
-        return;
-      }
-      if (wasPaused) {
-        wasPaused = false;
-        lastTime = now;
-        handle.render(ctx!, size);
-        return;
-      }
-      const dt = Math.min(0.033, Math.max(0, (now - lastTime) / 1000));
-      lastTime = now;
-      handle.stepAt(now, dt > 0 ? dt : 1 / 60);
-      handle.render(ctx!, size);
-    };
+    const io =
+      typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver((entries) => {
+            const entry = entries[0];
+            if (!entry) return;
+            isInView = entry.isIntersecting;
+            syncLoop();
+          })
+        : null;
+    io?.observe(canvas);
 
-    rafId = window.requestAnimationFrame(tick);
+    syncLoop();
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      syncLiquidLoopRef.current = () => {};
+      stopRaf();
+      io?.disconnect();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       handle.release();
+      canvas.width = 0;
+      canvas.height = 0;
     };
   }, [isLiveLiquid, canvasSize, seed, disc.finish, disc.base, disc.secondary, disc.tertiary, disc.label, reducedMotion]);
 
@@ -2460,4 +2502,4 @@ export function VinylDiscSvg({
       </svg>
     </div>
   );
-}
+});

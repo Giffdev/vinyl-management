@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { makeTrackPreviewKey } from "../components/TracklistView";
 import type { TrackItem } from "../types";
 import { prefersReducedMotion } from "./useAnimatedMount";
@@ -8,6 +8,12 @@ import {
   resolveTrackDiscAndSide,
   type VinylDiscSpec,
 } from "./vinylPressing";
+
+export interface PreviewTimeSnapshot {
+  currentTime: number;
+  duration: number;
+  progress: number;
+}
 
 export interface TrackPreviewState {
   playingKey: string | null;
@@ -21,6 +27,48 @@ export interface TrackPreviewState {
   toggleTrack: (key: string, url: string, title?: string) => void;
   toggleCurrent: () => void;
   stop: () => void;
+  subscribeTime?: (listener: () => void) => () => void;
+  getTimeSnapshot?: () => PreviewTimeSnapshot;
+}
+
+export function usePreviewPlaybackTime(
+  preview: TrackPreviewState | null | undefined,
+): PreviewTimeSnapshot {
+  const fallbackRef = useRef<PreviewTimeSnapshot>({
+    currentTime: 0,
+    duration: 30,
+    progress: 0,
+  });
+
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!preview?.subscribeTime) return () => {};
+      return preview.subscribeTime(listener);
+    },
+    [preview?.subscribeTime],
+  );
+
+  const getSnapshot = useCallback((): PreviewTimeSnapshot => {
+    if (preview?.getTimeSnapshot) {
+      return preview.getTimeSnapshot();
+    }
+    const currentTime = preview?.currentTime ?? 0;
+    const duration = preview?.duration ?? 30;
+    const progress = preview?.progress ?? 0;
+    const prev = fallbackRef.current;
+    if (
+      prev.currentTime === currentTime &&
+      prev.duration === duration &&
+      prev.progress === progress
+    ) {
+      return prev;
+    }
+    const next = { currentTime, duration, progress };
+    fallbackRef.current = next;
+    return next;
+  }, [preview?.getTimeSnapshot, preview?.currentTime, preview?.duration, preview?.progress]);
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 export interface NowPlayingMeta {
@@ -630,9 +678,44 @@ export function useTrackPreviewAudio(
   const [playingTitle, setPlayingTitle] = useState<string | null>(validInitial?.title ?? null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [currentTime, setCurrentTime] = useState(validInitial?.currentTime ?? 0);
-  const [duration, setDuration] = useState(validInitial?.duration ?? 30);
   const [errorKey, setErrorKey] = useState<string | null>(null);
+
+  const initialDuration = validInitial?.duration ?? 30;
+  const initialCurrentTime = validInitial?.currentTime ?? 0;
+  const timeSnapshotRef = useRef<PreviewTimeSnapshot>({
+    currentTime: initialCurrentTime,
+    duration: initialDuration,
+    progress:
+      initialDuration > 0 ? Math.min(1, Math.max(0, initialCurrentTime / initialDuration)) : 0,
+  });
+  const timeListenersRef = useRef(new Set<() => void>());
+
+  const subscribeTime = useCallback((listener: () => void) => {
+    timeListenersRef.current.add(listener);
+    return () => {
+      timeListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const getTimeSnapshot = useCallback((): PreviewTimeSnapshot => timeSnapshotRef.current, []);
+
+  const updateTimeSnapshot = useCallback((nextCt?: number, nextDur?: number) => {
+    const prev = timeSnapshotRef.current;
+    const ct = nextCt !== undefined ? nextCt : prev.currentTime;
+    const dur = nextDur !== undefined ? nextDur : prev.duration;
+    const progress = dur > 0 ? Math.min(1, Math.max(0, ct / dur)) : 0;
+    if (
+      prev.currentTime === ct &&
+      prev.duration === dur &&
+      prev.progress === progress
+    ) {
+      return;
+    }
+    timeSnapshotRef.current = { currentTime: ct, duration: dur, progress };
+    for (const listener of timeListenersRef.current) {
+      listener();
+    }
+  }, []);
 
   const disarmGestureResume = useCallback(() => {
     pendingAutoResumeRef.current = false;
@@ -759,12 +842,12 @@ export function useTrackPreviewAudio(
       const ready = typeof audio.readyState !== "number" || audio.readyState >= 1;
       if (ready) {
         pendingSeekRef.current = null;
-        setCurrentTime(target);
+        updateTimeSnapshot(target, undefined);
       }
     } catch {
       // Retry on loadedmetadata / canplay
     }
-  }, []);
+  }, [updateTimeSnapshot]);
 
   const stopRef = useRef<(immediate?: boolean) => void>(() => {});
   const selfStop = useCallback(() => {
@@ -804,10 +887,9 @@ export function useTrackPreviewAudio(
       setPlayingTitle(null);
       setIsPlaying(false);
       setIsLoading(false);
-      setCurrentTime(0);
-      setDuration(30);
+      updateTimeSnapshot(0, 30);
     },
-    [cancelAutoAdvance, cancelActiveFade, disarmGestureResume, selfStop],
+    [cancelAutoAdvance, cancelActiveFade, disarmGestureResume, selfStop, updateTimeSnapshot],
   );
   stopRef.current = stop;
 
@@ -870,11 +952,34 @@ export function useTrackPreviewAudio(
       if (audioRef.current !== audio) return;
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         activeDurationRef.current = audio.duration;
-        setDuration(audio.duration);
+        updateTimeSnapshot(undefined, audio.duration);
       }
       applyPendingSeek(audio);
       if (audio.paused && autoAdvanceTimerRef.current === null) {
         setIsLoading(false);
+      }
+    });
+    audio.addEventListener("durationchange", () => {
+      if (audioRef.current !== audio) return;
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        activeDurationRef.current = audio.duration;
+        updateTimeSnapshot(undefined, audio.duration);
+      }
+    });
+    audio.addEventListener("seeked", () => {
+      if (audioRef.current !== audio) return;
+      if (activeKeyRef.current === null) return;
+      const ct =
+        Number.isFinite(audio.currentTime) && audio.currentTime >= 0 ? audio.currentTime : 0;
+      const dur =
+        Number.isFinite(audio.duration) && audio.duration > 0
+          ? audio.duration
+          : activeDurationRef.current;
+      if (dur > 0) {
+        activeDurationRef.current = dur;
+      }
+      if (pendingSeekRef.current === null) {
+        updateTimeSnapshot(ct, dur > 0 ? dur : undefined);
       }
     });
     audio.addEventListener("canplay", () => {
@@ -896,15 +1001,16 @@ export function useTrackPreviewAudio(
       const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
       if (dur > 0) {
         activeDurationRef.current = dur;
-        setDuration(dur);
       }
       if (pendingSeekRef.current === null) {
-        setCurrentTime(ct);
+        updateTimeSnapshot(ct, dur > 0 ? dur : undefined);
         const now = nowMs();
         if (now - lastPersistMsRef.current >= PERSIST_THROTTLE_MS) {
           lastPersistMsRef.current = now;
           emitPersistTick(audio);
         }
+      } else if (dur > 0) {
+        updateTimeSnapshot(undefined, dur);
       }
       if (!isFadingOutRef.current && dur > 2 && ct > 1) {
         const remaining = dur - ct;
@@ -937,7 +1043,7 @@ export function useTrackPreviewAudio(
         setPlayingTitle(null);
         setIsPlaying(false);
         setIsLoading(false);
-        setCurrentTime(0);
+        updateTimeSnapshot(0, undefined);
         return;
       }
 
@@ -950,8 +1056,7 @@ export function useTrackPreviewAudio(
       lastPersistMsRef.current = -Infinity;
       setPlayingKey(next.key);
       setPlayingTitle(next.title ?? null);
-      setCurrentTime(0);
-      setDuration(nextDur);
+      updateTimeSnapshot(0, nextDur);
       setErrorKey(null);
       setIsLoading(true);
       setIsPlaying(false);
@@ -1006,7 +1111,7 @@ export function useTrackPreviewAudio(
       setIsLoading(false);
       setPlayingKey(null);
       setPlayingTitle(null);
-      setCurrentTime(0);
+      updateTimeSnapshot(0, undefined);
       if (failedKey) setErrorKey(failedKey);
     });
 
@@ -1019,6 +1124,7 @@ export function useTrackPreviewAudio(
     disarmGestureResume,
     emitPersistTick,
     selfStop,
+    updateTimeSnapshot,
   ]);
 
   const toggleTrack = useCallback(
@@ -1146,8 +1252,7 @@ export function useTrackPreviewAudio(
       lastPersistMsRef.current = -Infinity;
       setPlayingKey(key);
       setPlayingTitle(title ?? null);
-      setCurrentTime(0);
-      setDuration(nextDur);
+      updateTimeSnapshot(0, nextDur);
       setErrorKey(null);
       setIsLoading(true);
       setIsPlaying(false);
@@ -1183,6 +1288,7 @@ export function useTrackPreviewAudio(
       disarmGestureResume,
       emitPersistTick,
       selfStop,
+      updateTimeSnapshot,
     ],
   );
 
@@ -1288,21 +1394,40 @@ export function useTrackPreviewAudio(
     };
   }, [cancelAutoAdvance, disarmGestureResume, selfStop]);
 
-  const progress = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
-
-  return {
+  return useMemo<TrackPreviewState>(() => {
+    return {
+      playingKey,
+      playingTitle,
+      isPlaying,
+      isLoading,
+      get progress() {
+        return timeSnapshotRef.current.progress;
+      },
+      get currentTime() {
+        return timeSnapshotRef.current.currentTime;
+      },
+      get duration() {
+        return timeSnapshotRef.current.duration;
+      },
+      errorKey,
+      toggleTrack,
+      toggleCurrent,
+      stop,
+      subscribeTime,
+      getTimeSnapshot,
+    };
+  }, [
     playingKey,
     playingTitle,
     isPlaying,
     isLoading,
-    progress,
-    currentTime,
-    duration,
     errorKey,
     toggleTrack,
     toggleCurrent,
     stop,
-  };
+    subscribeTime,
+    getTimeSnapshot,
+  ]);
 }
 
 export function useGlobalTrackPreview(): GlobalTrackPreviewController {
@@ -1498,8 +1623,6 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
   }, [
     meta,
     persistSnapshot,
-    preview.currentTime,
-    preview.duration,
     preview.isPlaying,
     preview.isLoading,
     preview.playingKey,

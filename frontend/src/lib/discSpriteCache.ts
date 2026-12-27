@@ -1,3 +1,4 @@
+import { withCoverWidth } from "./coverUrl";
 import { renderStaticLiquidFrame } from "./liquidSim";
 import type { VinylDiscSpec } from "./vinylPressing";
 import {
@@ -16,6 +17,8 @@ export interface DiscSpriteRequest {
   discIdx: number;
   disc: VinylDiscSpec;
   coverSrc?: string | null;
+  cacheKey?: string;
+  fallbackKey?: string;
 }
 
 const upgradedCache = new Map<string, HTMLCanvasElement>();
@@ -24,9 +27,27 @@ const startedKeys = new Set<string>();
 const pendingListeners = new Map<string, Set<() => void>>();
 
 let liquidQueueRunning = false;
-const liquidQueue: Array<{ key: string; req: DiscSpriteRequest }> = [];
+let cleanupTimer: ReturnType<typeof setTimeout> | null = null;
+let cacheGeneration = 0;
+const liquidQueue: Array<{ key: string; req: DiscSpriteRequest; gen: number }> = [];
 
-function buildSpriteKey(req: DiscSpriteRequest): string {
+function releaseCanvas(canvas: HTMLCanvasElement): void {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+function revokeTempBlobUrl(url: string): void {
+  if (!url.startsWith("blob:")) return;
+  try {
+    if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+      URL.revokeObjectURL(url);
+    }
+  } catch {
+    // Ignore revoke errors
+  }
+}
+
+export function buildDiscSpriteKey(req: DiscSpriteRequest): string {
   const d = req.disc;
   return [
     req.releaseId,
@@ -37,6 +58,16 @@ function buildSpriteKey(req: DiscSpriteRequest): string {
     (d.tertiary ?? "").toLowerCase(),
     d.labelColor.toLowerCase(),
     req.coverSrc ?? "",
+  ].join("|");
+}
+
+export function buildDiscFallbackKey(disc: VinylDiscSpec): string {
+  return [
+    disc.finish,
+    disc.base.toLowerCase(),
+    disc.secondary.toLowerCase(),
+    (disc.tertiary ?? "").toLowerCase(),
+    disc.labelColor.toLowerCase(),
   ].join("|");
 }
 
@@ -230,6 +261,7 @@ function pumpLiquidQueue(): void {
 
   window.setTimeout(() => {
     try {
+      if (next.gen !== cacheGeneration) return;
       const built = createOffscreenCanvas();
       if (built) {
         const { canvas, ctx } = built;
@@ -250,6 +282,10 @@ function pumpLiquidQueue(): void {
         ctx.restore();
 
         drawLabelAndRim(ctx, next.req.disc.labelColor, true);
+        if (next.gen !== cacheGeneration) {
+          releaseCanvas(canvas);
+          return;
+        }
         finishUpgrade(next.key, canvas);
       }
     } catch {
@@ -266,19 +302,22 @@ function pumpLiquidQueue(): void {
 function startAsyncUpgrade(key: string, req: DiscSpriteRequest): void {
   if (startedKeys.has(key) || upgradedCache.has(key)) return;
   startedKeys.add(key);
+  const gen = cacheGeneration;
 
   if (req.disc.finish === "liquid") {
-    liquidQueue.push({ key, req });
+    liquidQueue.push({ key, req, gen });
     pumpLiquidQueue();
     return;
   }
 
   if (req.disc.finish === "picture") {
-    if (!req.coverSrc) return;
+    const picSrc = withCoverWidth(req.coverSrc, 160);
+    if (!picSrc) return;
     // Display-only canvas (never calls toDataURL/getImageData), so omit crossOrigin
     // to render Discogs/CDN picture discs without CORS console errors.
-    loadImage(req.coverSrc)
+    loadImage(picSrc)
       .then((img) => {
+        if (gen !== cacheGeneration) return;
         const built = createOffscreenCanvas();
         if (!built) return;
         const { canvas, ctx } = built;
@@ -320,52 +359,64 @@ function startAsyncUpgrade(key: string, req: DiscSpriteRequest): void {
 
   const seed = `${req.releaseId}-${req.discIdx}`;
   Promise.all([
-    requestVinylDiscTextureUrl({ disc: req.disc, seed, size: SPRITE_SIZE, mini: true }),
+    requestVinylDiscTextureUrl({
+      disc: req.disc,
+      seed,
+      size: SPRITE_SIZE,
+      mini: true,
+      cache: false,
+    }),
     requestVinylGroovesOverlayUrl(SPRITE_SIZE),
   ])
     .then(async ([texUrl, groovesUrl]) => {
       if (!texUrl) return;
-      const [texImg, groovesImg] = await Promise.all([
-        loadImage(texUrl),
-        groovesUrl ? loadImage(groovesUrl).catch(() => null) : Promise.resolve(null),
-      ]);
-      const built = createOffscreenCanvas();
-      if (!built) return;
-      const { canvas, ctx } = built;
+      try {
+        if (gen !== cacheGeneration) return;
+        const [texImg, groovesImg] = await Promise.all([
+          loadImage(texUrl),
+          groovesUrl ? loadImage(groovesUrl).catch(() => null) : Promise.resolve(null),
+        ]);
+        if (gen !== cacheGeneration) return;
+        const built = createOffscreenCanvas();
+        if (!built) return;
+        const { canvas, ctx } = built;
 
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(CENTER, CENTER, OUTER_R, 0, Math.PI * 2);
-      ctx.clip();
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(CENTER, CENTER, OUTER_R, 0, Math.PI * 2);
+        ctx.clip();
 
-      ctx.drawImage(
-        texImg,
-        CENTER - OUTER_R,
-        CENTER - OUTER_R,
-        OUTER_R * 2,
-        OUTER_R * 2,
-      );
-      if (groovesImg) {
         ctx.drawImage(
-          groovesImg,
+          texImg,
           CENTER - OUTER_R,
           CENTER - OUTER_R,
           OUTER_R * 2,
           OUTER_R * 2,
         );
+        if (groovesImg) {
+          ctx.drawImage(
+            groovesImg,
+            CENTER - OUTER_R,
+            CENTER - OUTER_R,
+            OUTER_R * 2,
+            OUTER_R * 2,
+          );
+        }
+
+        // Crisp warm sheen wedge for physical vinyl dimensionality (zero blur)
+        ctx.beginPath();
+        ctx.moveTo(CENTER, CENTER);
+        ctx.arc(CENTER, CENTER, OUTER_R, -2.55, -1.98);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(255,255,255,0.1)";
+        ctx.fill();
+
+        ctx.restore();
+        drawLabelAndRim(ctx, req.disc.labelColor, true);
+        finishUpgrade(key, canvas);
+      } finally {
+        revokeTempBlobUrl(texUrl);
       }
-
-      // Crisp warm sheen wedge for physical vinyl dimensionality (zero blur)
-      ctx.beginPath();
-      ctx.moveTo(CENTER, CENTER);
-      ctx.arc(CENTER, CENTER, OUTER_R, -2.55, -1.98);
-      ctx.closePath();
-      ctx.fillStyle = "rgba(255,255,255,0.1)";
-      ctx.fill();
-
-      ctx.restore();
-      drawLabelAndRim(ctx, req.disc.labelColor, true);
-      finishUpgrade(key, canvas);
     })
     .catch(() => {
       pendingListeners.delete(key);
@@ -376,15 +427,16 @@ export function getDiscSprite(
   req: DiscSpriteRequest,
   onSpriteReady?: () => void,
 ): HTMLCanvasElement | null {
-  const key = buildSpriteKey(req);
+  const key = req.cacheKey ?? buildDiscSpriteKey(req);
   const upgraded = upgradedCache.get(key);
   if (upgraded) return upgraded;
 
-  let fallback = fallbackCache.get(key);
+  const fallbackKey = req.fallbackKey ?? buildDiscFallbackKey(req.disc);
+  let fallback = fallbackCache.get(fallbackKey);
   if (!fallback) {
     fallback = buildFallbackSprite(req.disc) ?? undefined;
     if (fallback) {
-      fallbackCache.set(key, fallback);
+      fallbackCache.set(fallbackKey, fallback);
     }
   }
 
@@ -393,7 +445,30 @@ export function getDiscSprite(
   return fallback ?? null;
 }
 
+export function cancelDiscSpriteCacheCleanup(): void {
+  if (cleanupTimer !== null) {
+    clearTimeout(cleanupTimer);
+    cleanupTimer = null;
+  }
+}
+
+export function scheduleDiscSpriteCacheCleanup(delayMs = 12_000): void {
+  cancelDiscSpriteCacheCleanup();
+  cleanupTimer = setTimeout(() => {
+    cleanupTimer = null;
+    clearDiscSpriteCache();
+  }, delayMs);
+}
+
 export function clearDiscSpriteCache(): void {
+  cancelDiscSpriteCacheCleanup();
+  cacheGeneration += 1;
+  for (const canvas of upgradedCache.values()) {
+    releaseCanvas(canvas);
+  }
+  for (const canvas of fallbackCache.values()) {
+    releaseCanvas(canvas);
+  }
   upgradedCache.clear();
   fallbackCache.clear();
   startedKeys.clear();

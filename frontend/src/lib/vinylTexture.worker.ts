@@ -32,16 +32,25 @@ const workerSelf = globalThis as unknown as WorkerScope;
 
 async function pixelsToBlob(pixels: Uint8ClampedArray, size: number): Promise<Blob | null> {
   if (typeof OffscreenCanvas === "undefined") return null;
+  let canvas: OffscreenCanvas | null = null;
   try {
-    const canvas = new OffscreenCanvas(size, size);
+    canvas = new OffscreenCanvas(size, size);
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
-    const copy = new Uint8ClampedArray(pixels);
-    ctx.putImageData(new ImageData(copy, size, size), 0, 0);
+    const source =
+      pixels.buffer instanceof ArrayBuffer
+        ? (pixels as Uint8ClampedArray<ArrayBuffer>)
+        : new Uint8ClampedArray(pixels);
+    ctx.putImageData(new ImageData(source, size, size), 0, 0);
     if (typeof canvas.convertToBlob !== "function") return null;
     return await canvas.convertToBlob({ type: "image/png" });
   } catch {
     return null;
+  } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
 }
 

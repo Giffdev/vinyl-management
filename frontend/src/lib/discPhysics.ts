@@ -98,6 +98,9 @@ const MAX_STEP_DT = 1 / 30;
 const SLEEP_SPEED_THRESHOLD = 14;
 const SLEEP_OMEGA_THRESHOLD = 0.3;
 
+let scratchGridHead = new Int32Array(0);
+let scratchGridNext = new Int32Array(0);
+
 function hashString(input: string): number {
   let h = 2166136261 >>> 0;
   for (let i = 0; i < input.length; i++) {
@@ -517,6 +520,7 @@ export function stepDiscPhysics(
   let gridRows = 1;
   let gridHead: Int32Array | null = null;
   let gridNext: Int32Array | null = null;
+  let cellCount = 0;
   if (useGrid) {
     let maxR = 10;
     for (let i = 0; i < active.length; i++) {
@@ -525,14 +529,21 @@ export function stepDiscPhysics(
     cellSize = Math.max(20, maxR * 2.2);
     gridCols = Math.max(1, Math.ceil(width / cellSize) + 2);
     gridRows = Math.max(1, Math.ceil(height / cellSize) + 2);
-    gridHead = new Int32Array(gridCols * gridRows);
-    gridNext = new Int32Array(active.length);
+    cellCount = gridCols * gridRows;
+    if (scratchGridHead.length < cellCount) {
+      scratchGridHead = new Int32Array(cellCount);
+    }
+    if (scratchGridNext.length < active.length) {
+      scratchGridNext = new Int32Array(active.length);
+    }
+    gridHead = scratchGridHead;
+    gridNext = scratchGridNext;
   }
 
   for (let iter = 0; iter < SOLVER_ITERATIONS; iter++) {
     // Pairwise circle-circle separation & impulse
     if (useGrid && gridHead && gridNext) {
-      gridHead.fill(-1);
+      gridHead.fill(-1, 0, cellCount);
       for (let i = 0; i < active.length; i++) {
         const b = active[i];
         const gx = Math.max(0, Math.min(gridCols - 1, Math.floor(b.x / cellSize) + 1));

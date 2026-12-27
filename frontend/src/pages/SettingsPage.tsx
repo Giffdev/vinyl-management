@@ -117,7 +117,11 @@ export function SettingsPage({
   useEffect(() => {
     if (!previewStatus?.progress.running) return;
     let active = true;
-    const timer = window.setInterval(() => {
+    let inFlight = false;
+    let timer = 0;
+    const poll = () => {
+      if (!active || inFlight || document.hidden) return;
+      inFlight = true;
       api
         .getPreviewStatus()
         .then((res) => {
@@ -131,11 +135,20 @@ export function SettingsPage({
         })
         .catch(() => {
           // Keep polling silently
+        })
+        .finally(() => {
+          inFlight = false;
         });
-    }, 3000);
+    };
+    timer = window.setInterval(poll, 3000);
+    const onVisibility = () => {
+      if (!document.hidden) poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       active = false;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [previewStatus?.progress.running, showPreviewNotice]);
 
