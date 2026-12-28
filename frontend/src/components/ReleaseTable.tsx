@@ -2,6 +2,7 @@ import type { MouseEvent } from "react";
 import { Star } from "lucide-react";
 import {
   type EditionStampLike,
+  extractCleanArtists,
   formatEditionStamp,
   formatPct,
   formatUsd,
@@ -116,7 +117,7 @@ export function ReleaseTable({
                           {item.title}
                         </div>
                         <div className="max-w-[360px] truncate font-mono text-[10px] tracking-[0.03em] text-[#a39686]">
-                          {item.artists.join(", ") || "Unknown"}
+                          {extractCleanArtists(item.artists).join(", ") || "Unknown"}
                         </div>
                       </div>
                     </div>
@@ -212,7 +213,7 @@ export function ReleaseTable({
                         {item.title}
                       </div>
                       <div className="max-w-[340px] truncate font-mono text-[10px] tracking-[0.03em] text-[#a39686]">
-                        {item.artists.join(", ") || "Unknown"}
+                        {extractCleanArtists(item.artists).join(", ") || "Unknown"}
                       </div>
                     </div>
                   </div>
