@@ -28,6 +28,7 @@ VinylFinishType = Literal[
     "black",
     "solid",
     "translucent",
+    "glow",
     "splatter",
     "swirl",
     "striped",

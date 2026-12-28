@@ -13,6 +13,7 @@ _DISCOGS_ARTIST_NUM_RE = re.compile(r"\s*\(\d+\)\s*$")
 _FINISH_ORDER: tuple[str, ...] = (
     "Liquid-Filled",
     "Picture Disc",
+    "Glow in the Dark",
     "Splatter",
     "Marble / Swirl / Galaxy",
     "Translucent / Clear",
@@ -32,6 +33,7 @@ _DISC_CONFIG_ORDER: tuple[str, ...] = (
 _OVERRIDE_FINISH_MAP = {
     "liquid": "Liquid-Filled",
     "picture": "Picture Disc",
+    "glow": "Glow in the Dark",
     "splatter": "Splatter",
     "swirl": "Marble / Swirl / Galaxy",
     "galaxy": "Marble / Swirl / Galaxy",
@@ -58,6 +60,7 @@ _LIQUID_RE = re.compile(
     re.IGNORECASE,
 )
 _PICTURE_RE = re.compile(r"\bpicture(?:\s*disc)?\b", re.IGNORECASE)
+_GLOW_RE = re.compile(r"\b(?:glows?[\s-]+in[\s-]+the[\s-]+dark|gitd)\b", re.IGNORECASE)
 _SPLATTER_RE = re.compile(r"\bsplatter\b", re.IGNORECASE)
 _SWIRL_RE = re.compile(r"\b(?:swirl|marbled?|galaxy|cornetto|nebula)\b", re.IGNORECASE)
 _TRANSLUCENT_RE = re.compile(
@@ -277,11 +280,15 @@ def _has_edition_stamp(edition: dict[str, Any] | None) -> bool:
     return _format_edition_stamp(edition) is not None
 
 
-def _classify_finish_from_text(text: str, is_picture_desc: bool = False) -> str:
+def _classify_finish_from_text(
+    text: str, is_picture_desc: bool = False, is_glow_desc: bool = False
+) -> str:
     if _LIQUID_RE.search(text):
         return "Liquid-Filled"
     if is_picture_desc or _PICTURE_RE.search(text):
         return "Picture Disc"
+    if is_glow_desc or _GLOW_RE.search(text):
+        return "Glow in the Dark"
     if _SPLATTER_RE.search(text):
         return "Splatter"
     if _SWIRL_RE.search(text):
@@ -368,6 +375,7 @@ def _classify_release_pressing(
                 _classify_finish_from_text(
                     fmt_text,
                     is_picture_desc=is_picture_desc or ("picture disc" in fmt_descs),
+                    is_glow_desc=any(_GLOW_RE.search(d) for d in fmt_descs),
                 )
             )
     if candidate_finishes:

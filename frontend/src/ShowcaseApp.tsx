@@ -1,8 +1,6 @@
 import {
-  ArrowDownWideNarrow,
   ArrowLeft,
   ArrowUp,
-  ArrowUpNarrowWide,
   ChevronDown,
   ChevronRight,
   Grid3x3,
@@ -29,6 +27,7 @@ import {
   readSavedPuckCorner,
 } from "./components/FloatingVinylPuck";
 import { ReleaseTable } from "./components/ReleaseTable";
+import { ShelfSortControls } from "./components/ShelfSortControls";
 import { ShowcaseReleaseDetail } from "./components/ShowcaseReleaseDetail";
 import { WalnutShelfGrid } from "./components/WalnutShelfGrid";
 import { mergeIdenticalArtistGroups } from "./lib/artistGroups";
@@ -40,6 +39,12 @@ import {
 } from "./lib/format";
 import { mediaTypeLabel } from "./lib/mediaType";
 import { pickRandomReleaseId, rememberRandomPick } from "./lib/randomSpin";
+import {
+  ARTIST_SORT_FIELDS,
+  compareAlphabetically,
+  compareArtistGroups,
+  readShelfSort,
+} from "./lib/shelfSort";
 import {
   captureShelfSnapshot,
   getGroupDirection,
@@ -77,6 +82,15 @@ const MEDIA_TYPE_PILLS: Array<{ value: "ALL" | SeriesMediaType; label: string }>
   { value: "other", label: "Other" },
 ];
 const MOBILE_FILTERS_QUERY = "(max-width: 639px)";
+const SORT_STORAGE_KEY = "vinyl-archive:showcase-sort:v1";
+const ARTIST_SORT_KEY = "vinyl-archive:showcase-artist-sort:v1";
+const SORT_FIELDS: Record<ShowcaseSortKey, string> = {
+  purchase_date: "Recently Purchased",
+  title: "Title",
+  artist: "Artist",
+  year: "Release Year",
+  disc_count: "Disc Count",
+};
 
 interface GroupedSection {
   key: string;
@@ -137,8 +151,12 @@ export function ShowcaseApp() {
   const [groupBy, setGroupBy] = useState<CollectionGroupMode>("none");
   const [onlyMultiGroups, setOnlyMultiGroups] = useState(true);
   const [showOtherBucket, setShowOtherBucket] = useState(false);
-  const [sortBy, setSortBy] = useState<ShowcaseSortKey>("purchase_date");
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const [{ sortBy, sortDir }, setSort] = useState(() =>
+    readShelfSort(SORT_STORAGE_KEY, SORT_FIELDS, "purchase_date"),
+  );
+  const [artistSort, setArtistSort] = useState(() =>
+    readShelfSort(ARTIST_SORT_KEY, ARTIST_SORT_FIELDS, "artist"),
+  );
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
 
   const [shelfCols, setShelfCols] = useState<number>(() => getShelfCols());
@@ -187,27 +205,32 @@ export function ShowcaseApp() {
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setError(null);
-    fetch("./data/collection.json", { cache: "no-cache" })
-      .then(async (res) => {
+    let timer: number | undefined;
+    // A static showcase has no sync API. Revalidate only an empty or provisional
+    // export, with a bound for genuinely empty collections and interrupted imports.
+    const deadline = Date.now() + 15 * 60_000;
+    const load = async () => {
+      try {
+        const res = await fetch("./data/collection.json", { cache: "no-cache" });
         if (!res.ok) throw new Error(`Could not load collection (${res.status})`);
-        return (await res.json()) as ShowcaseCollectionData;
-      })
-      .then((payload) => {
+        const payload: ShowcaseCollectionData = await res.json();
         if (cancelled) return;
-        setData(payload);
+        setData((prev) => (prev && prev.generated_at === payload.generated_at ? prev : payload));
         if (payload.title) document.title = payload.title;
-      })
-      .catch((err) => {
+        if (Date.now() < deadline && (!payload.items.length || payload.pending_details)) {
+          timer = window.setTimeout(load, payload.items.length ? 30_000 : 5_000);
+        }
+      } catch (err) {
         if (cancelled) return;
         setError(err instanceof Error ? err.message : "Failed to load collection");
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setLoading(false);
-      });
+      }
+    };
+    void load();
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, []);
 
@@ -589,13 +612,12 @@ export function ShowcaseApp() {
           return cmp !== 0 ? cmp : a.title.localeCompare(b.title);
         }
         case "artist":
-          return (a.artists[0] || "").localeCompare(b.artists[0] || "") * dir;
+        case "title":
+          return compareAlphabetically(a, b, sortBy) * dir;
         case "year":
           return ((a.year ?? 0) - (b.year ?? 0)) * dir;
         case "disc_count":
           return (a.disc_count - b.disc_count) * dir;
-        default:
-          return a.title.localeCompare(b.title) * dir;
       }
     });
     return list;
@@ -668,9 +690,10 @@ export function ShowcaseApp() {
     const buckets = Array.from(bucketMap.values());
     const mergedBuckets =
       groupBy === "artist" ? mergeIdenticalArtistGroups(buckets) : buckets;
-    const allGroups = mergedBuckets.sort(
-      (a, b) => b.items.length - a.items.length || a.title.localeCompare(b.title),
-    );
+    const allGroups = mergedBuckets.sort((a, b) => {
+      if (groupBy === "artist") return compareArtistGroups(a, b, artistSort);
+      return b.items.length - a.items.length || a.title.localeCompare(b.title);
+    });
     const visibleGroups: GroupedSection[] = [];
     for (const grp of allGroups) {
       if (onlyMultiGroups && grp.items.length < 2) {
@@ -679,15 +702,14 @@ export function ShowcaseApp() {
         visibleGroups.push(grp);
       }
     }
-    const dedupedOther = Array.from(
-      new Map(otherItems.map((it) => [it.release_id, it])).values(),
-    );
+    // Keep the original shelf order and show each release only once across singleton credits.
+    const otherIds = new Set(otherItems.map((it) => it.release_id));
     return {
       visibleGroups,
-      otherItems: dedupedOther,
+      otherItems: filtered.filter((it) => otherIds.delete(it.release_id)),
       otherLabel: groupBy === "series" ? "Standalone / Untagged" : "Single / Various Artists",
     };
-  }, [filtered, groupBy, onlyMultiGroups]);
+  }, [filtered, groupBy, onlyMultiGroups, artistSort]);
 
   const activeFilterCount =
     (styleFilter !== "ALL" ? 1 : 0) +
@@ -696,8 +718,7 @@ export function ShowcaseApp() {
     (editionFilter !== "ALL" ? 1 : 0) +
     (seriesFilter !== "ALL" ? 1 : 0) +
     (artistFilter !== "ALL" ? 1 : 0) +
-    (groupBy === "series" && mediaTypeFilter !== "ALL" ? 1 : 0) +
-    (sortBy !== "purchase_date" || sortDir !== "desc" ? 1 : 0);
+    (groupBy === "series" && mediaTypeFilter !== "ALL" ? 1 : 0);
 
   const hasActiveFilters = activeFilterCount > 0 || query.trim().length > 0;
 
@@ -710,8 +731,6 @@ export function ShowcaseApp() {
     setSeriesFilter("ALL");
     setArtistFilter("ALL");
     setMediaTypeFilter("ALL");
-    setSortBy("purchase_date");
-    setSortDir("desc");
   };
 
   const {
@@ -795,18 +814,29 @@ export function ShowcaseApp() {
   const selectCls =
     "w-full min-w-0 rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] px-2.5 py-1.5 text-[11.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none";
 
+  const recordSortControls = (
+    <ShelfSortControls
+      label={groupBy === "artist" ? "Sort records by" : "Sort by"}
+      fields={SORT_FIELDS}
+      storageKey={SORT_STORAGE_KEY}
+      sortBy={sortBy}
+      sortDir={sortDir}
+      onChange={setSort}
+    />
+  );
+
   const filterDialogNode = (
     <div
       ref={filterPanelRef}
       role="dialog"
-      aria-label="Filter and sort collection"
+      aria-label="Filter collection"
       aria-modal={isMobileViewport && filterOpen ? true : undefined}
       onClick={(e) => e.stopPropagation()}
       className={`filter-popover ${filterOpen ? "is-open" : ""}`}
     >
       <div className="filter-popover-header">
         <span className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-[#f2ece1]">
-          Filters &amp; Sort
+          Filters
         </span>
         <button
           type="button"
@@ -947,37 +977,6 @@ export function ShowcaseApp() {
           </div>
         </div>
 
-        <div className="min-w-0">
-          <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-            Sort Order
-          </div>
-          <div className="flex min-w-0 items-center gap-2">
-            <select
-              aria-label="Sort by"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as ShowcaseSortKey)}
-              className={`${selectCls} flex-1`}
-            >
-              <option value="purchase_date">Recently Purchased</option>
-              <option value="title">Title</option>
-              <option value="artist">Artist</option>
-              <option value="year">Release Year</option>
-              <option value="disc_count">Disc Count</option>
-            </select>
-            <button
-              type="button"
-              onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
-              aria-label="Toggle sort direction"
-              className="shrink-0 rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] p-1.5 text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#d6a054]"
-            >
-              {sortDir === "asc" ? (
-                <ArrowUpNarrowWide className="h-3.5 w-3.5" />
-              ) : (
-                <ArrowDownWideNarrow className="h-3.5 w-3.5" />
-              )}
-            </button>
-          </div>
-        </div>
       </div>
 
       <div className="filter-popover-footer font-mono text-[10px] text-[#796d5e] tabular-nums">
@@ -1308,6 +1307,16 @@ export function ShowcaseApp() {
                     ))}
                   </div>
 
+                  {groupBy === "artist" ? (
+                    <ShelfSortControls
+                      label="Sort artists by"
+                      fields={ARTIST_SORT_FIELDS}
+                      storageKey={ARTIST_SORT_KEY}
+                      {...artistSort}
+                      onChange={setArtistSort}
+                    />
+                  ) : recordSortControls}
+
                   <div className="flex items-center gap-1.5 sm:gap-2">
                     <button
                       type="button"
@@ -1379,7 +1388,7 @@ export function ShowcaseApp() {
                             ? `Filters (${activeFilterCount} active)`
                             : "Filters"
                         }
-                        title="Filters & sort"
+                        title="Filters"
                         aria-expanded={filterOpen}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -1422,30 +1431,33 @@ export function ShowcaseApp() {
                 </div>
               </div>
 
-              {groupBy === "series" && (
+              {groupBy !== "none" && (
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(242,236,225,0.08)] pb-3">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {MEDIA_TYPE_PILLS.map((pill) => (
-                      <button
-                        key={pill.value}
-                        type="button"
-                        onClick={() => setMediaTypeFilter(pill.value)}
-                        className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] transition ${
-                          mediaTypeFilter === pill.value
-                            ? "border-[#d6a054] bg-[#d6a054] font-semibold text-[#161310]"
-                            : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
-                        }`}
-                      >
-                        {pill.label}
-                      </button>
-                    ))}
-                  </div>
+                  {groupBy === "artist" && recordSortControls}
+                  {groupBy === "series" && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {MEDIA_TYPE_PILLS.map((pill) => (
+                        <button
+                          key={pill.value}
+                          type="button"
+                          onClick={() => setMediaTypeFilter(pill.value)}
+                          className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] transition ${
+                            mediaTypeFilter === pill.value
+                              ? "border-[#d6a054] bg-[#d6a054] font-semibold text-[#161310]"
+                              : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
+                          }`}
+                        >
+                          {pill.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => setOnlyMultiGroups((cur) => !cur)}
                     className="font-mono text-[10px] uppercase tracking-[0.07em] text-[#a39686] hover:text-[#f2ece1]"
                   >
-                    {onlyMultiGroups ? "2+ Records Only" : "Showing All Groups"}
+                    {onlyMultiGroups ? "Include 1-Record Groups" : "2+ Records Only"}
                   </button>
                 </div>
               )}
@@ -1456,9 +1468,13 @@ export function ShowcaseApp() {
                 </div>
               ) : filtered.length === 0 ? (
                 <div className="py-20 text-center">
-                  <p className="font-serif text-lg text-[#f2ece1]">No matching pressings</p>
+                  <p className="font-serif text-lg text-[#f2ece1]">
+                    {items.length ? "No matching pressings" : "No records yet"}
+                  </p>
                   <p className="mt-1 text-xs text-[#796d5e]">
-                    Try clearing your search or active filter selection.
+                    {items.length
+                      ? "Try clearing your search or active filter selection."
+                      : "Records will appear here after the first collection overview is imported."}
                   </p>
                   {hasActiveFilters && (
                     <button

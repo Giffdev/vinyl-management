@@ -718,6 +718,8 @@ export const VinylDiscSvg = memo(function VinylDiscSvg({
   const sideArt = selectedArt !== failedArt ? selectedArt : undefined;
   const pictureSrc = sideArt || coverSrc;
   const usePictureCover = isPicture && Boolean(pictureSrc);
+  const isGlow = disc.finish === "glow";
+  const showHalo = isGlow && !mini;
   const isLiquid = disc.finish === "liquid";
   const isLiveLiquid = isLiquid && (liveLiquid ?? !mini);
   const canvasSize = mini ? 144 : 384;
@@ -821,7 +823,8 @@ export const VinylDiscSvg = memo(function VinylDiscSvg({
   }, [canvasSupported, sheenOverlayUrl, sheenTexKey, sheenIsDark, sheenSize]);
 
   const useLiveLiquidCanvas = isLiveLiquid && canvasSupported;
-  const waitingForWorkerTexture = canvasSupported && !isLiquid && !usePictureCover && textureUrl === null;
+  const waitingForWorkerTexture =
+    canvasSupported && !isLiquid && !isGlow && !usePictureCover && textureUrl === null;
 
   useEffect(() => {
     pausedRef.current = paused;
@@ -1436,7 +1439,7 @@ export const VinylDiscSvg = memo(function VinylDiscSvg({
 
   const body = (
     <>
-      {disc.finish === "black" && <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-b)`} />}
+      {(disc.finish === "black" || isGlow) && <circle cx={c} cy={c} r={R} fill={`url(#${safeId}-b)`} />}
       {disc.finish === "solid" && (
         <>
           <circle cx={c} cy={c} r={R} fill={disc.base} />
@@ -1636,7 +1639,7 @@ export const VinylDiscSvg = memo(function VinylDiscSvg({
   const liquidDeepTone = isDarkOil ? "#050608" : shiftHexLuminance(disc.secondary, -0.34);
 
   return (
-    <div className="vinyl-disc-surface">
+    <div className="vinyl-disc-surface" style={showHalo ? { overflow: "visible" } : undefined}>
       {isLiveLiquid && (
         <canvas
           ref={canvasRef}
@@ -1650,6 +1653,7 @@ export const VinylDiscSvg = memo(function VinylDiscSvg({
         viewBox="0 0 264 264"
         xmlns="http://www.w3.org/2000/svg"
         data-finish={disc.finish}
+        overflow={showHalo ? "visible" : undefined}
       >
         <defs>
           <clipPath id={`${safeId}-clip`}>
@@ -1690,6 +1694,24 @@ export const VinylDiscSvg = memo(function VinylDiscSvg({
               <stop offset="48%" stopColor="#090a0c" />
               <stop offset="78%" stopColor="#18191d" />
               <stop offset="100%" stopColor="#060708" />
+            </radialGradient>
+          )}
+          {showHalo && (
+            <radialGradient id={`${safeId}-halo`}>
+              <stop offset="80%" stopColor={disc.secondary} stopOpacity={0.62} />
+              <stop offset="85%" stopColor={disc.secondary} stopOpacity={0.28} />
+              <stop offset="92%" stopColor={disc.secondary} stopOpacity={0.08} />
+              <stop offset="100%" stopColor={disc.secondary} stopOpacity={0} />
+            </radialGradient>
+          )}
+          {textureUrl === null && isGlow && (
+            <radialGradient id={`${safeId}-b`}>
+              <stop offset="34%" stopColor={shiftHexLuminance(disc.secondary, 0.62)} />
+              <stop offset="42%" stopColor={disc.secondary} />
+              <stop offset="62%" stopColor={shiftHexLuminance(disc.base, 0.4)} />
+              <stop offset="80%" stopColor={shiftHexLuminance(disc.base, 0.32)} />
+              <stop offset="95%" stopColor={disc.secondary} />
+              <stop offset="99%" stopColor={shiftHexLuminance(disc.secondary, 0.8)} />
             </radialGradient>
           )}
           {textureUrl === null && disc.finish === "solid" && (
@@ -1817,6 +1839,9 @@ export const VinylDiscSvg = memo(function VinylDiscSvg({
               </radialGradient>
             ))}
         </defs>
+        {showHalo && (
+          <circle cx={c} cy={c} r={R * 1.25} fill={`url(#${safeId}-halo)`} pointerEvents="none" />
+        )}
         <g
           clipPath={`url(#${safeId}-clip)`}
           opacity={textureUrl !== null || useLiveLiquidCanvas || usePictureCover ? 1 : discOpacity}

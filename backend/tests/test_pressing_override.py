@@ -97,6 +97,15 @@ def test_release_photos_and_per_side_showcase_art(tmp_path: Path):
     assert payload["items"][0]["pressing_override"]["discs"][0]["back_image"] is None
 
 
+def test_glow_override_round_trip(tmp_path: Path):
+    client, _ = _build_client(tmp_path)
+    disc = {"finish": "glow", "base": "#c96288", "secondary": "#f0aac2"}
+    response = client.put("/api/collection/9001/pressing", json={"discs": [disc]})
+    assert response.status_code == 200
+    saved = client.get("/api/collection/9001").json()["pressing_override"]["discs"][0]
+    assert {key: saved[key] for key in disc} == disc
+
+
 def test_pressing_override_store_persistence(tmp_path: Path):
     store = VinylStore(tmp_path / "store.db")
     assert store.get_pressing_override(9001) is None

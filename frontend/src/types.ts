@@ -22,6 +22,7 @@ export type VinylFinishType =
   | "black"
   | "solid"
   | "translucent"
+  | "glow"
   | "splatter"
   | "swirl"
   | "striped"

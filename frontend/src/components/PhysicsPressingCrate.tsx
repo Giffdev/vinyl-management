@@ -39,12 +39,15 @@ import {
   getDiscSprite,
   scheduleDiscSpriteCacheCleanup,
 } from "../lib/discSpriteCache";
-import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import {
-  resolveVinylPressing,
-  type VinylDiscSpec,
-  type VinylFinish,
-} from "../lib/vinylPressing";
+  FINISH_TO_BUCKET,
+  PRESSING_FINISH_COLORS as FINISH_COLORS,
+  PRESSING_FINISH_ORDER as FINISH_ORDER,
+  pressingFinishPriority,
+  type FinishBucket,
+} from "../lib/pressingBreakdown";
+import { prefersReducedMotion } from "../lib/useAnimatedMount";
+import { resolveVinylPressing, type VinylDiscSpec } from "../lib/vinylPressing";
 import type { FormatInfo, PressingOverrideRecord } from "../types";
 
 export interface PressingCrateItem {
@@ -63,53 +66,6 @@ interface PhysicsPressingCrateProps {
   paused?: boolean;
   formatCoverSrc?: (url: string | null) => string | null;
 }
-
-const FINISH_ORDER = [
-  "Liquid-Filled",
-  "Picture Disc",
-  "Splatter",
-  "Marble / Swirl / Galaxy",
-  "Translucent / Clear",
-  "Solid Colored",
-  "Classic Black",
-] as const;
-
-type FinishBucket = (typeof FINISH_ORDER)[number];
-
-const FINISH_COLORS: Record<FinishBucket, string> = {
-  "Liquid-Filled": "#6eb5c0",
-  "Picture Disc": "#c49cd8",
-  Splatter: "#d98276",
-  "Marble / Swirl / Galaxy": "#9b89c4",
-  "Translucent / Clear": "#89b4c4",
-  "Solid Colored": "#d6a054",
-  "Classic Black": "#4a423a",
-};
-
-const FINISH_TO_BUCKET: Record<VinylFinish, FinishBucket> = {
-  liquid: "Liquid-Filled",
-  picture: "Picture Disc",
-  splatter: "Splatter",
-  swirl: "Marble / Swirl / Galaxy",
-  galaxy: "Marble / Swirl / Galaxy",
-  translucent: "Translucent / Clear",
-  smoke: "Translucent / Clear",
-  solid: "Solid Colored",
-  striped: "Solid Colored",
-  split: "Solid Colored",
-  metallic: "Solid Colored",
-  black: "Classic Black",
-};
-
-const FINISH_PRIORITY: Record<FinishBucket, number> = {
-  "Liquid-Filled": 0,
-  "Picture Disc": 1,
-  Splatter: 2,
-  "Marble / Swirl / Galaxy": 3,
-  "Translucent / Clear": 4,
-  "Solid Colored": 5,
-  "Classic Black": 6,
-};
 
 interface CrateDiscEntry {
   id: string;
@@ -311,7 +267,7 @@ export function PhysicsPressingCrate({
       let bestPrio = 99;
       discs.forEach((disc, idx) => {
         const bucket = FINISH_TO_BUCKET[disc.finish] ?? "Classic Black";
-        const prio = FINISH_PRIORITY[bucket];
+        const prio = pressingFinishPriority(bucket);
         if (prio < bestPrio) {
           bestPrio = prio;
           bestIdx = idx;
@@ -366,7 +322,7 @@ export function PhysicsPressingCrate({
     const sortEntries = (list: CrateDiscEntry[]) =>
       list.sort(
         (a, b) =>
-          FINISH_PRIORITY[a.bucket] - FINISH_PRIORITY[b.bucket] ||
+          pressingFinishPriority(a.bucket) - pressingFinishPriority(b.bucket) ||
           a.item.title.localeCompare(b.item.title) ||
           a.discIdx - b.discIdx,
       );

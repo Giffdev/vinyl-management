@@ -5,7 +5,7 @@ import vinylTextureCoreSource from "../lib/vinylTextureCore.ts?raw";
 // @ts-expect-error Vite raw import provides source text in Vitest without @types/node
 import vinylTextureWorkerSource from "../lib/vinylTexture.worker.ts?raw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { VinylDiscSpec } from "../lib/vinylPressing";
+import { DEFAULT_GLOW_COLORS, type VinylDiscSpec } from "../lib/vinylPressing";
 import {
   clearVinylTextureCache,
   getVinylDiscTextureUrl,
@@ -75,6 +75,7 @@ const ALL_FINISHES: VinylDiscSpec[] = [
   { label: "Black", finish: "black", base: "#151619", secondary: "#2a2d33", labelColor: "#c89648" },
   { label: "Solid", finish: "solid", base: "#a82d31", secondary: "#dc625e", labelColor: "#d4b47c" },
   { label: "Clear", finish: "translucent", base: "#c4c9cf", secondary: "#f0f2f5", labelColor: "#8eaec9" },
+  { label: "Glow", finish: "glow", ...DEFAULT_GLOW_COLORS, labelColor: "#d4b47c" },
   { label: "Splatter", finish: "splatter", base: "#c4c9cf", secondary: "#17181c", tertiary: "#a82d31", labelColor: "#c98e7c" },
   { label: "Swirl", finish: "swirl", base: "#dcd4c4", secondary: "#5a6069", tertiary: "#2a7c8c", labelColor: "#9cb89c" },
   { label: "Striped", finish: "striped", base: "#cf6c2b", secondary: "#244a8c", tertiary: "#f7f3eb", labelColor: "#cfad76" },
@@ -113,7 +114,7 @@ describe("vinylTexture", () => {
     expect(spy).toHaveBeenCalled();
   });
 
-  it("is deterministic for identical disc + seed inputs across all 12 finishes", () => {
+  it("is deterministic for identical disc + seed inputs across all finishes", () => {
     installMockCanvas2D();
 
     for (const disc of ALL_FINISHES) {
@@ -129,7 +130,7 @@ describe("vinylTexture", () => {
   it("varies procedurally across different seeds for patterned finishes", () => {
     installMockCanvas2D();
     const seededFinishes = ALL_FINISHES.filter((d) =>
-      ["smoke", "splatter", "swirl", "galaxy", "split", "striped", "metallic", "liquid"].includes(
+      ["glow", "smoke", "splatter", "swirl", "galaxy", "split", "striped", "metallic", "liquid"].includes(
         d.finish,
       ),
     );
@@ -141,6 +142,21 @@ describe("vinylTexture", () => {
       expect(s2).toBeTruthy();
       expect(s1).not.toBe(s2);
     }
+  });
+
+  it("lights the green phosphor and rim without filling the label hole", () => {
+    const { created } = installMockCanvas2D();
+    const disc = ALL_FINISHES.find((d) => d.finish === "glow")!;
+    getVinylDiscTextureUrl({ disc, seed: "glowing", size: 256 });
+    const { pixels } = created[0];
+    const center = (128 * 256 + 128) * 4;
+    const body = center + 80 * 4;
+    const rim = center + 125 * 4;
+    expect(pixels[center + 3]).toBe(0);
+    expect(pixels[body + 1]).toBeGreaterThan(205);
+    expect(pixels[body + 1]).toBeGreaterThan(Math.max(pixels[body], pixels[body + 2]) + 20);
+    expect(pixels[rim]).toBeGreaterThan(pixels[body] + 35);
+    expect(pixels[rim + 3]).toBe(255);
   });
 
   it("produces translucent alpha ranges on clear/smoke/galaxy/liquid and clean center label holes", () => {

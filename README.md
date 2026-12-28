@@ -14,7 +14,7 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
   <tr>
     <td width="50%" valign="top">
       <strong>Gatefold Detail &amp; Multi-LP Box Sets</strong><br />
-      Cover-extracted album-world gradients, cover-matched 3D box thickness, fanned spinning vinyls across 12 pressing finishes, and per-disc tracklist switching.<br /><br />
+      Cover-extracted album-world gradients, cover-matched 3D box thickness, fanned spinning vinyls across 13 pressing finishes, and per-disc tracklist switching.<br /><br />
       <img src="docs/screenshots/gatefold-detail.webp" alt="Gatefold detail view of a 6LP Galaxy Box Set" />
     </td>
     <td width="50%" valign="top">
@@ -30,6 +30,8 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
 ## Highlights & Features
 
 ### Collection & Walnut Record Shelves (`#/`)
+- **Shelf sorting:** Use **Sort by** on the dashboard or showcase toolbar. Title and Artist start A–Z; toggle to Z–A to reverse. Artist order ignores leading “The”, “A”, and “An” without changing displayed names. Each shelf remembers its own order in this browser, even when you clear filters.
+- **By Artist:** Groups start in name order (A–Z). Use **Sort artists by** to reverse names or choose **Record count** (most or fewest matching records first, ties A–Z). **Sort records by** controls the albums inside each group independently.
 - **Warm Analog Listening Room UI:** Tactile walnut planks with overhead jacket lighting, proportional sleeve sizing (**12"**, **10"**, and **7"** singles resting flush on the shelf while mixed `2LP + bonus 7"` sets stay full 12" size), and a compact sortable table toggle.
 - **Coupled-Carousel Grouping:** Switch smoothly between **All**, **By Franchise** (AI-assisted or manual Anime / Game / Movie / TV / Other grouping), and **By Artist** with animated shelf sweeps and synchronized walnut plank motion.
 - **Instant Navigation:** Sticky search & filter bar (`/` or `⌘K` / `Ctrl+K` across title, artist, label, catalog #, tracklist, and notes), multi-facet filters (Style, Franchise, Artist, Genre, Format, Retailer, Purchase / Receipt status, Rating), and a floating **↑ Top** button.
@@ -37,8 +39,9 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
 - **Exact pressing photos:** In **Change Cover**, browse the Discogs photos for your specific release and select a front, back, or alternate sleeve to cache as the cover. Under **Vinyl Pressing Appearance**, choose each LP side and select a center label (or a full-face photo for Picture Disc). Save the override to show it on the dashboard and showcase. Side images load from Discogs; unassigned or unavailable sides use the original rendering. Nothing is written back to Discogs.
 
 ### Interactive Gatefold Album Detail (`#/release/<id>`)
-- **12 Procedural Vinyl Pressing Finishes** rendered off the main thread in a priority **Web Worker** pool:
-  - *Classic Black*, *Solid*, *Translucent / Clear*, *Splatter*, *Swirl / Marble*, *Striped*, *Smoke / Haze*, *Split (Half/Half)*, *Metallic*, *Galaxy*, *Liquid / Oil Fill* (with live gravity & drag slosh physics), and *Picture Disc* (full-bleed cover art under pressed grooves).
+- **13 Procedural Vinyl Pressing Finishes** rendered off the main thread in a priority **Web Worker** pool:
+  - *Classic Black*, *Solid*, *Translucent / Clear*, *Glow in the Dark*, *Splatter*, *Swirl / Marble*, *Striped*, *Smoke / Haze*, *Split (Half/Half)*, *Metallic*, *Galaxy*, *Liquid / Oil Fill* (with live gravity & drag slosh physics), and *Picture Disc* (full-bleed cover art under pressed grooves).
+  - Discogs formats marked `Glow In The Dark`, `Glow-in-the-Dark`, or `GITD` use the stated color or default to pale green. Adjust the body and glow tints under **Manage & Ledger → Vinyl Pressing Appearance**.
 - **Physical Packaging & Motion:** Weight-ordered FLIP open/close animations (`1LP` → `2LP` → `3LP` → `Box Set`), cover-matched 3D box thickness, 4-beat sibling album switching (`←` / `→`), click-or-drag disc pull-out & return, and manual per-disc pressing visual overrides.
 - **Integrated Collector Management (`Manage & Ledger` tab):**
   - Local purchase ledger with retailer autocomplete and built-in **FX & proportional shipping split calculator**.
@@ -200,6 +203,7 @@ All secrets and paths are supplied at runtime via environment variables or optio
    docker compose up -d
    ```
    Open `http://localhost:7577` and follow the Day-0 Getting Started checklist to run your first sync.
+   On an empty collection, the shelves populate from the Discogs overview before per-release details and prices finish. An open showcase checks for the first export and updated details for up to 15 minutes; reload later if the import takes longer.
 4. *(Optional)* Publish the **zero-API static showcase** alongside your dashboard: uncomment `SHOWCASE_EXPORT_DIR=/data/showcase-site` in `.env`, then run:
    ```bash
    docker compose --profile showcase up -d

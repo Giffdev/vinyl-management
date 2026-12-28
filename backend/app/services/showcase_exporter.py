@@ -633,6 +633,9 @@ def build_showcase_payload(
         "github_url": _sanitize_public_url(github_url),
         "generated_at": utc_now_iso(),
         "total_records": len(items),
+        "pending_details": any(
+            not (rel.get("details_fetched_at") or rel.get("tracklist")) for rel in releases
+        ),
         "total_discs": sum(i["disc_count"] for i in items),
         "items": items,
         "facets": {

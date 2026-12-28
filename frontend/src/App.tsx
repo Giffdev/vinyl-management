@@ -26,7 +26,7 @@ import {
 import { prefersReducedMotion } from "./lib/useAnimatedMount";
 import { useGlobalTrackPreview } from "./lib/useTrackPreviewAudio";
 import { warmSharedVinylOverlays } from "./lib/vinylTexture";
-import { CollectionPage, DEFAULT_COLLECTION_VIEW_STATE } from "./pages/CollectionPage";
+import { CollectionPage, initialCollectionViewState } from "./pages/CollectionPage";
 import { PurchasesPage } from "./pages/PurchasesPage";
 import { ReleaseDetailPage } from "./pages/ReleaseDetailPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -159,7 +159,7 @@ export function App() {
   const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(initialRoute.releaseId);
   const [returnTab, setReturnTab] = useState<"collection" | "stats" | "purchases">("collection");
   const [collectionViewState, setCollectionViewState] = useState<CollectionViewState>(
-    DEFAULT_COLLECTION_VIEW_STATE,
+    initialCollectionViewState,
   );
   const [collectionNavIds, setCollectionNavIds] = useState<number[]>([]);
   const [transitionOrigin, setTransitionOrigin] = useState<ReleaseTransitionOrigin | null>(null);
@@ -685,6 +685,14 @@ export function App() {
         setSyncStatus(next);
         if (!next.progress.running) {
           await loadAll();
+        } else if (
+          !items.length && next.progress.job_type !== "prices" && next.progress.current > 0
+        ) {
+          const [col, st] = await Promise.all([api.getCollection(), api.getStats(10)]);
+          if (!active) return;
+          setItems(col.items);
+          setFacets(col.facets);
+          setStats(st);
         }
       } catch {
         // retry on next tick
@@ -704,7 +712,7 @@ export function App() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [syncStatus?.progress.running, loadAll]);
+  }, [syncStatus?.progress.running, items.length, loadAll]);
 
   // Poll wantlist monitor progress while active
   useEffect(() => {

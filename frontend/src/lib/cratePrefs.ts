@@ -30,6 +30,7 @@ export const CRATE_PREF_BOUNDS = {
 const RARE_BUCKET_ORDER = [
   "Liquid-Filled",
   "Picture Disc",
+  "Glow in the Dark",
   "Splatter",
   "Marble / Swirl / Galaxy",
 ] as const;

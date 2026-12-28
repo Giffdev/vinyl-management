@@ -2,6 +2,7 @@ import { Copy, Disc3, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import {
+  DEFAULT_GLOW_COLORS,
   getDiscSideLabels,
   parseVinylPressing,
   PRESSING_COLOR_PRESETS,
@@ -169,6 +170,11 @@ export function PressingOverrideEditor({
     if (!current) return;
     const opt = FINISH_OPTION_MAP[finish];
     const patch: Partial<PressingDiscOverride> = { finish };
+    if (finish === "glow" && current.finish === "black") {
+      patch.base = DEFAULT_GLOW_COLORS.base;
+      patch.secondary = DEFAULT_GLOW_COLORS.secondary;
+      if (/^(?:classic )?black$/i.test(current.label)) patch.label = "";
+    }
     if (!opt.showTertiary && current.tertiary) {
       patch.tertiary = null;
       if ((activeSlots[idx] ?? "base") === "tertiary") {
