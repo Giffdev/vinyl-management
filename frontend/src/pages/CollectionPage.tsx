@@ -1,8 +1,6 @@
 import {
   AlertCircle,
-  ArrowDownWideNarrow,
   ArrowLeft,
-  ArrowUpNarrowWide,
   Check,
   ChevronDown,
   ChevronRight,
@@ -32,6 +30,7 @@ import { createPortal } from "react-dom";
 import { CoverAuditModal } from "../components/CoverAuditModal";
 import { ReleaseTable } from "../components/ReleaseTable";
 import { SeriesManagerModal } from "../components/SeriesManagerModal";
+import { ShelfSortControls } from "../components/ShelfSortControls";
 import { WalnutShelfGrid } from "../components/WalnutShelfGrid";
 import { mergeIdenticalArtistGroups } from "../lib/artistGroups";
 import { withCoverWidth } from "../lib/coverUrl";
@@ -44,6 +43,12 @@ import {
 } from "../lib/format";
 import { mediaTypeLabel } from "../lib/mediaType";
 import { pickRandomReleaseId, rememberRandomPick } from "../lib/randomSpin";
+import {
+  ARTIST_SORT_FIELDS,
+  compareAlphabetically,
+  compareArtistGroups,
+  readShelfSort,
+} from "../lib/shelfSort";
 import {
   captureShelfSnapshot,
   getGroupDirection,
@@ -114,7 +119,27 @@ interface CollectionPageProps {
   onRefresh?: () => void;
 }
 
-type SortKey = CollectionSortKey;
+const SORT_STORAGE_KEY = "vinyl-archive:collection-sort:v1";
+const ARTIST_SORT_KEY = "vinyl-archive:collection-artist-sort:v1";
+const SORT_FIELDS: Record<CollectionSortKey, string> = {
+  date_added: "Recently Added",
+  title: "Title",
+  artist: "Artist",
+  year: "Release Year",
+  paid: "Price Paid",
+  value: "Market Value",
+  gain_usd: "Gain ($)",
+  gain_pct: "Gain (%)",
+  rating: "Rating",
+};
+
+export function initialCollectionViewState(): CollectionViewState {
+  return {
+    ...DEFAULT_COLLECTION_VIEW_STATE,
+    ...readShelfSort(SORT_STORAGE_KEY, SORT_FIELDS, "date_added"),
+  };
+}
+
 type GroupMode = CollectionGroupMode;
 
 interface GroupedSection {
@@ -176,9 +201,12 @@ export const CollectionPage = memo(function CollectionPage({
   onRefresh,
 }: CollectionPageProps) {
   const [localViewState, setLocalViewState] = useState<CollectionViewState>(
-    DEFAULT_COLLECTION_VIEW_STATE,
+    initialCollectionViewState,
   );
   const viewState = controlledViewState ?? localViewState;
+  const [artistSort, setArtistSort] = useState(() =>
+    readShelfSort(ARTIST_SORT_KEY, ARTIST_SORT_FIELDS, "artist"),
+  );
   const updateViewState = onViewStateChange ?? setLocalViewState;
 
   const {
@@ -244,12 +272,6 @@ export const CollectionPage = memo(function CollectionPage({
   const setEditionFilter = (value: CollectionEditionFilter) =>
     updateViewState((s) => ({ ...s, editionFilter: value }));
   const setMinRating = (value: number) => updateViewState((s) => ({ ...s, minRating: value }));
-  const setSortBy = (value: SortKey) => updateViewState((s) => ({ ...s, sortBy: value }));
-  const setSortDir = (value: "asc" | "desc" | ((cur: "asc" | "desc") => "asc" | "desc")) =>
-    updateViewState((s) => ({
-      ...s,
-      sortDir: typeof value === "function" ? value(s.sortDir) : value,
-    }));
   const setViewMode = (value: "grid" | "table") =>
     updateViewState((s) => ({ ...s, viewMode: value }));
 
@@ -579,9 +601,8 @@ export const CollectionPage = memo(function CollectionPage({
     list.sort((a, b) => {
       switch (sortBy) {
         case "title":
-          return a.title.localeCompare(b.title) * dir;
         case "artist":
-          return (a.artists[0] || "").localeCompare(b.artists[0] || "") * dir;
+          return compareAlphabetically(a, b, sortBy) * dir;
         case "year":
           return ((a.year ?? 0) - (b.year ?? 0)) * dir;
         case "paid":
@@ -703,12 +724,14 @@ export const CollectionPage = memo(function CollectionPage({
     const buckets = Array.from(bucketMap.values());
     const mergedBuckets =
       groupBy === "artist" ? mergeIdenticalArtistGroups(buckets) : buckets;
-    const allGroups = mergedBuckets.sort(
-      (a, b) =>
+    const allGroups = mergedBuckets.sort((a, b) => {
+      if (groupBy === "artist") return compareArtistGroups(a, b, artistSort);
+      return (
         b.items.length - a.items.length ||
         b.totalValue - a.totalValue ||
-        a.title.localeCompare(b.title),
-    );
+        a.title.localeCompare(b.title)
+      );
+    });
     const hasMultiGroup = allGroups.some((g) => g.items.length >= 2);
     const hasFocusFilter =
       query.trim() !== "" || seriesFilter !== "ALL" || artistFilter !== "ALL";
@@ -725,7 +748,7 @@ export const CollectionPage = memo(function CollectionPage({
       otherLabel: groupBy === "series" ? "Standalone / Untagged" : "Various Artists",
       hasMultiGroup,
     };
-  }, [filtered, groupBy, onlyMultiGroups, query, seriesFilter, artistFilter]);
+  }, [filtered, groupBy, onlyMultiGroups, query, seriesFilter, artistFilter, artistSort]);
 
   const totalSingletonGroups = useMemo(() => {
     if (groupBy === "none") return 0;
@@ -774,8 +797,7 @@ export const CollectionPage = memo(function CollectionPage({
     (mediaTypeFilter !== "ALL" ? 1 : 0) +
     (purchaseFilter !== "ALL" ? 1 : 0) +
     (editionFilter !== "ALL" ? 1 : 0) +
-    (minRating > 0 ? 1 : 0) +
-    (sortBy !== "date_added" || sortDir !== "desc" ? 1 : 0);
+    (minRating > 0 ? 1 : 0);
 
   const hasActiveFilters = query.trim() !== "" || activeFilterCount > 0;
 
@@ -861,18 +883,29 @@ export const CollectionPage = memo(function CollectionPage({
   const selectCls =
     "w-full min-w-0 rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] px-2.5 py-1.5 text-[11.5px] text-[#f2ece1] focus:border-[#d6a054] focus:outline-none";
 
+  const recordSortControls = (
+    <ShelfSortControls
+      label={groupBy === "artist" ? "Sort records by" : "Sort by"}
+      fields={SORT_FIELDS}
+      storageKey={SORT_STORAGE_KEY}
+      sortBy={sortBy}
+      sortDir={sortDir}
+      onChange={(sort) => updateViewState((s) => ({ ...s, ...sort }))}
+    />
+  );
+
   const filterDialogNode = (
     <div
       ref={filterPanelRef}
       role="dialog"
-      aria-label="Filter and sort collection"
+      aria-label="Filter collection"
       aria-modal={isMobileViewport && filterOpen ? true : undefined}
       onClick={(e) => e.stopPropagation()}
       className={`filter-popover ${filterOpen ? "is-open" : ""}`}
     >
       <div className="filter-popover-header">
         <span className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-[#f2ece1]">
-          Filters &amp; Sort
+          Filters
         </span>
         <button
           type="button"
@@ -1072,42 +1105,6 @@ export const CollectionPage = memo(function CollectionPage({
           </div>
         </div>
 
-        <div className="min-w-0">
-          <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-            Sort Order
-          </div>
-          <div className="flex min-w-0 items-center gap-2">
-            <select
-              aria-label="Sort by"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortKey)}
-              className={`${selectCls} flex-1`}
-            >
-              <option value="date_added">Recently Added</option>
-              <option value="title">Title</option>
-              <option value="artist">Artist</option>
-              <option value="year">Release Year</option>
-              <option value="paid">Price Paid</option>
-              <option value="value">Market Value</option>
-              <option value="gain_usd">Gain ($)</option>
-              <option value="gain_pct">Gain (%)</option>
-              <option value="rating">Rating</option>
-            </select>
-            <button
-              type="button"
-              onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
-              title={`Sort ${sortDir === "asc" ? "ascending" : "descending"}`}
-              aria-label="Toggle sort direction"
-              className="shrink-0 rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] p-1.5 text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#d6a054]"
-            >
-              {sortDir === "asc" ? (
-                <ArrowUpNarrowWide className="h-3.5 w-3.5" />
-              ) : (
-                <ArrowDownWideNarrow className="h-3.5 w-3.5" />
-              )}
-            </button>
-          </div>
-        </div>
       </div>
 
       <div className="filter-popover-footer font-mono text-[10px] text-[#796d5e] tabular-nums">
@@ -1244,6 +1241,16 @@ export const CollectionPage = memo(function CollectionPage({
             ))}
           </div>
 
+          {groupBy === "artist" ? (
+            <ShelfSortControls
+              label="Sort artists by"
+              fields={ARTIST_SORT_FIELDS}
+              storageKey={ARTIST_SORT_KEY}
+              {...artistSort}
+              onChange={setArtistSort}
+            />
+          ) : recordSortControls}
+
           <div className="flex items-center gap-1 sm:gap-2">
             <button
               type="button"
@@ -1355,7 +1362,7 @@ export const CollectionPage = memo(function CollectionPage({
                 aria-label={
                   activeFilterCount > 0 ? `Filters (${activeFilterCount} active)` : "Filters"
                 }
-                title="Filters & sort"
+                title="Filters"
                 aria-expanded={filterOpen}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -1426,6 +1433,7 @@ export const CollectionPage = memo(function CollectionPage({
         {/* Contextual Franchise / Artist sub-filter strip */}
         {(groupBy === "series" || groupBy === "artist") && (
           <div key={`pills-${groupBy}`} className="shelf-subfilter-bar flex flex-wrap items-center gap-1.5">
+            {groupBy === "artist" && recordSortControls}
             {groupBy === "series" &&
               MEDIA_TYPE_PILLS.map((pill) => (
                 <button
