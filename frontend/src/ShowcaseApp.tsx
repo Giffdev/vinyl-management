@@ -28,6 +28,7 @@ import {
 } from "./components/FloatingVinylPuck";
 import { MultiSelectFilter } from "./components/MultiSelectFilter";
 import { ReleaseTable } from "./components/ReleaseTable";
+import { RoomLightControl } from "./components/RoomLightControl";
 import { ShelfSortControls } from "./components/ShelfSortControls";
 import { ShowcaseReleaseDetail } from "./components/ShowcaseReleaseDetail";
 import { WalnutShelfGrid } from "./components/WalnutShelfGrid";
@@ -1303,6 +1304,11 @@ export function ShowcaseApp() {
                     <span className="hidden sm:inline">Collector DNA</span>
                   </button>
                 </nav>
+                <RoomLightControl
+                  toneClassName={
+                    immersiveHeader ? "text-[rgba(246,241,232,0.72)]" : "text-[#a39686]"
+                  }
+                />
                 {safeGithubUrl && (
                   <a
                     href={safeGithubUrl}
