@@ -46,6 +46,7 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
 
 ### Zero-API Public Static Showcase (`SHOWCASE_EXPORT_DIR`)
 Share your collection publicly without exposing FastAPI, SQLite, Discogs tokens, or financial data:
+- **Shelf sorting:** Choose a field and direction in **Filters & Sort**. The showcase remembers them in this browser. **Clear filters** restores Recently Purchased (newest first).
 - **Strict Allowlist Exporter:** Exports only public catalog metadata (title, artists, year, genres, styles, labels, formats, cached HD covers, extracted palettes, franchises, pressing overrides, tracklist, videos). All prices, valuations, receipts, notes, conditions, ratings, `date_added`, wantlist, and preorders are stripped at export time.
 - **Standalone Static Bundle (`dist-showcase/`):** Built as a separate Vite entry (`~350 kB` JS, CI-verified **0 `/api/` references**) that fetches a single static `./data/collection.json` and `./covers/*`.
 - **Automatic Refresh:** Debounced atomic exports run on startup and whenever your collection, covers, franchises, or pressing overrides change — plus an on-demand **Rebuild Now** button in Settings.

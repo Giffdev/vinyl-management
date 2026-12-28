@@ -97,6 +97,7 @@ describe("ShowcaseApp", () => {
   afterEach(() => {
     window.location.hash = "";
     vi.restoreAllMocks();
+    window.localStorage.removeItem("vinyl-archive:showcase-sort:v1");
   });
 
   it("renders read-only walnut shelf, hides management/prices/ratings, and supports disc focus", async () => {
@@ -1006,10 +1007,9 @@ describe("ShowcaseApp", () => {
     expect(screen.queryByText(/2026-08-20|2026-02-10/)).not.toBeInTheDocument();
 
     // Default sort does not trigger an active filter count badge
-    const filtersBtn = screen.getByRole("button", { name: /^Filters$/i });
-    expect(filtersBtn).toHaveTextContent("Filters");
+    const filtersBtn = screen.getByRole("button", { name: "Filters & Sort" });
     expect(filtersBtn).not.toHaveTextContent("1");
-    expect(within(filtersBtn).getByText("Filters")).toHaveClass("hidden", "sm:inline");
+    expect(within(filtersBtn).getByText("Filters & Sort")).toHaveClass("hidden", "sm:inline");
     expect(screen.getByRole("button", { name: "By Franchise" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "By Artist" })).toBeInTheDocument();
 
@@ -1025,7 +1025,7 @@ describe("ShowcaseApp", () => {
     // Switch to Title (direction remains desc -> 302 Nier Automata, 301 Clair Obscur OST)
     await user.selectOptions(sortSelect, "title");
     expect(getOrderedReleaseIds()).toEqual(["302", "301"]);
-    expect(filtersBtn).toHaveAttribute("aria-label", "Filters (1 active)");
+    expect(filtersBtn).toHaveAttribute("aria-label", "Filters & Sort (1 active)");
 
     // Toggle to asc -> 301 Clair Obscur OST, 302 Nier Automata
     await user.click(screen.getByRole("button", { name: "Toggle sort direction" }));
@@ -1040,6 +1040,41 @@ describe("ShowcaseApp", () => {
     expect(sortSelect.value).toBe("purchase_date");
     expect(getOrderedReleaseIds()).toEqual(["302", "301"]);
     expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+  });
+
+  it("restores artist order and direction on a return visit", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+    const user = userEvent.setup();
+    const first = render(<ShowcaseApp />);
+    await user.click(await screen.findByRole("button", { name: "Filters & Sort" }));
+    await user.selectOptions(screen.getByLabelText("Sort by"), "artist");
+    await user.click(screen.getByLabelText("Toggle sort direction"));
+    first.unmount();
+
+    const { container } = render(<ShowcaseApp />);
+    await screen.findByText("Nier Automata");
+    expect(screen.getByLabelText("Sort by")).toHaveValue("artist");
+    expect(container.querySelector("[data-release-card]")).toHaveAttribute("data-release-card", "302");
+  });
+
+  it("ignores stale sort options and still sorts when storage is full", async () => {
+    window.localStorage.setItem("vinyl-archive:showcase-sort:v1", '{"sortBy":"old","sortDir":"asc"}');
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+    const user = userEvent.setup();
+    render(<ShowcaseApp />);
+    await user.click(await screen.findByRole("button", { name: "Filters & Sort" }));
+    expect(screen.getByLabelText("Sort by")).toHaveValue("purchase_date");
+    await user.selectOptions(screen.getByLabelText("Sort by"), "artist");
+    expect(screen.getByLabelText("Sort by")).toHaveValue("artist");
   });
 
   it("keeps FloatingVinylPuck persistent across Collection and playing album with smart Jump, Next across discs, and no re-focus after Put Disc Back", async () => {

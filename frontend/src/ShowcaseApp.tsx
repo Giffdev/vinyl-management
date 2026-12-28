@@ -77,6 +77,26 @@ const MEDIA_TYPE_PILLS: Array<{ value: "ALL" | SeriesMediaType; label: string }>
   { value: "other", label: "Other" },
 ];
 const MOBILE_FILTERS_QUERY = "(max-width: 639px)";
+const SORT_STORAGE_KEY = "vinyl-archive:showcase-sort:v1";
+type ShelfSort = { sortBy: ShowcaseSortKey; sortDir: "asc" | "desc" };
+const DEFAULT_SORT: ShelfSort = { sortBy: "purchase_date", sortDir: "desc" };
+
+function readShelfSort(): ShelfSort {
+  try {
+    const raw = window.localStorage.getItem(SORT_STORAGE_KEY);
+    if (!raw) return DEFAULT_SORT;
+    const { sortBy, sortDir } = JSON.parse(raw);
+    if (
+      ["purchase_date", "title", "artist", "year", "disc_count"].includes(sortBy) &&
+      (sortDir === "asc" || sortDir === "desc")
+    ) {
+      return { sortBy, sortDir };
+    }
+  } catch {
+    // Storage may be restricted or contain an unreadable preference.
+  }
+  return DEFAULT_SORT;
+}
 
 interface GroupedSection {
   key: string;
@@ -137,8 +157,15 @@ export function ShowcaseApp() {
   const [groupBy, setGroupBy] = useState<CollectionGroupMode>("none");
   const [onlyMultiGroups, setOnlyMultiGroups] = useState(true);
   const [showOtherBucket, setShowOtherBucket] = useState(false);
-  const [sortBy, setSortBy] = useState<ShowcaseSortKey>("purchase_date");
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const [{ sortBy, sortDir }, setSort] = useState(readShelfSort);
+  const changeSort = (sort: ShelfSort) => {
+    setSort(sort);
+    try {
+      window.localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify(sort));
+    } catch {
+      // Sorting still works for this visit when storage is disabled.
+    }
+  };
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
 
   const [shelfCols, setShelfCols] = useState<number>(() => getShelfCols());
@@ -710,8 +737,7 @@ export function ShowcaseApp() {
     setSeriesFilter("ALL");
     setArtistFilter("ALL");
     setMediaTypeFilter("ALL");
-    setSortBy("purchase_date");
-    setSortDir("desc");
+    changeSort(DEFAULT_SORT);
   };
 
   const {
@@ -955,7 +981,7 @@ export function ShowcaseApp() {
             <select
               aria-label="Sort by"
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as ShowcaseSortKey)}
+              onChange={(e) => changeSort({ sortBy: e.target.value as ShowcaseSortKey, sortDir })}
               className={`${selectCls} flex-1`}
             >
               <option value="purchase_date">Recently Purchased</option>
@@ -966,7 +992,7 @@ export function ShowcaseApp() {
             </select>
             <button
               type="button"
-              onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+              onClick={() => changeSort({ sortBy, sortDir: sortDir === "asc" ? "desc" : "asc" })}
               aria-label="Toggle sort direction"
               className="shrink-0 rounded-[2px] border border-[rgba(242,236,225,0.13)] bg-[#15120f] p-1.5 text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#d6a054]"
             >
@@ -1376,8 +1402,8 @@ export function ShowcaseApp() {
                         type="button"
                         aria-label={
                           activeFilterCount > 0
-                            ? `Filters (${activeFilterCount} active)`
-                            : "Filters"
+                            ? `Filters & Sort (${activeFilterCount} active)`
+                            : "Filters & Sort"
                         }
                         title="Filters & sort"
                         aria-expanded={filterOpen}
@@ -1392,7 +1418,7 @@ export function ShowcaseApp() {
                         }`}
                       >
                         <SlidersHorizontal className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
-                        <span className="hidden sm:inline">Filters</span>
+                        <span className="hidden sm:inline whitespace-nowrap">Filters &amp; Sort</span>
                         {activeFilterCount > 0 && (
                           <span
                             aria-hidden="true"
