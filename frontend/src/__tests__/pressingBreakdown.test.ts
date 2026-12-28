@@ -13,7 +13,30 @@ describe("computePressingBreakdown", () => {
     });
   });
 
-  it("classifies all 7 finishes, multi-disc priority, and overrides", () => {
+  it("groups inferred and overridden glow pressings separately from ordinary colored and black LPs", () => {
+    const format = { name: "Vinyl", qty: "1", text: "Glow In The Dark", descriptions: ["LP"] };
+    const result = computePressingBreakdown([
+      { formats: [format] },
+      { formats: [{ ...format, text: null, descriptions: ["LP", "GITD"] }] },
+      {
+        formats: [{ ...format, text: "Black" }],
+        pressing_override: {
+          release_id: 3,
+          packaging: null,
+          updated_at: "",
+          discs: [{ label: "", finish: "glow", base: "#c96288", secondary: "#f0aac2" }],
+        },
+      },
+      { formats: [{ ...format, text: "Day Glow Orange" }] },
+    ]);
+    expect(result.colored_count).toBe(4);
+    expect(result.by_finish).toEqual([
+      { label: "Glow in the Dark", count: 3, pct: 75 },
+      { label: "Solid Colored", count: 1, pct: 25 },
+    ]);
+  });
+
+  it("classifies multi-disc priority and overrides", () => {
     const result = computePressingBreakdown([
       {
         formats: [

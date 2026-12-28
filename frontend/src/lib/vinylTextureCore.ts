@@ -1129,6 +1129,17 @@ export function renderDiscPixels(opts: VinylDiscPixelOptions): Uint8ClampedArray
         rgb = shiftRgb(rgb, grain + tone - edgeDepth * 0.06);
         alpha = 1.0;
         grooveStrength = 1.04;
+      } else if (finish === "glow") {
+        // Phosphor grains in milky resin, brightest at the rim and the pressed label lip.
+        const cloud = fbm2d(nMain, rx * 3.6, ry * 3.6, 3);
+        const grain = noise2d(nFine, rx * 84, ry * 84);
+        const rim = smoothstep(0.8, 0.96, r);
+        const lip = 1 - smoothstep(labelR, labelR + 0.12, r);
+        const edge = rim + lip * 0.7;
+        const resin = mixRgb(baseRaw, secondaryRaw, 0.3 + edge * 0.7);
+        rgb = shiftRgb(resin, 0.26 + cloud * 0.22 + grain * 0.16 - edge * 0.25);
+        rgb = shiftRgb(rgb, 0.76 * smoothstep(0.95, 0.985, r) + 0.55 * lip ** 4);
+        grooveStrength = 1.2;
       } else if (finish === "liquid") {
         applyGrooves = false;
         const ly = ny + Math.sin(nx * 2.4 + liquidPhase) * 0.055 + nx * liquidTilt;
