@@ -7,6 +7,7 @@ import { VinylDiscSvg } from "../components/VinylDiscSvg";
 import { buildPackagingThemeVars } from "../lib/releaseGradient";
 import {
   computeDiscLayout,
+  formatDiscCount,
   getDiscSideLabels,
   inferVinylSize,
   parseVinylPressing,
@@ -32,6 +33,51 @@ describe("vinylPressing", () => {
     expect(res.discCount).toBe(1);
     expect(res.discs[0].finish).toBe("black");
     expect(res.discs[0].label).toBe("Classic Black");
+  });
+
+  it("labels CD, cassette and other non-vinyl releases by their own medium", () => {
+    const cd = parseVinylPressing([
+      { name: "CD", qty: "1", text: "", descriptions: ["Album", "Deluxe Edition"] },
+    ]);
+    expect(cd).toMatchObject({
+      isVinyl: false,
+      unit: "CD",
+      shortPkg: "CD",
+      label: "Compact Disc",
+      discCount: 1,
+    });
+    expect(cd.discs[0]).toMatchObject({ finish: "metallic", label: "Compact Disc" });
+    expect(formatDiscCount(cd)).toBe("1 CD");
+
+    const doubleCd = parseVinylPressing([{ name: "CD", qty: "2", text: "", descriptions: [] }]);
+    expect(doubleCd).toMatchObject({ shortPkg: "2×CD", label: "2×CD Set", discCount: 2 });
+    expect(formatDiscCount(doubleCd)).toBe("2 CDs");
+
+    const cdBox = parseVinylPressing([
+      { name: "Box Set", qty: "1", text: "", descriptions: [] },
+      { name: "CD", qty: "5", text: "", descriptions: [] },
+    ]);
+    expect(cdBox).toMatchObject({ shortPkg: "5×CD BOX", label: "5×CD Box Set", isBoxSet: true });
+
+    const tape = parseVinylPressing([{ name: "Cassette", qty: "1", text: "", descriptions: [] }]);
+    expect(tape).toMatchObject({ unit: "Cassette", shortPkg: "Cassette", isVinyl: false });
+    expect(tape.discs[0].finish).toBe("black");
+
+    const mixed = parseVinylPressing([
+      { name: "Box Set", qty: "1", text: "", descriptions: [] },
+      { name: "CD", qty: "1", text: "", descriptions: [] },
+      { name: "Vinyl", qty: "1", text: "White", descriptions: ["LP"] },
+    ]);
+    expect(mixed).toMatchObject({ isVinyl: true, unit: "LP", discCount: 1 });
+    expect(formatDiscCount(mixed)).toBe("1 Vinyl");
+
+    const overridden = resolveVinylPressing([{ name: "CD", qty: "1", text: "", descriptions: [] }], {
+      release_id: 1,
+      packaging: null,
+      discs: [{ label: "Silver", finish: "metallic", base: "#cccccc", secondary: "#eeeeee" }],
+      updated_at: "",
+    });
+    expect(overridden).toMatchObject({ isVinyl: false, unit: "CD", label: "Compact Disc" });
   });
 
   it("renders a luminous SVG fallback for Discogs 20016766 without an explicit tint", () => {
