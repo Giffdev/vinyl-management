@@ -1221,13 +1221,21 @@ describe("ShowcaseApp", () => {
     await user.click(screen.getByRole("button", { name: "By Franchise" }));
     expect(headings()).toEqual(["Expedition 33", "NieR"]);
     expect(screen.getByText("Standalone / Untagged (1)")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Include 1-Record Groups/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Include 1-Record/ })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "By Artist" }));
     expect(headings()).toEqual(["Lorien Testard"]);
-    expect(screen.getByText("Single / Various Artists (2)")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Include 1-Record Groups" }));
+    expect(screen.getByText("1-Record & Various Artists (2)")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Include 1-Record (2)" }));
     expect(headings()).toEqual(["Keiichi Okabe", "Lorien Testard", "Solo Act"]);
+    expect(screen.queryByText(/1-Record & Various Artists/)).not.toBeInTheDocument();
+    expect(window.location.hash).toBe("#/?group=artist&singles=show");
+
+    await user.click(screen.getByRole("button", { name: "2+ Records Only" }));
+    expect(headings()).toEqual(["Lorien Testard"]);
+    await user.click(screen.getByRole("button", { name: "Give each artist a shelf" }));
+    expect(headings()).toEqual(["Keiichi Okabe", "Lorien Testard", "Solo Act"]);
+    expect(screen.queryByRole("button", { name: "Give each artist a shelf" })).not.toBeInTheDocument();
   });
 
   it("opens a shared link with its sort and layout without replacing the visitor's saved sort", async () => {
