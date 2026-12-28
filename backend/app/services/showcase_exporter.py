@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from app.db import VinylStore, utc_now_iso
+from app.models import discogs_image_url
 from app.services.cover_service import (
     ALLOWED_THUMB_WIDTHS,
     effective_cover_url,
@@ -204,6 +205,8 @@ def _sanitize_pressing_override(
                 "secondary": str(d.get("secondary") or "#151619").strip(),
                 "tertiary": str(d["tertiary"]).strip() if d.get("tertiary") else None,
                 "label_color": str(d["label_color"]).strip() if d.get("label_color") else None,
+                "front_image": discogs_image_url(d.get("front_image")),
+                "back_image": discogs_image_url(d.get("back_image")),
             }
         )
     if not discs:

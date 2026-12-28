@@ -12,6 +12,7 @@ from app.models import (
     CoverPaletteInfo,
     CoverPaletteResponse,
     CoverUploadInput,
+    discogs_image_url,
 )
 from app.services.cover_service import (
     ALLOWED_THUMB_WIDTHS,
@@ -20,8 +21,29 @@ from app.services.cover_service import (
     audit_release_cover,
     effective_cover_url,
 )
+from app.services.discogs_client import DiscogsError
 
 router = APIRouter(prefix="/covers", tags=["covers"])
+
+
+@router.get("/{release_id}/release-images")
+async def get_release_images(release_id: int, request: Request) -> list[dict[str, str]]:
+    if not request.app.state.store.get_release_by_id(release_id):
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    client = request.app.state.discogs_client
+    if not client.is_configured:
+        raise HTTPException(status_code=503, detail="Discogs is not configured")
+    try:
+        release = await client.get_release(release_id)
+    except DiscogsError as exc:
+        raise HTTPException(status_code=502, detail="Could not load Discogs photos") from exc
+
+    photos = []
+    for image in release.get("images") or []:
+        url = discogs_image_url(image.get("uri"))
+        if url:
+            photos.append({"url": url, "thumbnail": discogs_image_url(image.get("uri150")) or url})
+    return photos
 
 
 @router.get("/{release_id}/image")

@@ -208,6 +208,8 @@ export const api = {
       method: "POST",
     }),
 
+  getReleaseImages: (releaseId: number) =>
+    request<{ url: string; thumbnail: string }[]>(`/api/covers/${releaseId}/release-images`),
   getCoverCandidates: (releaseId: number, query?: string) =>
     request<CoverCandidatesResponse>(
       `/api/covers/${releaseId}/candidates${query ? `?q=${encodeURIComponent(query)}` : ""}`,

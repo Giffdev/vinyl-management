@@ -40,6 +40,13 @@ VinylFinishType = Literal[
 ]
 
 
+def discogs_image_url(value: object) -> str | None:
+    """Only public Discogs CDN paths can be embedded in a pressing or showcase."""
+    if isinstance(value, str) and re.fullmatch(r"https://i\.discogs\.com/[\w./%+:=-]+", value):
+        return value
+    return None
+
+
 class PressingDiscOverride(BaseModel):
     label: str = Field(default="", max_length=120)
     finish: VinylFinishType = "solid"
@@ -47,6 +54,15 @@ class PressingDiscOverride(BaseModel):
     secondary: str
     tertiary: str | None = None
     label_color: str | None = None
+    front_image: str | None = Field(default=None, max_length=2048)
+    back_image: str | None = Field(default=None, max_length=2048)
+
+    @field_validator("front_image", "back_image")
+    @classmethod
+    def _validate_image(cls, value: str | None) -> str | None:
+        if value is not None and not discogs_image_url(value):
+            raise ValueError("Choose a public Discogs release image")
+        return value
 
     @field_validator("base", "secondary")
     @classmethod

@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoverPickerModal } from "../components/CoverPickerModal";
+import { api } from "../lib/api";
 import type { CoverCandidatesResponse, ReleaseSummary } from "../types";
 
 const RELEASE: ReleaseSummary = {
@@ -85,6 +86,25 @@ const CANDIDATES: CoverCandidatesResponse = {
 describe("CoverPickerModal", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("loads exact-pressing photos on demand and applies the full image, not the thumbnail", async () => {
+    const url = "https://i.discogs.com/back.jpg";
+    vi.spyOn(api, "getCoverCandidates").mockResolvedValue(CANDIDATES);
+    const photos = vi.spyOn(api, "getReleaseImages").mockResolvedValue([
+      { url, thumbnail: "https://i.discogs.com/small.jpg" },
+    ]);
+    const apply = vi.spyOn(api, "applyCover").mockResolvedValue({
+      release_id: 500, source: "custom_url", cover_image: url, source_url: url,
+      width: 600, height: 600, audit: RELEASE.cover_audit!,
+    });
+    const user = userEvent.setup();
+    render(<CoverPickerModal open release={RELEASE} onUpdated={vi.fn()} onClose={vi.fn()} />);
+    expect(photos).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: /Browse this pressing/ }));
+    expect(photos).toHaveBeenCalledWith(500);
+    await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+    expect(apply).toHaveBeenCalledWith(500, { source: "custom_url", source_url: url });
   });
 
   it("loads candidates, searches, applies candidate/custom URL, and resets cover", async () => {
