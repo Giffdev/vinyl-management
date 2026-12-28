@@ -33,40 +33,63 @@ from app.services.valuation import extract_clean_artists, extract_format_tags
 logger = logging.getLogger(__name__)
 
 
-_NON_VINYL_FORMAT_NAMES = frozenset(
-    {
-        "cd",
-        "cdr",
-        "cdv",
-        "hybrid",
-        "sacd",
-        "dvd",
-        "dvdr",
-        "hd dvd",
-        "blu-ray",
-        "blu-ray-r",
-        "minidisc",
-        "cassette",
-        "microcassette",
-        "vhs",
-        "file",
-    }
-)
+# Discogs format name -> (medium, what one item is called). Mirrors frontend/src/lib/media.ts.
+_OTHER_MEDIA_BY_FORMAT_NAME: dict[str, tuple[str, str]] = {
+    "cd": ("CD", "CD"),
+    "cdr": ("CD", "CD"),
+    "cdv": ("CD", "CD"),
+    "hybrid": ("CD", "CD"),
+    "sacd": ("SACD", "SACD"),
+    "dvd": ("DVD", "DVD"),
+    "dvdr": ("DVD", "DVD"),
+    "hd dvd": ("DVD", "DVD"),
+    "blu-ray": ("Blu-ray", "Blu-ray"),
+    "blu-ray-r": ("Blu-ray", "Blu-ray"),
+    "minidisc": ("MiniDisc", "MiniDisc"),
+    "cassette": ("Cassette", "Cassette"),
+    "microcassette": ("Cassette", "Cassette"),
+    "vhs": ("VHS", "VHS"),
+    "file": ("Digital", "File"),
+}
+_VINYL_FORMAT_NAMES = frozenset({"lathe cut", "flexi-disc"})
 
 
 def _is_vinyl_format(fmt: dict[str, Any]) -> bool:
-    name = str(fmt.get("name") or "").lower()
+    name = str(fmt.get("name") or "").strip().lower()
     descs = [str(d).lower() for d in (fmt.get("descriptions") or [])]
-    return "vinyl" in name or "lp" in descs or '12"' in descs or '7"' in descs or '10"' in descs
+    return (
+        "vinyl" in name
+        or name in _VINYL_FORMAT_NAMES
+        or "lp" in descs
+        or '12"' in descs
+        or '7"' in descs
+        or '10"' in descs
+    )
+
+
+def _other_medium(fmt: dict[str, Any]) -> tuple[str, str] | None:
+    return _OTHER_MEDIA_BY_FORMAT_NAME.get(str(fmt.get("name") or "").strip().lower())
+
+
+def _release_other_medium(formats: list[dict[str, Any]]) -> tuple[str, str] | None:
+    """The medium of a release with no vinyl (e.g. ("CD", "CD")), or None."""
+    if any(_is_vinyl_format(fmt) for fmt in formats):
+        return None
+    return next((m for m in map(_other_medium, formats) if m), None)
 
 
 def _is_non_vinyl_release(formats: list[dict[str, Any]]) -> bool:
     """True for releases like a CD-only album: no vinyl and a recognized other medium."""
-    if any(_is_vinyl_format(fmt) for fmt in formats):
-        return False
-    return any(
-        str(fmt.get("name") or "").strip().lower() in _NON_VINYL_FORMAT_NAMES for fmt in formats
-    )
+    return _release_other_medium(formats) is not None
+
+
+def _format_qty(fmt: dict[str, Any]) -> int:
+    raw_qty = fmt.get("qty")
+    try:
+        qty = int(str(raw_qty).strip()) if raw_qty is not None else 1
+    except (TypeError, ValueError):
+        qty = 1
+    return max(1, qty)
 
 
 def _count_release_discs(
@@ -77,17 +100,13 @@ def _count_release_discs(
         override_count = len(pressing_override["discs"])
         if override_count > 0:
             return min(override_count, 8)
-    total = 0
-    for fmt in formats:
-        if not _is_vinyl_format(fmt):
-            continue
-        raw_qty = fmt.get("qty")
-        try:
-            qty = int(str(raw_qty).strip()) if raw_qty is not None else 1
-        except (TypeError, ValueError):
-            qty = 1
-        total += max(1, qty)
-    return max(1, total)
+    medium = _release_other_medium(formats)
+    counted = (
+        [fmt for fmt in formats if _other_medium(fmt) == medium]
+        if medium
+        else [fmt for fmt in formats if _is_vinyl_format(fmt)]
+    )
+    return max(1, sum(_format_qty(fmt) for fmt in counted))
 
 
 def _atomic_write_bytes(dest: Path, data: bytes) -> None:
@@ -311,7 +330,11 @@ def _resolve_stub_image_url(cover_url: str | None, public_url: str | None) -> st
 def _format_stub_pkg_summary(formats: list[dict[str, Any]], disc_count: int) -> str:
     tags = extract_format_tags(formats)
     is_box = "Box Set" in tags
-    base = f"{disc_count}×LP" if disc_count > 1 else "LP"
+    medium = _release_other_medium(formats)
+    if medium is None:
+        base = f"{disc_count}×LP" if disc_count > 1 else "LP"
+    else:
+        base = f"{disc_count}×{medium[1]}" if disc_count > 1 else medium[0]
     return f"{base} Box Set" if is_box else base
 
 

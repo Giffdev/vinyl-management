@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
 import { ReleaseCard } from "../components/ReleaseCard";
 import { VinylDiscSvg } from "../components/VinylDiscSvg";
+import { extractMediaTypes } from "../lib/format";
 import { buildPackagingThemeVars } from "../lib/releaseGradient";
 import {
   computeDiscLayout,
@@ -20,6 +21,7 @@ import {
   resolveVinylPressing,
   type VinylDiscSpec,
 } from "../lib/vinylPressing";
+import type { FormatInfo } from "../types";
 
 function normalizeIds(html: string): string {
   return html.replace(/vd-[a-zA-Z0-9]+-[mf]/g, "vd-NORM");
@@ -78,6 +80,22 @@ describe("vinylPressing", () => {
       updated_at: "",
     });
     expect(overridden).toMatchObject({ isVinyl: false, unit: "CD", label: "Compact Disc" });
+  });
+
+  it("agrees with the Media filter on lathe cuts, flexi-discs and digital files", () => {
+    const lathe: FormatInfo[] = [{ name: "Lathe Cut", qty: "2", text: "", descriptions: ['7"'] }];
+    expect(extractMediaTypes(lathe)).toEqual(["Vinyl"]);
+    expect(parseVinylPressing(lathe)).toMatchObject({ isVinyl: true, size: "7in", discCount: 2 });
+
+    const flexi: FormatInfo[] = [{ name: "Flexi-disc", qty: "1", text: "", descriptions: [] }];
+    expect(extractMediaTypes(flexi)).toEqual(["Vinyl"]);
+    expect(parseVinylPressing(flexi).isVinyl).toBe(true);
+
+    const download: FormatInfo[] = [{ name: "File", qty: "1", text: "", descriptions: ["FLAC"] }];
+    expect(extractMediaTypes(download)).toEqual(["Digital"]);
+    const digital = parseVinylPressing(download);
+    expect(digital).toMatchObject({ isVinyl: false, shortPkg: "Digital", label: "Digital" });
+    expect(formatDiscCount(digital)).toBe("1 File");
   });
 
   it("renders a luminous SVG fallback for Discogs 20016766 without an explicit tint", () => {

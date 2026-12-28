@@ -5,6 +5,7 @@ import type {
   VinylFinishType,
   VinylPackagingType,
 } from "../types";
+import { isVinylFormat, mediumOfFormat, type Medium } from "./media";
 
 export type VinylPackaging = VinylPackagingType;
 
@@ -737,24 +738,6 @@ function hasBoxSetHint(formats: FormatInfo[]): boolean {
   );
 }
 
-interface OtherMedia {
-  unit: string;
-  name: string;
-  optical: boolean;
-}
-
-// Discogs format names for non-vinyl media. Anything unlisted keeps the vinyl fallback.
-const OTHER_MEDIA_FORMATS: Array<{ re: RegExp; media: OtherMedia }> = [
-  { re: /^(cd|cdr|cdv|hybrid)$/i, media: { unit: "CD", name: "Compact Disc", optical: true } },
-  { re: /^sacd$/i, media: { unit: "SACD", name: "Super Audio CD", optical: true } },
-  { re: /^(dvd|dvdr|hd dvd)$/i, media: { unit: "DVD", name: "DVD", optical: true } },
-  { re: /^blu-?ray(-r)?$/i, media: { unit: "Blu-ray", name: "Blu-ray", optical: true } },
-  { re: /^minidisc$/i, media: { unit: "MiniDisc", name: "MiniDisc", optical: true } },
-  { re: /^(cassette|microcassette)$/i, media: { unit: "Cassette", name: "Cassette", optical: false } },
-  { re: /^vhs$/i, media: { unit: "VHS", name: "VHS", optical: false } },
-  { re: /^file$/i, media: { unit: "File", name: "Digital File", optical: false } },
-];
-
 const OPTICAL_DISC_COLORS = {
   finish: "metallic" as VinylFinish,
   base: "#b9bfc7",
@@ -762,20 +745,11 @@ const OPTICAL_DISC_COLORS = {
   labelColor: "#d9dde2",
 };
 
-function isVinylFormat(f: FormatInfo): boolean {
-  return !f.name || /vinyl|lp|12"|10"|7"/i.test(f.name);
-}
-
-function matchOtherMedia(f: FormatInfo): OtherMedia | null {
-  const name = (f.name || "").trim();
-  return OTHER_MEDIA_FORMATS.find((m) => m.re.test(name))?.media ?? null;
-}
-
 /** The release's medium when it has no vinyl at all (e.g. a CD-only release). */
-function detectOtherMedia(formats: FormatInfo[]): OtherMedia | null {
+function detectOtherMedia(formats: FormatInfo[]): Medium | null {
   if (formats.some(isVinylFormat)) return null;
   for (const f of formats) {
-    const media = matchOtherMedia(f);
+    const media = mediumOfFormat(f.name);
     if (media) return media;
   }
   return null;
@@ -789,9 +763,7 @@ function inferPackaging(discCount: number, isBoxSetHint: boolean): VinylPackagin
 }
 
 export function inferVinylSize(formats: FormatInfo[]): VinylSize {
-  const vinylEntries = formats.filter(
-    (f) => !f.name || /vinyl|lp|12"|10"|7"/i.test(f.name),
-  );
+  const vinylEntries = formats.filter(isVinylFormat);
   if (vinylEntries.length === 0) return "12in";
 
   let has12 = false;
@@ -826,7 +798,7 @@ function buildPressingSpec(
   packaging: VinylPackaging,
   discs: VinylDiscSpec[],
   size: VinylSize = "12in",
-  media: OtherMedia | null = null,
+  media: Medium | null = null,
 ): VinylPressingSpec {
   const discCount = discs.length;
   const isBoxSet = packaging === "boxset";
@@ -835,7 +807,7 @@ function buildPressingSpec(
     const shortPkg = isBoxSet
       ? `${discCount}×${unit} BOX`
       : discCount === 1
-        ? unit
+        ? media.type
         : `${discCount}×${unit}`;
     const label = isBoxSet
       ? `${discCount}×${unit} Box Set`
@@ -900,7 +872,7 @@ export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
   const media = detectOtherMedia(formats);
   if (media) {
     const qty = formats
-      .filter((f) => matchOtherMedia(f) === media)
+      .filter((f) => mediumOfFormat(f.name) === media)
       .reduce((sum, f) => {
         const n = Number.parseInt(f.qty || "1", 10);
         return sum + (Number.isFinite(n) && n > 0 ? n : 1);
