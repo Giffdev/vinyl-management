@@ -295,6 +295,17 @@ def test_full_api_lifecycle(tmp_path: Path):
     assert client.get("/api/collection").json()["total"] == 0
 
 
+def test_collection_api_returns_sort_names_for_collection_artists(tmp_path: Path):
+    client, _ = _build_client(tmp_path)
+    store = client.app.state.store
+    store.upsert_musicbrainz_artist("Keiichi Okabe", "mb-ko", "Okabe, Keiichi")
+    store.upsert_musicbrainz_artist("Departed Artist", "mb-da", "Artist, Departed")
+
+    col = client.get("/api/collection").json()
+
+    assert col["artist_sort_names"] == {"Keiichi Okabe": "Okabe, Keiichi"}
+
+
 def test_non_vinyl_releases_are_opt_in_and_never_in_pressing_breakdown(tmp_path: Path):
     client, _ = _build_client(tmp_path)
     store = client.app.state.store

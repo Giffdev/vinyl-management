@@ -415,6 +415,8 @@ export interface CollectionResponse {
   facets: CollectionFacets;
   total: number;
   price_floor_usd: number;
+  /** Artist name -> MusicBrainz sort name ("Dylan, Bob"), for "Last name" sorting. */
+  artist_sort_names?: Record<string, string>;
 }
 
 export interface PortfolioSeriesPoint {

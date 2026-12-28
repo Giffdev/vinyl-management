@@ -36,6 +36,7 @@ from app.services.cover_service import CoverService
 from app.services.discogs_client import DiscogsClient
 from app.services.importer import import_legacy_json_dir
 from app.services.llm_client import LLMClient
+from app.services.musicbrainz_artists import MusicBrainzArtistService
 from app.services.notifier import NotifierService
 from app.services.preview_service import PreviewService
 from app.services.showcase_exporter import ShowcaseExporter
@@ -89,6 +90,13 @@ def create_app(
         timezone_name=resolved_settings.timezone_name,
         enable_scheduler=resolved_settings.enable_scheduler,
         on_collection_changed=resolved_showcase.schedule_export,
+        musicbrainz_artists=(
+            MusicBrainzArtistService(
+                resolved_store, api_base=resolved_settings.musicbrainz_api_base
+            )
+            if resolved_settings.musicbrainz_api_base
+            else None
+        ),
     )
     resolved_notifier = notifier_service or NotifierService(
         resolved_store,

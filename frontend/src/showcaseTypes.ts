@@ -69,6 +69,8 @@ export interface ShowcaseCollectionData {
   total_discs: number;
   items: ShowcaseRelease[];
   facets: ShowcaseFacets;
+  /** Artist name -> MusicBrainz sort name ("Dylan, Bob"), for "Last name" sorting. */
+  artist_sort_names?: Record<string, string>;
 }
 
 export interface ShowcaseStatusResponse {

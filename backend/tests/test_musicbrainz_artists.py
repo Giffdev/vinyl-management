@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import httpx
+
+from app.db import VinylStore
+from app.services.musicbrainz_artists import MusicBrainzArtistService, pick_artist
+
+MB_ARTISTS = {
+    "Massive Attack": [
+        {"id": "mb-ma", "score": 100, "name": "Massive Attack", "sort-name": "Massive Attack"}
+    ],
+    "Bob Dylan": [{"id": "mb-bd", "score": 100, "name": "Bob Dylan", "sort-name": "Dylan, Bob"}],
+    "Artist X": [{"id": "mb-x", "score": 100, "name": "Artist X", "sort-name": "X, Artist"}],
+}
+
+
+def _mock_musicbrainz(requests: list[httpx.Request], *, busy: dict[str, int] | None = None):
+    """`busy` maps a name to how many 503s it gets first (-1: always busy)."""
+    busy = dict(busy or {})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        name = request.url.params["query"].removeprefix('artist:"').removesuffix('"')
+        if busy.get(name, 0) != 0:
+            busy[name] -= 1
+            return httpx.Response(503, headers={"Retry-After": "3"})
+        return httpx.Response(200, json={"artists": MB_ARTISTS.get(name, [])})
+
+    return httpx.MockTransport(handler)
+
+
+async def _no_sleep(_seconds: float) -> None:
+    return None
+
+
+def test_pick_artist_matches_name_or_alias_and_skips_weak_hits():
+    hits = [
+        {"id": "weak", "score": 70, "name": "Massive Attack", "sort-name": "Wrong"},
+        {"id": "mb-ma", "score": 95, "name": "Massive Attack", "sort-name": "Massive Attack"},
+    ]
+    assert pick_artist("massive attack", hits) == ("mb-ma", "Massive Attack")
+    alias_hit = [
+        {
+            "id": "mb-sv",
+            "score": 100,
+            "name": "St. Vincent",
+            "sort-name": "Saint Vincent",
+            "aliases": [{"name": "Annie Clark", "sort-name": "Clark, Annie"}],
+        }
+    ]
+    assert pick_artist("Annie Clark", alias_hit) == ("mb-sv", "Clark, Annie")
+    assert pick_artist("Bjork", [{"id": "b", "score": 100, "name": "Björk", "sort-name": "Björk"}])
+    # MusicBrainz writes "blink\u2010182" with a Unicode hyphen and "&" where Discogs has "And".
+    blink = [{"id": "b182", "score": 100, "name": "blink\u2010182", "sort-name": "blink\u2010182"}]
+    assert pick_artist("Blink-182", blink) == ("b182", "blink\u2010182")
+    rateliff = [
+        {
+            "id": "nr",
+            "score": 100,
+            "name": "Nathaniel Rateliff & The Night Sweats",
+            "sort-name": "Rateliff, Nathaniel & The Night Sweats",
+        }
+    ]
+    assert pick_artist("Nathaniel Rateliff And The Night Sweats", rateliff)
+    assert pick_artist("Erika Lundahl", MB_ARTISTS["Bob Dylan"]) is None
+    # An exact name on a later hit beats an alias on an earlier one.
+    alias_first = [
+        {
+            "id": "other",
+            "score": 100,
+            "name": "Other Act",
+            "sort-name": "Other Act",
+            "aliases": [{"name": "Massive Attack", "sort-name": "Wrong"}],
+        },
+        *MB_ARTISTS["Massive Attack"],
+    ]
+    assert pick_artist("Massive Attack", alias_first) == ("mb-ma", "Massive Attack")
+    # An alias without its own sort name uses the artist's; a hit without one is skipped.
+    no_alias_sort = [{**alias_hit[0], "aliases": [{"name": "Annie Clark"}]}]
+    assert pick_artist("Annie Clark", no_alias_sort) == ("mb-sv", "Saint Vincent")
+    unsorted_first = [{"id": "x", "score": 100, "name": "Bob Dylan"}, *MB_ARTISTS["Bob Dylan"]]
+    assert pick_artist("Bob Dylan", unsorted_first) == ("mb-bd", "Dylan, Bob")
+
+
+async def test_refresh_caches_hits_and_misses_with_get_requests_only(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    requests: list[httpx.Request] = []
+    service = MusicBrainzArtistService(
+        store, transport=_mock_musicbrainz(requests), sleep=_no_sleep
+    )
+
+    found = await service.refresh_sort_names(
+        ["Massive Attack", "Bob Dylan", "Unknown Act", "Bob Dylan", "Various Artists", "Various"]
+    )
+
+    assert found == 2
+    assert [r.method for r in requests] == ["GET"] * 3
+    assert requests[0].headers["User-Agent"].startswith("VinylManagement/")
+    assert store.get_artist_sort_names() == {
+        "Massive Attack": "Massive Attack",
+        "Bob Dylan": "Dylan, Bob",
+    }
+    assert store.list_musicbrainz_artist_lookups()["Unknown Act"]["mbid"] is None
+
+    assert await service.refresh_sort_names(["Massive Attack", "Unknown Act"]) == 0
+    assert len(requests) == 3
+
+    old = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat()
+    with store.connect() as conn:
+        conn.execute("UPDATE musicbrainz_artists SET fetched_at = ?", (old,))
+    await service.refresh_sort_names(["Massive Attack", "Unknown Act"])
+    assert len(requests) == 4
+    assert requests[-1].url.params["query"] == 'artist:"Unknown Act"'
+
+
+async def test_refresh_backs_off_while_musicbrainz_is_busy(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    requests: list[httpx.Request] = []
+    sleeps: list[float] = []
+
+    async def record_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    service = MusicBrainzArtistService(
+        store, transport=_mock_musicbrainz(requests, busy={"Bob Dylan": 2}), sleep=record_sleep
+    )
+    assert await service.refresh_sort_names(["Massive Attack", "Bob Dylan"]) == 2
+    assert len(requests) == 4
+    assert sleeps == [1.5, 3.0, 3.0]
+
+
+async def test_refresh_stops_when_musicbrainz_stays_busy_without_caching_it(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    requests: list[httpx.Request] = []
+    service = MusicBrainzArtistService(
+        store, transport=_mock_musicbrainz(requests, busy={"Bob Dylan": -1}), sleep=_no_sleep
+    )
+
+    assert await service.refresh_sort_names(["Massive Attack", "Bob Dylan", "Artist X"]) == 1
+
+    assert {r.url.params["query"] for r in requests} == {
+        'artist:"Massive Attack"',
+        'artist:"Bob Dylan"',
+    }
+    assert set(store.list_musicbrainz_artist_lookups()) == {"Massive Attack"}

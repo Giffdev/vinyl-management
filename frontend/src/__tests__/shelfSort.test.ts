@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { compareAlphabetically, compareArtistGroups, compareTitles, lastNameKey } from "../lib/shelfSort";
+import {
+  compareAlphabetically,
+  compareArtistGroups,
+  compareTitles,
+  lastNameKey,
+  toArtistSortNames,
+} from "../lib/shelfSort";
 
 describe("lastNameKey", () => {
   it.each([
@@ -28,6 +34,43 @@ describe("lastNameKey", () => {
       compareArtistGroups(a, b, { sortBy: "last_name", sortDir: "asc" }),
     );
     expect(sorted.map((g) => g.title)).toEqual(["Thomas Newman", "Hans Zimmer & Benjamin Wallfisch"]);
+  });
+
+  it("uses MusicBrainz sort names so bands keep their name and people sort by surname", () => {
+    const sortNames = toArtistSortNames({
+      "Massive Attack": "Massive Attack",
+      "Bob Dylan": "Dylan, Bob",
+      "Hans Zimmer": "Zimmer, Hans",
+    });
+    expect(lastNameKey("Massive Attack", sortNames)).toBe("Massive Attack");
+    expect(lastNameKey("Massive Attack")).toBe("Attack Massive");
+
+    const groups = ["Massive Attack", "Bob Dylan", "Erika Lundahl"].map((title) => ({
+      title,
+      key: title.toLowerCase(),
+      items: [],
+    }));
+    groups.push({ title: "Hans Zimmer & Lisa Gerrard", key: "hans zimmer|lisa gerrard", items: [] });
+    const sorted = groups.sort((a, b) =>
+      compareArtistGroups(a, b, { sortBy: "last_name", sortDir: "asc" }, sortNames),
+    );
+    // Erika Lundahl isn't on MusicBrainz, so she keeps the name-only guess.
+    expect(sorted.map((g) => g.title)).toEqual([
+      "Bob Dylan",
+      "Erika Lundahl",
+      "Massive Attack",
+      "Hans Zimmer & Lisa Gerrard",
+    ]);
+
+    const records = [
+      { artists: ["Massive Attack"], title: "Mezzanine", release_id: 1 },
+      { artists: ["Bob Dylan"], title: "Blonde On Blonde", release_id: 2 },
+    ];
+    expect(
+      records
+        .sort((a, b) => compareAlphabetically(a, b, "artist_last_name", sortNames))
+        .map((r) => r.artists[0]),
+    ).toEqual(["Bob Dylan", "Massive Attack"]);
   });
 });
 

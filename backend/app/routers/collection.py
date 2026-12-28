@@ -161,6 +161,7 @@ async def list_collection(request: Request) -> CollectionResponse:
     formats: set[str] = set()
     retailers: set[str] = set()
     artists_by_lower: dict[str, str] = {}
+    artist_names: set[str] = set()
     series_names: set[str] = set()
 
     for rel in releases:
@@ -185,6 +186,7 @@ async def list_collection(request: Request) -> CollectionResponse:
         formats.update(extract_format_tags(rel.get("formats") or []))
         for artist in extract_clean_artists(rel.get("artists") or []):
             artists_by_lower.setdefault(artist.casefold(), artist)
+            artist_names.add(artist)
         if series_row and series_row.get("series_name"):
             s_name = str(series_row["series_name"]).strip()
             if s_name:
@@ -207,6 +209,11 @@ async def list_collection(request: Request) -> CollectionResponse:
         facets=facets,
         total=len(items),
         price_floor_usd=floor,
+        artist_sort_names={
+            name: sort_name
+            for name, sort_name in store.get_artist_sort_names().items()
+            if name in artist_names
+        },
     )
 
 

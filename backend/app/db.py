@@ -284,6 +284,13 @@ CREATE TABLE IF NOT EXISTS release_editions (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS musicbrainz_artists (
+    name TEXT PRIMARY KEY,
+    mbid TEXT,
+    sort_name TEXT,
+    fetched_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS collection_fields (
     field_id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -2576,6 +2583,37 @@ class VinylStore:
                 "DELETE FROM release_editions WHERE release_id = ?", (release_id,)
             )
         return cur.rowcount > 0
+
+    # ── MusicBrainz Artists (sort names) ─────────────────────────────────────
+    def get_artist_sort_names(self) -> dict[str, str]:
+        """Artist name -> sort name, for artists MusicBrainz knows."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT name, sort_name FROM musicbrainz_artists WHERE sort_name IS NOT NULL"
+            ).fetchall()
+        return {str(r["name"]): str(r["sort_name"]) for r in rows}
+
+    def list_musicbrainz_artist_lookups(self) -> dict[str, dict[str, Any]]:
+        """Every looked-up artist, including misses (mbid and sort_name None)."""
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM musicbrainz_artists").fetchall()
+        return {str(r["name"]): dict(r) for r in rows}
+
+    def upsert_musicbrainz_artist(
+        self, name: str, mbid: str | None, sort_name: str | None
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO musicbrainz_artists (name, mbid, sort_name, fetched_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    mbid = excluded.mbid,
+                    sort_name = excluded.sort_name,
+                    fetched_at = excluded.fetched_at
+                """,
+                (name, mbid, sort_name, utc_now_iso()),
+            )
 
     # ── Cover Color Palettes ─────────────────────────────────────────────────
     @staticmethod
