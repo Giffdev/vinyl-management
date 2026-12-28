@@ -4,6 +4,7 @@ import { formatPct, formatRelativeTime } from "../lib/format";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type { NavTab, SyncStatus } from "../types";
+import { RoomLightControl } from "./RoomLightControl";
 
 interface LayoutProps {
   activeTab: NavTab;
@@ -122,6 +123,7 @@ export function Layout({
                   Read-only
                 </span>
               )}
+              <RoomLightControl toneClassName={mutedChromeText} />
               <button
                 type="button"
                 onClick={onQuickSync}
@@ -228,6 +230,7 @@ export function Layout({
                   Read-only
                 </span>
               )}
+              <RoomLightControl toneClassName={mutedChromeText} />
               <button
                 type="button"
                 onClick={onQuickSync}

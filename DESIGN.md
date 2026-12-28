@@ -25,6 +25,13 @@ Dark walnut/espresso room tone illuminated by a gentle overhead warm-lamp wash, 
 | `--gain` | `#85c299` | Desaturated sage — positive returns, target hits, high confidence |
 | `--loss` | `#d98276` | Muted terracotta — negative returns, errors |
 
+### Time-of-Day Room Lighting
+The lamp follows the visitor's local clock (`frontend/src/lib/roomLighting.ts`): **Morning** `05–12`, **Afternoon** `12–17`, **Evening** `17–21`, **Late Night** otherwise. The header lamp icon (`RoomLightControl`) offers **Auto** plus a manual pin for each palette, saved in `localStorage` (`vinyl_room_light_v1`) in both the full app and the showcase.
+
+- **Only the lamp changes.** Palettes swap the registered `--room-*`, `--sleeve-*`, and `--plank-*` lighting tokens (stage wash, utility-bar wash, floor/edge falloff, sleeve lamp/bevel/dim, plank edge/sheen). `--bg`, surfaces, and every ink token above stay fixed, so text contrast holds in all four palettes. **Evening** is the original lamp, value for value.
+- **Character:** Morning is a wide, cool neutral wash; Afternoon a broad golden wash; Evening the warm overhead lamp; Late Night a tight, deeper-orange pool with darker corners and floor and slightly dimmed sleeves. Morning and Afternoon brighten the top of the room only marginally (`--dim` header chrome measures `3.21:1` / `3.16:1` against `3.24:1` in Evening), and Late Night darkens it.
+- **No first-paint flash:** `startRoomLighting()` sets `html[data-room-light]` before React renders. The palette fade (see §7) is enabled only after two animation frames via `:root.room-light-ready`. The Gatefold `detail-ambient` cover bloom is unaffected.
+
 ### Non-Negotiables
 - **Zero blur anywhere in the UI:** Zero `backdrop-filter`, `backdrop-blur`, CSS `filter: blur(...)`, `ctx.filter`, `shadowBlur`, or `<feGaussianBlur>`. Depth comes strictly from tonal contrast, `1px` hairlines, directional shadows, and subtle scale transforms. (`drop-shadow` on vinyl discs is allowed.)
 - **Crisp corner scale:** `1.5px` on sleeves, `2px` on chips/buttons/inputs, `3px` on elevated `#1d1915` panels (and `4px` on the coupled mobile/tablet focused tracklist card). Reserve `999px` / `rounded-full` strictly for vinyl discs, miniature disc swatch chips, and circular audio-preview transport buttons.
@@ -90,6 +97,7 @@ All stacking layers follow one explicit scale across full-app and showcase views
 | `50` | Modals (`ConfirmDialog`, `CoverAuditModal`, `CoverPickerModal`, `ReleasePickerModal`, `SeriesManagerModal`) |
 | `55` | Mobile filter popover scrim (`.filter-popover-backdrop`) |
 | `60` | Filter popover (`.filter-popover`, inline on desktop and centered modal on mobile) |
+| `120` | Small dropdown menus portaled to `document.body` with fixed positioning so collapsing or clipped wrappers never cut them off (`DiscogsLinksMenu`, header `RoomLightControl`) |
 | `160` | FLIP cover clone (`.flip-clone`) |
 | `200` | Unclipped `document.body` drag portal (`.vinyl-drag-portal`) |
 
@@ -159,7 +167,8 @@ Motion reflects physical record mass. See [docs/MOTION_ARCHITECTURE.md](./docs/M
 | `NowPlayingSlot` pop-in / squeeze-out | `280ms` pop-up / `210ms` squeeze-out (`240ms`/`210ms` grid-row collapse) |
 | `FloatingVinylPuck` pop-in / slide-out / FLIP | `260ms` pop-in / `240ms` right-slide exit / `400ms` forward & `380ms` reverse circle-to-circle FLIP + `clip-path` strip unfurl (`cubic-bezier(0.22, 1, 0.36, 1)`) |
 | Back-to-top vertical glide | `280ms` `var(--ease-fluid)` GPU `transform` (`--btt-lift: -62px` mobile / `-66px` desktop) |
-| Reduced motion | `@media (prefers-reduced-motion: reduce)` and `prefersReducedMotion()` bypass non-essential transforms, flips, liquid slosh, and disc spin |
+| Room lighting palette change | `1.6s` `ease` across all registered lighting tokens (Auto switching at a boundary or a manual pick); no transition on first paint |
+| Reduced motion | `@media (prefers-reduced-motion: reduce)` and `prefersReducedMotion()` bypass non-essential transforms, flips, liquid slosh, disc spin, and the room lighting fade (palettes switch instantly) |
 
 ---
 
@@ -176,7 +185,7 @@ Motion reflects physical record mass. See [docs/MOTION_ARCHITECTURE.md](./docs/M
 
 | Surface | Full App (`index.html`) | Static Showcase (`showcase.html` → `dist-showcase/`) |
 | --- | --- | --- |
-| **Top Bar Right** | Horizontal nav tabs + inline metrics + `Sync` button | `N Records · M LPs` + optional `GitHub` link |
+| **Top Bar Right** | Horizontal nav tabs + inline metrics + room lighting lamp + `Sync` button | `N Records · M LPs` + room lighting lamp + optional `GitHub` link |
 | **Shelf Caption** | `Format · Market Value` + Gain % (or `No Cost`) | `Format` + `Release Year` |
 | **Table Columns** | `Release \| Format \| Year \| Retailer \| Paid \| Market \| Delta \| Rating` | `Release \| Format \| Year \| Style \| Franchise` |
 | **Detail Right Column** | Overview, Tracklist, Audio Previews, Videos, Notes, Valuation, plus `Manage & Ledger` tab | Tracklist, Audio Previews, Videos, `Share` link copy (`release/<id>/`), and public pressing metadata only |
