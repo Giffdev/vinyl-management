@@ -1018,6 +1018,22 @@ body.is-vinyl-dragging * {
   min-width: 0;
   overflow: hidden;
 }
+.puck-volume-popover-shell {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease;
+}
+.puck-volume-popover[data-open="true"] .puck-volume-popover-shell {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.puck-volume-popover-inner {
+  min-height: 0;
+  overflow: hidden;
+}
 @media (hover: hover) and (pointer: fine) {
   .tracklist-root:not([data-suppress-hover="true"]) .track-preview-btn:hover {
     border-color: var(--detail-accent, var(--accent));
@@ -1608,6 +1624,7 @@ body.is-vinyl-dragging * {
   .nav-pill-indicator,
   .back-to-top-btn,
   .puck-expand-tray,
+  .puck-volume-popover-shell,
   .layout-header-collapse,
   .layout-header-collapse > .collapse-inner,
   .focus-chrome-collapse,

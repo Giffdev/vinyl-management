@@ -2311,15 +2311,27 @@ describe("TrackPreview", () => {
       // Expand puck
       fireEvent.click(screen.getByTestId("floating-puck-toggle-btn"));
       const volumeBtn = screen.getByTestId("floating-puck-volume-btn");
+      const popover = screen.getByTestId("floating-puck-volume-popover");
+      const slider = screen.getByTestId("floating-puck-volume-slider");
+      const popoverMuteBtn = screen.getByTestId("floating-puck-popover-mute-btn");
+
+      // Closed by default with aria-hidden and non-focusable controls
+      expect(popover).toHaveAttribute("data-open", "false");
+      expect(popover).toHaveAttribute("aria-hidden", "true");
+      expect(slider).toHaveAttribute("tabindex", "-1");
+      expect(popoverMuteBtn).toHaveAttribute("tabindex", "-1");
 
       // Mouse hover opens popover upward on bottom-right corner
       fireEvent.pointerEnter(volumeBtn, { pointerType: "mouse" });
-      const popover = screen.getByTestId("floating-puck-volume-popover");
+      expect(popover).toHaveAttribute("data-open", "true");
+      expect(popover).toHaveAttribute("aria-hidden", "false");
       expect(popover).toHaveAttribute("data-placement", "top");
+      expect(slider).toHaveAttribute("tabindex", "0");
+      expect(popoverMuteBtn).toHaveAttribute("tabindex", "0");
       expect(screen.getByTestId("floating-puck-volume-pct")).toHaveTextContent("60%");
 
       // Slider change invokes setVolume
-      fireEvent.change(screen.getByTestId("floating-puck-volume-slider"), {
+      fireEvent.change(slider, {
         target: { value: "35" },
       });
       expect(setVolume).toHaveBeenCalledWith(0.35);
@@ -2362,25 +2374,39 @@ describe("TrackPreview", () => {
 
       // Close popover via outside pointerdown
       fireEvent.pointerDown(document.body);
-      expect(screen.queryByTestId("floating-puck-volume-popover")).not.toBeInTheDocument();
+      expect(popover).toHaveAttribute("data-open", "false");
+      expect(popover).toHaveAttribute("aria-hidden", "true");
+      expect(slider).toHaveAttribute("tabindex", "-1");
+      expect(popoverMuteBtn).toHaveAttribute("tabindex", "-1");
 
-      // Touch model: first tap opens popover without muting; second tap & popover mute button call toggleMute
+      // Touch model: 1st tap opens popover without muting; 2nd tap closes popover without muting; popover mute button toggles mute
       toggleMute.mockClear();
       fireEvent.pointerDown(volumeBtn, { pointerType: "touch" });
       fireEvent.click(volumeBtn, { detail: 1 });
       expect(toggleMute).not.toHaveBeenCalled();
-      expect(screen.getByTestId("floating-puck-volume-popover")).toBeInTheDocument();
+      expect(popover).toHaveAttribute("data-open", "true");
+      expect(popover).toHaveAttribute("aria-hidden", "false");
+      expect(slider).toHaveAttribute("tabindex", "0");
+      expect(popoverMuteBtn).toHaveAttribute("tabindex", "0");
 
-      fireEvent.click(screen.getByTestId("floating-puck-popover-mute-btn"));
+      fireEvent.click(popoverMuteBtn);
       expect(toggleMute).toHaveBeenCalledTimes(1);
 
       fireEvent.pointerDown(volumeBtn, { pointerType: "touch" });
       fireEvent.click(volumeBtn, { detail: 1 });
-      expect(toggleMute).toHaveBeenCalledTimes(2);
+      expect(toggleMute).toHaveBeenCalledTimes(1);
+      expect(popover).toHaveAttribute("data-open", "false");
+      expect(popover).toHaveAttribute("aria-hidden", "true");
+      expect(slider).toHaveAttribute("tabindex", "-1");
+      expect(popoverMuteBtn).toHaveAttribute("tabindex", "-1");
 
       // Collapsing puck closes popover
+      fireEvent.pointerDown(volumeBtn, { pointerType: "touch" });
+      fireEvent.click(volumeBtn, { detail: 1 });
+      expect(popover).toHaveAttribute("data-open", "true");
       fireEvent.click(screen.getByTestId("floating-puck-toggle-btn"));
-      expect(screen.queryByTestId("floating-puck-volume-popover")).not.toBeInTheDocument();
+      expect(popover).toHaveAttribute("data-open", "false");
+      expect(popover).toHaveAttribute("aria-hidden", "true");
 
       // iOS / read-only volume: click toggles mute immediately and never renders popover
       fireEvent.click(screen.getByTestId("floating-puck-toggle-btn"));

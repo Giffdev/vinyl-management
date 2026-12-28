@@ -884,13 +884,13 @@ export function FloatingVinylPuck({
           >
             <div className="puck-expand-tray-inner">
               <div
-                className={`flex h-[50px] max-w-[calc(100vw-82px)] items-center gap-1.5 sm:h-[54px] sm:max-w-[392px] sm:gap-2 ${isLeft ? "flex-row-reverse pl-1.5 pr-4 sm:pr-5" : "pl-4 pr-1.5 sm:pl-5"}`}
+                className={`flex h-[50px] max-w-[calc(100vw-82px)] items-center gap-1 sm:h-[54px] sm:max-w-[392px] sm:gap-2 ${isLeft ? "flex-row-reverse pl-1.5 pr-3.5 sm:pr-5" : "pl-3.5 pr-1.5 sm:pl-5"}`}
               >
-              <div className="min-w-[92px] max-w-[160px] flex-1 sm:w-[186px] sm:max-w-[186px]">
+              <div className="min-w-0 flex-1 overflow-hidden sm:w-[186px] sm:max-w-[186px]">
                 <div className="truncate font-serif text-[12.5px] font-medium leading-tight text-[#f6f1e8] sm:text-[13px]">
                   {trackLine}
                 </div>
-                <div className="mt-0.5 flex items-center justify-between gap-1.5 font-mono text-[9px] uppercase tracking-[0.02em] text-[rgba(246,241,232,0.58)] tabular-nums sm:gap-2 sm:text-[9.5px] sm:tracking-[0.04em]">
+                <div className="mt-0.5 flex min-w-0 items-center justify-between gap-1 font-mono text-[9px] uppercase tracking-[0.02em] text-[rgba(246,241,232,0.58)] tabular-nums sm:gap-2 sm:text-[9.5px] sm:tracking-[0.04em]">
                   <span className="truncate" data-testid="floating-puck-meta-label">
                     {metaLabel}
                   </span>
@@ -942,7 +942,7 @@ export function FloatingVinylPuck({
                     tabIndex={trayTabIndex}
                     aria-label={volumeAriaLabel}
                     aria-pressed={isEffectivelyMuted}
-                    aria-expanded={volumeSupported ? volumePopoverOpen : undefined}
+                    aria-expanded={volumeSupported ? showVolumePopover : undefined}
                     title={volumeAriaLabel}
                     onPointerDown={(e) => {
                       lastPointerTypeRef.current = e.pointerType || "mouse";
@@ -969,9 +969,14 @@ export function FloatingVinylPuck({
                         !isKeyboardClick &&
                         (lastPointerTypeRef.current === "touch" ||
                           lastPointerTypeRef.current === "pen");
-                      if (isTouchOrPen && !volumePopoverOpen) {
-                        updatePopoverAnchor();
-                        setVolumePopoverOpen(true);
+                      if (isTouchOrPen) {
+                        if (volumePopoverOpen) {
+                          clearHoverCloseTimer();
+                          setVolumePopoverOpen(false);
+                        } else {
+                          updatePopoverAnchor();
+                          setVolumePopoverOpen(true);
+                        }
                         return;
                       }
                       preview.toggleMute?.();
@@ -1149,75 +1154,85 @@ export function FloatingVinylPuck({
           )}
         </button>
 
-        {showVolumePopover && (
+        {hasVolumeControl && volumeSupported && (
           <div
             ref={volumePopoverRef}
             data-testid="floating-puck-volume-popover"
+            data-open={showVolumePopover ? "true" : "false"}
             data-placement={isBottom ? "top" : "bottom"}
+            aria-hidden={!showVolumePopover}
             style={{ left: popoverAnchorLeft != null ? `${popoverAnchorLeft}px` : "50%" }}
             onPointerEnter={(e) => {
-              if (e.pointerType !== "mouse") return;
+              if (!showVolumePopover || e.pointerType !== "mouse") return;
               clearHoverCloseTimer();
             }}
             onPointerLeave={(e) => {
               if (e.pointerType !== "mouse") return;
               scheduleHoverClose();
             }}
-            className={`absolute z-20 -translate-x-1/2 ${isBottom ? "bottom-full pb-2" : "top-full pt-2"}`}
+            className={`puck-volume-popover absolute z-20 -translate-x-1/2 ${
+              isBottom ? "bottom-full pb-2" : "top-full pt-2"
+            } ${showVolumePopover ? "" : "pointer-events-none"}`.trim()}
           >
-            <div className="flex flex-col items-center gap-2 rounded-[18px] bg-[#191512] px-2.5 py-2.5 shadow-[0_12px_28px_rgba(0,0,0,0.75)] ring-1 ring-[rgba(246,241,232,0.18)]">
-              <span
-                data-testid="floating-puck-volume-pct"
-                className="font-mono text-[9.5px] leading-none text-[rgba(246,241,232,0.78)] tabular-nums"
-              >
-                {volumePct}%
-              </span>
-              <div className="relative flex h-[88px] w-6 touch-none items-center justify-center">
-                <div className="pointer-events-none relative h-full w-[4px] overflow-hidden rounded-full bg-[rgba(246,241,232,0.14)]">
-                  <div
-                    className="absolute bottom-0 left-0 right-0 rounded-full"
-                    style={{
-                      height: `${volumePct}%`,
-                      backgroundColor: "var(--puck-accent)",
-                    }}
-                  />
+            <div className="puck-volume-popover-shell rounded-[18px] bg-[#191512] shadow-[0_12px_28px_rgba(0,0,0,0.75)] ring-1 ring-[rgba(246,241,232,0.18)]">
+              <div className="puck-volume-popover-inner">
+                <div className="flex flex-col items-center gap-2 px-2.5 py-2.5">
+                  <span
+                    data-testid="floating-puck-volume-pct"
+                    className="font-mono text-[9.5px] leading-none text-[rgba(246,241,232,0.78)] tabular-nums"
+                  >
+                    {volumePct}%
+                  </span>
+                  <div className="relative flex h-[88px] w-6 touch-none items-center justify-center">
+                    <div className="pointer-events-none relative h-full w-[4px] overflow-hidden rounded-full bg-[rgba(246,241,232,0.14)]">
+                      <div
+                        className="absolute bottom-0 left-0 right-0 rounded-full"
+                        style={{
+                          height: `${volumePct}%`,
+                          backgroundColor: "var(--puck-accent)",
+                        }}
+                      />
+                    </div>
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-1/2 h-3 w-3 -translate-x-1/2 translate-y-1/2 rounded-full bg-[#f6f1e8] shadow-[0_2px_6px_rgba(0,0,0,0.65)] ring-2 ring-[var(--puck-accent)]"
+                      style={{ bottom: `${volumePct}%` }}
+                    />
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      tabIndex={showVolumePopover ? 0 : -1}
+                      value={volumePct}
+                      aria-label="Preview volume"
+                      aria-valuetext={isEffectivelyMuted ? "Muted" : `${volumePct}%`}
+                      data-testid="floating-puck-volume-slider"
+                      onChange={(e) => {
+                        const next = clamp(Number(e.target.value) / 100, 0, 1);
+                        preview.setVolume?.(next);
+                      }}
+                      className="absolute h-6 w-[88px] -rotate-90 cursor-pointer opacity-0 touch-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    tabIndex={showVolumePopover ? 0 : -1}
+                    data-testid="floating-puck-popover-mute-btn"
+                    aria-label={muteToggleLabel}
+                    aria-pressed={isEffectivelyMuted}
+                    title={muteToggleLabel}
+                    onClick={() => preview.toggleMute?.()}
+                    className={`inline-flex h-6 w-6 items-center justify-center rounded-full border transition active:scale-[0.93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] ${
+                      isEffectivelyMuted
+                        ? "border-[rgba(246,241,232,0.12)] text-[rgba(246,241,232,0.45)] hover:border-[var(--puck-accent)] hover:text-[#f6f1e8]"
+                        : "border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.82)] hover:border-[var(--puck-accent)] hover:text-[#f6f1e8]"
+                    }`}
+                  >
+                    <VolumeIcon className="h-3 w-3" />
+                  </button>
                 </div>
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-1/2 h-3 w-3 -translate-x-1/2 translate-y-1/2 rounded-full bg-[#f6f1e8] shadow-[0_2px_6px_rgba(0,0,0,0.65)] ring-2 ring-[var(--puck-accent)]"
-                  style={{ bottom: `${volumePct}%` }}
-                />
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={volumePct}
-                  aria-label="Preview volume"
-                  aria-valuetext={isEffectivelyMuted ? "Muted" : `${volumePct}%`}
-                  data-testid="floating-puck-volume-slider"
-                  onChange={(e) => {
-                    const next = clamp(Number(e.target.value) / 100, 0, 1);
-                    preview.setVolume?.(next);
-                  }}
-                  className="absolute h-6 w-[88px] -rotate-90 cursor-pointer opacity-0 touch-none"
-                />
               </div>
-              <button
-                type="button"
-                data-testid="floating-puck-popover-mute-btn"
-                aria-label={muteToggleLabel}
-                aria-pressed={isEffectivelyMuted}
-                title={muteToggleLabel}
-                onClick={() => preview.toggleMute?.()}
-                className={`inline-flex h-6 w-6 items-center justify-center rounded-full border transition active:scale-[0.93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] ${
-                  isEffectivelyMuted
-                    ? "border-[rgba(246,241,232,0.12)] text-[rgba(246,241,232,0.45)] hover:border-[var(--puck-accent)] hover:text-[#f6f1e8]"
-                    : "border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.82)] hover:border-[var(--puck-accent)] hover:text-[#f6f1e8]"
-                }`}
-              >
-                <VolumeIcon className="h-3 w-3" />
-              </button>
             </div>
           </div>
         )}
