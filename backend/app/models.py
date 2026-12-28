@@ -812,6 +812,7 @@ class AppSettings(BaseModel):
     wantlist_normal_interval_minutes: int = Field(default=30, ge=5, le=1440)
     wantlist_drop_pct_threshold: float = Field(default=15.0, ge=1.0, le=95.0)
     wantlist_alert_cooldown_hours: int = Field(default=24, ge=1, le=720)
+    show_non_vinyl: bool = False
 
 
 class SettingsUpdate(BaseModel):
@@ -831,6 +832,7 @@ class SettingsUpdate(BaseModel):
     wantlist_normal_interval_minutes: int | None = Field(default=None, ge=5, le=1440)
     wantlist_drop_pct_threshold: float | None = Field(default=None, ge=1.0, le=95.0)
     wantlist_alert_cooldown_hours: int | None = Field(default=None, ge=1, le=720)
+    show_non_vinyl: bool | None = None
 
 
 class SyncStatus(BaseModel):

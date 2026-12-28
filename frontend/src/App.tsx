@@ -859,12 +859,18 @@ export function App() {
     [handleRefreshWantlistAll],
   );
 
-  const handleSettingsSaved = useCallback((next: SyncStatus["settings"]) => {
-    setSyncStatus((cur) => (cur ? { ...cur, settings: next } : cur));
-    if (next.archive_title) {
-      setAuthStatus((cur) => (cur ? { ...cur, archive_title: next.archive_title } : cur));
-    }
-  }, []);
+  const handleSettingsSaved = useCallback(
+    (next: SyncStatus["settings"]) => {
+      const nonVinylChanged =
+        Boolean(syncStatus?.settings.show_non_vinyl) !== Boolean(next.show_non_vinyl);
+      setSyncStatus((cur) => (cur ? { ...cur, settings: next } : cur));
+      if (next.archive_title) {
+        setAuthStatus((cur) => (cur ? { ...cur, archive_title: next.archive_title } : cur));
+      }
+      if (nonVinylChanged) void loadAll();
+    },
+    [syncStatus?.settings.show_non_vinyl, loadAll],
+  );
 
   const collectionSummary = useMemo(() => {
     if (!stats && items.length === 0) return null;

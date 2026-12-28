@@ -414,6 +414,22 @@ export function SettingsPage({
               </p>
             </div>
 
+            <div className="max-w-xl border-b border-ink/[0.1] pb-5">
+              <label className="flex items-center gap-2.5 text-xs text-ink/90">
+                <input
+                  type="checkbox"
+                  checked={form.show_non_vinyl ?? false}
+                  onChange={(e) => setForm({ ...form, show_non_vinyl: e.target.checked })}
+                  className="accent-[#d6a054]"
+                />
+                Show CDs, cassettes &amp; other non-vinyl releases
+              </label>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+                Off keeps the shelf, stats, and static showcase vinyl-only. Collector DNA always
+                counts vinyl pressings only.
+              </p>
+            </div>
+
             <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
               <label className="order-1 col-span-2 flex items-center gap-2.5 border-b border-ink/[0.1] pb-2 text-xs text-ink/90 sm:order-none sm:col-span-1">
                 <input

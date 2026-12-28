@@ -77,7 +77,9 @@ async def update_settings(payload: SettingsUpdate, request: Request) -> AppSetti
     store = request.app.state.store
     env_default = request.app.state.settings.showcase_title
     before_title = resolve_archive_title(store, env_default)
-    stored_raw = str(store.get_settings().get("archive_title") or "").strip()
+    stored_settings = store.get_settings()
+    stored_raw = str(stored_settings.get("archive_title") or "").strip()
+    before_non_vinyl = bool(stored_settings.get("show_non_vinyl"))
     updates = payload.model_dump(exclude_unset=True)
     if "archive_title" in updates:
         cleaned = " ".join(str(updates["archive_title"] or "").split())[:80]
@@ -88,7 +90,8 @@ async def update_settings(payload: SettingsUpdate, request: Request) -> AppSetti
             updates["archive_title"] = cleaned
     store.update_settings(updates)
     after_title = resolve_archive_title(store, env_default)
-    if before_title != after_title:
+    after_non_vinyl = bool(store.get_settings().get("show_non_vinyl"))
+    if before_title != after_title or before_non_vinyl != after_non_vinyl:
         request.app.state.showcase_exporter.schedule_export()
     return _build_app_settings(request)
 

@@ -736,6 +736,7 @@ export interface AppSettings {
   wantlist_normal_interval_minutes: number;
   wantlist_drop_pct_threshold: number;
   wantlist_alert_cooldown_hours: number;
+  show_non_vinyl?: boolean;
 }
 
 export interface SyncStatus {

@@ -31,6 +31,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "wantlist_normal_interval_minutes": 30,
     "wantlist_drop_pct_threshold": 15.0,
     "wantlist_alert_cooldown_hours": 24,
+    "show_non_vinyl": False,
 }
 
 DEFAULT_FIELDS: list[tuple[int, str, str, list[str], int]] = [

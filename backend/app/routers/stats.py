@@ -9,6 +9,7 @@ from fastapi import APIRouter, Query, Request
 
 from app.models import PortfolioStats
 from app.services.cover_service import CoverError, CoverFetchError, effective_cover_url
+from app.services.media import shelf_releases
 from app.services.palette import (
     TRUE_PALETTES_CACHE_NAME,
     extract_true_cover_colors,
@@ -47,9 +48,13 @@ async def get_stats(
     limit: int = Query(default=10, ge=1, le=50),
 ) -> PortfolioStats:
     store = request.app.state.store
-    floor = float(store.get_settings().get("price_floor_usd", 2.0))
+    app_settings = store.get_settings()
+    floor = float(app_settings.get("price_floor_usd", 2.0))
     stats = compute_portfolio_stats(
-        releases=store.list_releases(),
+        releases=shelf_releases(
+            store.list_releases(),
+            show_non_vinyl=bool(app_settings.get("show_non_vinyl")),
+        ),
         purchases_by_rid=store.list_purchases(),
         last_known_prices=store.get_last_known_prices(floor=floor),
         price_snapshots=store.list_price_snapshots(),

@@ -35,6 +35,7 @@ from app.models import (
 from app.services.cover_service import audit_release_cover, effective_cover_url
 from app.services.discogs_client import DiscogsError
 from app.services.llm_client import LLMError, LLMNotConfiguredError
+from app.services.media import shelf_releases
 from app.services.note_parser import extract_edition_hint
 from app.services.preview_service import (
     attach_previews_to_tracklist,
@@ -142,7 +143,10 @@ async def list_collection(request: Request) -> CollectionResponse:
     app_settings = store.get_settings()
     floor = float(app_settings.get("price_floor_usd", 2.0))
 
-    releases = store.list_releases()
+    releases = shelf_releases(
+        store.list_releases(),
+        show_non_vinyl=bool(app_settings.get("show_non_vinyl")),
+    )
     purchases = store.list_purchases()
     last_known = store.get_last_known_prices(floor=floor)
     cover_overrides = store.list_cover_overrides()

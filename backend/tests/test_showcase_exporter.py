@@ -258,7 +258,11 @@ def test_showcase_total_discs_counts_only_vinyl_releases(tmp_path: Path) -> None
     )
 
     payload, _ = build_showcase_payload(store, covers_dir=covers_dir)
+    assert {it["title"] for it in payload["items"]} == {"Double LP", "Mixed Box"}
+    assert payload["total_records"] == 2
 
+    store.update_settings({"show_non_vinyl": True})
+    payload, _ = build_showcase_payload(store, covers_dir=covers_dir)
     by_title = {it["title"]: it for it in payload["items"]}
     assert by_title["CD Album"]["disc_count"] == 1
     assert by_title["Mixed Box"]["disc_count"] == 1
@@ -296,6 +300,7 @@ def test_showcase_counts_multi_cd_sets_and_lathe_cuts(tmp_path: Path) -> None:
         ]
     )
 
+    store.update_settings({"show_non_vinyl": True})
     payload, _ = build_showcase_payload(store, covers_dir=covers_dir)
     by_title = {it["title"]: it for it in payload["items"]}
     assert by_title["Double CD"]["disc_count"] == 2

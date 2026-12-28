@@ -21,6 +21,7 @@ import { PressingBreakdownSection } from "../components/PressingBreakdownSection
 import { api } from "../lib/api";
 import { withCoverWidth } from "../lib/coverUrl";
 import { formatPct, formatUsd } from "../lib/format";
+import { isNonVinylRelease } from "../lib/media";
 import { prepareTransitionFromElement } from "../lib/transitionOrigin";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type {
@@ -220,6 +221,11 @@ export const StatsPage = memo(function StatsPage({
       onSelectRelease(releaseId);
     },
     [onPrepareTransition, onSelectRelease],
+  );
+
+  const pressingItems = useMemo(
+    () => items.filter((item) => !isNonVinylRelease(item.formats)),
+    [items],
   );
 
   const [range, setRange] = useState<RangeKey>("ALL");
@@ -874,10 +880,10 @@ export const StatsPage = memo(function StatsPage({
 
       {currentSubTab === "dna" && (
         <div role="tabpanel" aria-label="Collector DNA" className="space-y-6 sm:space-y-8">
-          {items.length > 0 && (
+          {pressingItems.length > 0 && (
             <>
               <ColorSpectrumLab
-                items={items}
+                items={pressingItems}
                 palettes={palettes}
                 paletteStatus={paletteStatus === "ready" || paletteStatus === "error" ? paletteStatus : "loading"}
                 onOpenRelease={handleOpenLabRelease}
@@ -885,7 +891,7 @@ export const StatsPage = memo(function StatsPage({
               />
 
               <PhysicsPressingCrate
-                items={items}
+                items={pressingItems}
                 onOpenRelease={handleOpenLabRelease}
                 paused={overlayOpen}
                 formatCoverSrc={formatDnaCoverSrc}
