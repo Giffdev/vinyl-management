@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CollectionPage, DEFAULT_COLLECTION_VIEW_STATE } from "../pages/CollectionPage";
 import type { CollectionFacets, ReleaseSummary } from "../types";
 
@@ -93,6 +93,57 @@ const FACETS: CollectionFacets = {
 };
 
 describe("CollectionPage", () => {
+  afterEach(() => {
+    window.localStorage.removeItem("vinyl-archive:collection-sort:v1");
+    window.localStorage.removeItem("vinyl-archive:collection-artist-sort:v1");
+  });
+
+  it("sorts by artist outside Filters, ignoring leading articles and breaking ties by title", async () => {
+    const user = userEvent.setup();
+    const items = [
+      ["Muse", "Origin"],
+      ["The Beatles (2)", "Revolver"],
+      ["The Beatles", "Abbey Road"],
+      ["An Albatross", "Blessphemy"],
+      ["A Tribe Called Quest", "Beats"],
+      ["Thelonious Monk", "Solo"],
+    ].map(([artist, title], i) => ({
+      ...SAMPLE_ITEMS[0], title, artists: [artist], release_id: i + 1, instance_id: i + 1,
+    }));
+    const { container } = render(
+      <CollectionPage
+        items={items}
+        facets={FACETS}
+        stats={null}
+        loading={false}
+        inboxCount={0}
+        onSelectRelease={vi.fn()}
+        onOpenInbox={vi.fn()}
+      />,
+    );
+    const order = () => Array.from(
+      container.querySelectorAll("[data-release-card]"), (el) => el.getAttribute("data-release-card"),
+    );
+    const sort = screen.getByRole("combobox", { name: "Sort by" });
+    expect(sort.closest('[role="dialog"]')).toBeNull();
+    await user.selectOptions(sort, "artist");
+    expect(order()).toEqual(["4", "3", "2", "1", "6", "5"]);
+    await user.click(screen.getByRole("button", { name: /Sort by Artist: A–Z/ }));
+    expect(order()).toEqual(["5", "6", "1", "2", "3", "4"]);
+    await user.click(screen.getByRole("button", { name: "Table view" }));
+    expect(order()).toEqual(["5", "6", "1", "2", "3", "4"]);
+    await user.click(screen.getByRole("button", { name: "By Artist" }));
+    await user.click(screen.getByRole("button", { name: /Include 1-Record/ }));
+    const headings = () =>
+      Array.from(container.querySelectorAll(".shelf-section-header h3"), (h) => h.textContent);
+    expect(headings()).toEqual(["An Albatross", "The Beatles", "Muse", "Thelonious Monk", "A Tribe Called Quest"]);
+    await user.selectOptions(screen.getByLabelText("Sort artists by"), "count");
+    expect(headings()).toEqual(["The Beatles", "An Albatross", "Muse", "Thelonious Monk", "A Tribe Called Quest"]);
+    await user.click(screen.getByRole("button", { name: "All" }));
+    expect(screen.getByLabelText("Sort by")).toHaveValue("artist");
+    expect(order()).toEqual(["5", "6", "1", "2", "3", "4"]);
+  });
+
   it("filters by search, switches to table view, and selects a release", async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
@@ -540,7 +591,7 @@ describe("CollectionPage", () => {
       );
 
       const trigger = screen.getByRole("button", { name: /^Filters$/i });
-      const dialog = screen.getByRole("dialog", { name: "Filter and sort collection" });
+      const dialog = screen.getByRole("dialog", { name: "Filter collection" });
       const backdrop = screen.getByTestId("filter-popover-backdrop");
 
       expect(dialog.parentElement).toBe(document.body);
@@ -629,7 +680,7 @@ describe("CollectionPage", () => {
       );
 
       const trigger = screen.getByRole("button", { name: /^Filters$/i });
-      const dialog = screen.getByRole("dialog", { name: "Filter and sort collection" });
+      const dialog = screen.getByRole("dialog", { name: "Filter collection" });
 
       expect(dialog.parentElement).not.toBe(document.body);
       expect(dialog.parentElement).toBe(trigger.parentElement);

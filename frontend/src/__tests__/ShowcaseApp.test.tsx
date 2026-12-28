@@ -98,6 +98,7 @@ describe("ShowcaseApp", () => {
     window.location.hash = "";
     vi.restoreAllMocks();
     window.localStorage.removeItem("vinyl-archive:showcase-sort:v1");
+    window.localStorage.removeItem("vinyl-archive:showcase-artist-sort:v1");
   });
 
   it("renders read-only walnut shelf, hides management/prices/ratings, and supports disc focus", async () => {
@@ -1007,14 +1008,14 @@ describe("ShowcaseApp", () => {
     expect(screen.queryByText(/2026-08-20|2026-02-10/)).not.toBeInTheDocument();
 
     // Default sort does not trigger an active filter count badge
-    const filtersBtn = screen.getByRole("button", { name: "Filters & Sort" });
+    const filtersBtn = screen.getByRole("button", { name: "Filters" });
     expect(filtersBtn).not.toHaveTextContent("1");
-    expect(within(filtersBtn).getByText("Filters & Sort")).toHaveClass("hidden", "sm:inline");
+    expect(within(filtersBtn).getByText("Filters")).toHaveClass("hidden", "sm:inline");
     expect(screen.getByRole("button", { name: "By Franchise" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "By Artist" })).toBeInTheDocument();
 
-    await user.click(filtersBtn);
     const sortSelect = screen.getByLabelText("Sort by") as HTMLSelectElement;
+    expect(sortSelect.closest('[role="dialog"]')).toBeNull();
     expect(sortSelect.value).toBe("purchase_date");
     expect(
       within(sortSelect)
@@ -1022,22 +1023,17 @@ describe("ShowcaseApp", () => {
         .map((o) => o.textContent),
     ).toEqual(["Recently Purchased", "Title", "Artist", "Release Year", "Disc Count"]);
 
-    // Switch to Title (direction remains desc -> 302 Nier Automata, 301 Clair Obscur OST)
     await user.selectOptions(sortSelect, "title");
-    expect(getOrderedReleaseIds()).toEqual(["302", "301"]);
-    expect(filtersBtn).toHaveAttribute("aria-label", "Filters & Sort (1 active)");
-
-    // Toggle to asc -> 301 Clair Obscur OST, 302 Nier Automata
-    await user.click(screen.getByRole("button", { name: "Toggle sort direction" }));
     expect(getOrderedReleaseIds()).toEqual(["301", "302"]);
+    expect(filtersBtn).toHaveAccessibleName("Filters");
 
-    // Toggle back to desc -> 302 Nier Automata, 301 Clair Obscur OST
-    await user.click(screen.getByRole("button", { name: "Toggle sort direction" }));
+    await user.click(screen.getByRole("button", { name: /Sort by Title: A–Z/ }));
     expect(getOrderedReleaseIds()).toEqual(["302", "301"]);
 
-    // Clear filters resets sort back to Recently Purchased (desc)
+    await user.click(filtersBtn);
+    await user.selectOptions(screen.getByLabelText("Filter by genre"), "Stage & Screen");
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(sortSelect.value).toBe("purchase_date");
+    expect(sortSelect.value).toBe("title");
     expect(getOrderedReleaseIds()).toEqual(["302", "301"]);
     expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
   });
@@ -1049,15 +1045,53 @@ describe("ShowcaseApp", () => {
     } as Response);
     const user = userEvent.setup();
     const first = render(<ShowcaseApp />);
-    await user.click(await screen.findByRole("button", { name: "Filters & Sort" }));
-    await user.selectOptions(screen.getByLabelText("Sort by"), "artist");
-    await user.click(screen.getByLabelText("Toggle sort direction"));
+    await user.selectOptions(await screen.findByLabelText("Sort by"), "artist");
+    await user.click(screen.getByRole("button", { name: /Sort by Artist: A–Z/ }));
     first.unmount();
 
     const { container } = render(<ShowcaseApp />);
     await screen.findByText("Nier Automata");
     expect(screen.getByLabelText("Sort by")).toHaveValue("artist");
-    expect(container.querySelector("[data-release-card]")).toHaveAttribute("data-release-card", "302");
+    expect(container.querySelector("[data-release-card]")).toHaveAttribute("data-release-card", "301");
+  });
+
+  it("sorts artist groups by name or count independently of their records", async () => {
+    const items = ["Muse", "The Beatles (2)", "Muse", "The Beatles (2)", "Muse"].map(
+      (artist, i) => ({
+        ...MOCK_DATA.items[0],
+        release_id: i + 1,
+        title: `Album ${i + 1}`,
+        artists: [artist],
+      }),
+    );
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...MOCK_DATA, items, total_records: items.length }),
+    } as Response);
+    const user = userEvent.setup();
+    const { container, unmount } = render(<ShowcaseApp />);
+    await screen.findByText("Friends Vinyl Shelf");
+    await user.click(screen.getByRole("button", { name: "By Artist" }));
+    const headings = () =>
+      Array.from(container.querySelectorAll(".shelf-group-header h2"), (h) => h.textContent);
+    await waitFor(() => expect(headings()).toEqual(["The Beatles", "Muse"]));
+    await user.click(screen.getByRole("button", { name: /Sort artists by Name: A–Z/ }));
+    expect(headings()).toEqual(["Muse", "The Beatles"]);
+    await user.selectOptions(screen.getByLabelText("Sort artists by"), "count");
+    expect(headings()).toEqual(["Muse", "The Beatles"]);
+    await user.click(screen.getByRole("button", { name: /Record count: Most first/ }));
+    expect(headings()).toEqual(["The Beatles", "Muse"]);
+    await user.selectOptions(screen.getByLabelText("Sort records by"), "title");
+    await user.click(screen.getByRole("button", { name: /Sort records by Title: A–Z/ }));
+    expect(Array.from(container.querySelectorAll("[data-release-card]"), (el) =>
+      el.getAttribute("data-release-card"),
+    )).toEqual(["4", "2", "5", "3", "1"]);
+    unmount();
+    render(<ShowcaseApp />);
+    await user.click(await screen.findByRole("button", { name: "By Artist" }));
+    expect(screen.getByLabelText("Sort artists by")).toHaveValue("count");
+    expect(screen.getByRole("button", { name: /Record count: Fewest first/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Sort records by Title: Z–A/ })).toBeInTheDocument();
   });
 
   it("ignores stale sort options and still sorts when storage is full", async () => {
@@ -1071,8 +1105,7 @@ describe("ShowcaseApp", () => {
     } as Response);
     const user = userEvent.setup();
     render(<ShowcaseApp />);
-    await user.click(await screen.findByRole("button", { name: "Filters & Sort" }));
-    expect(screen.getByLabelText("Sort by")).toHaveValue("purchase_date");
+    expect(await screen.findByLabelText("Sort by")).toHaveValue("purchase_date");
     await user.selectOptions(screen.getByLabelText("Sort by"), "artist");
     expect(screen.getByLabelText("Sort by")).toHaveValue("artist");
   });

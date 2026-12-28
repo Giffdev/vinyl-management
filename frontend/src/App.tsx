@@ -26,7 +26,7 @@ import {
 import { prefersReducedMotion } from "./lib/useAnimatedMount";
 import { useGlobalTrackPreview } from "./lib/useTrackPreviewAudio";
 import { warmSharedVinylOverlays } from "./lib/vinylTexture";
-import { CollectionPage, DEFAULT_COLLECTION_VIEW_STATE } from "./pages/CollectionPage";
+import { CollectionPage, initialCollectionViewState } from "./pages/CollectionPage";
 import { PurchasesPage } from "./pages/PurchasesPage";
 import { ReleaseDetailPage } from "./pages/ReleaseDetailPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -159,7 +159,7 @@ export function App() {
   const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(initialRoute.releaseId);
   const [returnTab, setReturnTab] = useState<"collection" | "stats" | "purchases">("collection");
   const [collectionViewState, setCollectionViewState] = useState<CollectionViewState>(
-    DEFAULT_COLLECTION_VIEW_STATE,
+    initialCollectionViewState,
   );
   const [collectionNavIds, setCollectionNavIds] = useState<number[]>([]);
   const [transitionOrigin, setTransitionOrigin] = useState<ReleaseTransitionOrigin | null>(null);

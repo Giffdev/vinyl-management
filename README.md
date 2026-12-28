@@ -30,6 +30,8 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
 ## Highlights & Features
 
 ### Collection & Walnut Record Shelves (`#/`)
+- **Shelf sorting:** Use **Sort by** on the dashboard or showcase toolbar. Title and Artist start A–Z; toggle to Z–A to reverse. Artist order ignores leading “The”, “A”, and “An” without changing displayed names. Each shelf remembers its own order in this browser, even when you clear filters.
+- **By Artist:** Groups start in name order (A–Z). Use **Sort artists by** to reverse names or choose **Record count** (most or fewest matching records first, ties A–Z). **Sort records by** controls the albums inside each group independently.
 - **Warm Analog Listening Room UI:** Tactile walnut planks with overhead jacket lighting, proportional sleeve sizing (**12"**, **10"**, and **7"** singles resting flush on the shelf while mixed `2LP + bonus 7"` sets stay full 12" size), and a compact sortable table toggle.
 - **Coupled-Carousel Grouping:** Switch smoothly between **All**, **By Franchise** (AI-assisted or manual Anime / Game / Movie / TV / Other grouping), and **By Artist** with animated shelf sweeps and synchronized walnut plank motion.
 - **Instant Navigation:** Sticky search & filter bar (`/` or `⌘K` / `Ctrl+K` across title, artist, label, catalog #, tracklist, and notes), multi-facet filters (Style, Franchise, Artist, Genre, Format, Retailer, Purchase / Receipt status, Rating), and a floating **↑ Top** button.
@@ -46,7 +48,6 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
 
 ### Zero-API Public Static Showcase (`SHOWCASE_EXPORT_DIR`)
 Share your collection publicly without exposing FastAPI, SQLite, Discogs tokens, or financial data:
-- **Shelf sorting:** Choose a field and direction in **Filters & Sort**. The showcase remembers them in this browser. **Clear filters** restores Recently Purchased (newest first).
 - **Strict Allowlist Exporter:** Exports only public catalog metadata (title, artists, year, genres, styles, labels, formats, cached HD covers, extracted palettes, franchises, pressing overrides, tracklist, videos). All prices, valuations, receipts, notes, conditions, ratings, `date_added`, wantlist, and preorders are stripped at export time.
 - **Standalone Static Bundle (`dist-showcase/`):** Built as a separate Vite entry (`~350 kB` JS, CI-verified **0 `/api/` references**) that fetches a single static `./data/collection.json` and `./covers/*`.
 - **Automatic Refresh:** Debounced atomic exports run on startup and whenever your collection, covers, franchises, or pressing overrides change — plus an on-demand **Rebuild Now** button in Settings.
