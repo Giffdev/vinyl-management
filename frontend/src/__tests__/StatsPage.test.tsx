@@ -367,6 +367,42 @@ describe("StatsPage Portfolio & Collector DNA sub-tabs", () => {
     expect(paletteSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("warms colors for covers without a palette once, then refreshes the wheel", async () => {
+    const red = {
+      primary: "#c0392b",
+      secondary: "#2c1e1a",
+      accent: "#e74c3c",
+      is_monochrome: false,
+    };
+    const blue = { primary: "#2b59c0", secondary: "#1a1e2c", accent: "#3c6ee7", is_monochrome: false };
+    const paletteSpy = vi
+      .spyOn(api, "getCoverPalettes")
+      .mockResolvedValueOnce({ palettes: { "1": red } })
+      .mockResolvedValueOnce({ palettes: { "1": red, "2": blue } });
+    const warmSpy = vi
+      .spyOn(api, "warmCoverPalettes")
+      .mockResolvedValue({ total: 2, cached: 1, newly_extracted: 1, failed: 0 });
+    const withCover = (id: number, title: string) => ({
+      ...makeRelease(id, title, "Black"),
+      cover_image: `https://example.invalid/${id}.jpg`,
+    });
+
+    render(
+      <StatsPage
+        items={[withCover(1, "Crimson Tide"), withCover(2, "Blue Note")]}
+        stats={BASE_STATS}
+        loading={false}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Collector DNA" }));
+
+    await waitFor(() => expect(paletteSpy).toHaveBeenCalledTimes(2));
+    expect(warmSpy).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByText(/\d+ missing/)).not.toBeInTheDocument());
+    expect(screen.getByText(/2 chromatic/)).toBeInTheDocument();
+  });
+
   it("scrubs across angles on the circular HTML color-wheel hit area and prevents native touchmove", async () => {
     const origPointerEvent = window.PointerEvent;
     class TestPointerEvent extends MouseEvent {

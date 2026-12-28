@@ -232,17 +232,22 @@ def test_stats_palettes_merge_and_warm_cache(tmp_path: Path):
         check_dns=False,
     )
     client = TestClient(app)
+    export_calls: list[None] = []
+    app.state.showcase_exporter.schedule_export = lambda *a, **k: export_calls.append(None)
 
     # First warm fetches remote cover and writes true_palettes_cache.json
     warm1 = client.post("/api/stats/palettes/warm", headers={"Sec-Fetch-Site": "same-origin"})
     assert warm1.status_code == 200
     assert warm1.json() == {"total": 1, "cached": 0, "newly_extracted": 1, "failed": 0}
     assert (tmp_path / "true_palettes_cache.json").is_file()
+    # New colors are pushed to the static showcase
+    assert len(export_calls) == 1
 
     # Second warm hits cache with zero new extractions
     warm2 = client.post("/api/stats/palettes/warm", headers={"Sec-Fetch-Site": "same-origin"})
     assert warm2.status_code == 200
     assert warm2.json() == {"total": 1, "cached": 1, "newly_extracted": 0, "failed": 0}
+    assert len(export_calls) == 1
 
     # GET /api/stats/palettes includes merged raw_* keys even if cover_palettes table is empty
     listed = client.get("/api/stats/palettes")
