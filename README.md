@@ -81,8 +81,8 @@ Share your collection publicly without exposing FastAPI, SQLite, Discogs tokens,
 - **Purchases (`#/purchases`):**
   - **Inbox & Receipt Intake:** Persistent background AI intake queue supporting multi-file screenshots and PDF batch intake (OpenRouter vision/PDF), direct **mobile camera receipt capture**, structured order extraction, inline item editing, multi-record bundle splitting, and local receipt archiving.
   - **Orders & Pre-orders:** Unified view with an `order` / `preorder` type toggle, full CRUD, *Arrived → Link Release*, and *Match to Release* workflows.
-- **Wantlist (`#/wantlist`):** Tiered lowest-price monitoring (`High` 5 min, `Normal` 30 min, `Paused` daily sync), a fast **`Sync Wantlist`** button alongside 15-minute background Discogs membership sync, in-app deal alerts (`target_hit`, `back_in_stock`, `price_drop`, `new_low`) with cooldown deduplication, and change-only price history charts.
-- **Settings (`#/settings`):** Manual Light Sync, Refresh All Prices, Full Sync, configurable Price Refresh Cadence (`daily` / `weekly` / `rolling`), editable FX rates, Static Showcase Export status/rebuild, and one-click JSON/CSV backups.
+- **Wantlist (`#/wantlist`):** Tiered lowest-price monitoring (`High` 5 min, `Normal` 30 min, `Paused` daily sync), a fast **`Sync Wantlist`** button alongside 15-minute background Discogs membership sync, in-app deal alerts (`target_hit`, `back_in_stock`, `price_drop`, `new_low`) with cooldown deduplication, change-only price history charts, and optional **Telegram push notifications** (cover-art photo cards with automatic text fallback, direct **Buy on Discogs** inline button, optional dashboard link via `APP_PUBLIC_URL`, and forum topic support).
+- **Settings (`#/settings`):** Manual Light Sync, Refresh All Prices, Full Sync, configurable Price Refresh Cadence (`daily` / `weekly` / `rolling`), editable FX rates, **Telegram Push Alerts** (enable toggle, Chat ID / Thread ID overrides, delivery status, and **Send Test Alert**), Static Showcase Export status/rebuild, and one-click JSON/CSV backups.
 
 ---
 
@@ -163,7 +163,7 @@ A **Discogs Personal Access Token** is the only credential required to run Vinyl
 
 | Tier | Features | Credentials |
 | :--- | :--- | :--- |
-| **Core (Keyless — zero AI keys)** | Collection sync & walnut shelves · Gatefold vinyl physics & pressing overrides · Numbered editions tracking · Deterministic HD cover search (iTunes, Deezer, Discogs Master) · Apple Music 30s/90s track previews · Wantlist price monitor & restock alerts · Manual ledger & direct receipt archiving · Zero-API static showcase export | `DISCOGS_TOKEN` only |
+| **Core (Keyless — zero AI keys)** | Collection sync & walnut shelves · Gatefold vinyl physics & pressing overrides · Numbered editions tracking · Deterministic HD cover search (iTunes, Deezer, Discogs Master) · Apple Music 30s/90s track previews · Wantlist price monitor, restock alerts & optional Telegram push alerts · Manual ledger & direct receipt archiving · Zero-API static showcase export | `DISCOGS_TOKEN` only *(optional `TELEGRAM_BOT_TOKEN` for Telegram)* |
 | **Optional AI Add-ons** | AI receipt intake & pre-order OCR · AI franchise auto-tagging · AI preview fallback | `LLM_API_KEY` (OpenRouter, any OpenAI-compatible endpoint, or local Ollama via `LLM_BASE_URL` & `LLM_MODEL`) |
 
 ---
@@ -236,7 +236,18 @@ All secrets and paths are supplied at runtime via environment variables or optio
    ```
    Open `http://localhost:7578`. The `vinyl-showcase` sidecar (`nginx:alpine`) mounts only `${DATA_HOST_DIR}/showcase-site` read-only — with zero database, secrets, or API access.
 
-> Prefer mounted read-only secret files (`DISCOGS_ENV_FILE`, `LLM_ENV_FILE`, `VINYL_AUTH_ENV_FILE`) over inline `.env` values? Create the host files first, then uncomment the matching lines in both `.env` and `docker-compose.yml`.
+> Prefer mounted read-only secret files (`DISCOGS_ENV_FILE`, `LLM_ENV_FILE`, `VINYL_AUTH_ENV_FILE`, `TELEGRAM_ENV_FILE`) over inline `.env` values? Create the host files first, then uncomment the matching lines in both `.env` and `docker-compose.yml`.
+
+### Optional: Telegram Wantlist Deal Alerts
+
+Get rich cover-art photo cards (with automatic text fallback) and a direct **Buy on Discogs** button whenever a new deduplicated wantlist alert triggers:
+
+1. Create a bot with `@BotFather` in Telegram, copy the bot token, and tap **Start** in a DM with your bot (or add it to a private group with **Topics** enabled).
+2. Set `TELEGRAM_BOT_TOKEN` in `.env` (or mount a read-only env file via `TELEGRAM_ENV_FILE`) and restart the container. Optionally set `TELEGRAM_CHAT_ID`, `TELEGRAM_THREAD_ID`, and `APP_PUBLIC_URL` (adds an **Open Dashboard** button).
+3. Find your **Chat ID**:
+   - **1-on-1 DM:** Message `@userinfobot` for your numeric user ID (leave **Topic / Thread ID** blank).
+   - **Private group / topic:** Copy a message link from that topic (`https://t.me/c/<GROUP_DIGITS>/<TOPIC_ID>/<MSG_ID>`) — use `-100<GROUP_DIGITS>` as **Chat ID** and `<TOPIC_ID>` as **Topic / Thread ID**.
+4. Open **Settings → Telegram Push Alerts**, enter your **Chat ID** (if not set via env), click **Save Settings**, and click **Send Test Alert**.
 
 ---
 
@@ -273,7 +284,7 @@ backend/.venv/bin/python -m app.services.importer \
 
 ## Security Notes
 
-- `DISCOGS_TOKEN` and LLM API keys are loaded strictly server-side from environment variables or read-only mounted `.env` files and are never returned in API responses or logs.
+- `DISCOGS_TOKEN`, `TELEGRAM_BOT_TOKEN`, and LLM API keys are loaded strictly server-side from environment variables or read-only mounted `.env` files and are never stored in SQLite, returned in API responses, or logged.
 - Cross-origin CSRF protection (`Sec-Fetch-Site`, `Origin`, and `Referer` checks) is **always enabled** on state-mutating (`POST`/`PUT`/`PATCH`/`DELETE`) routes, plus double-submit `X-CSRF-Token` validation for cookie sessions.
 - Authentication is **opt-in** via `VINYL_AUTH_PASSWORD_HASH`, `VINYL_AUTH_TOKEN`, or `VINYL_AUTH_TRUSTED_HEADER`; set `VINYL_READ_ONLY=true` to disable writes.
 - The **private dashboard** is designed for **LAN / VPN** access; use the **zero-API static showcase** (`SHOWCASE_EXPORT_DIR` + `:ro` static server) for public sharing so no database, secrets, or API endpoints are internet-facing.
