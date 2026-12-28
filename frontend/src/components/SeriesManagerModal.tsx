@@ -1,5 +1,5 @@
 import { Check, Layers, Pencil, RefreshCw, Search, Sparkles, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { extractCleanArtists, formatUsd } from "../lib/format";
@@ -62,6 +62,12 @@ export function SeriesManagerModal({
   useBodyScrollLock(open);
   const { mounted, exiting } = useAnimatedMount(open, 150);
 
+  // Saves refresh `items`; read them through a ref so a refresh doesn't re-run the open reset.
+  const itemsRef = useRef(items);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
   const loadStatus = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -87,10 +93,10 @@ export function SeriesManagerModal({
     if (initialRenameSeries) {
       setEditingOldName(initialRenameSeries);
       setRenameValue(initialRenameSeries);
-      const matched = items.find((i) => i.series?.name === initialRenameSeries);
+      const matched = itemsRef.current.find((i) => i.series?.name === initialRenameSeries);
       setRenameMediaType(matched?.series?.media_type ?? "other");
     }
-  }, [open, initialRenameSeries, items, loadStatus]);
+  }, [open, initialRenameSeries, loadStatus]);
 
   useEffect(() => {
     if (!open) return;
