@@ -122,7 +122,7 @@ describe("ColorSpectrumLab scaling modes", () => {
     expect(grooveDivider).toBeNull();
 
     // Jewel arcs should span inward to r=70 when 0 mono
-    const jewelPaths = Array.from(svg.querySelectorAll('path[stroke="#0f0c0a"]'));
+    const jewelPaths = Array.from(svg.querySelectorAll('path[stroke="#0f0c0a"]:not([fill="none"])'));
     expect(jewelPaths).toHaveLength(5);
     expect(jewelPaths[0].getAttribute("d")).toContain("A 70.00 70.00");
   });

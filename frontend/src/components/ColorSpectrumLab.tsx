@@ -1,4 +1,4 @@
-import { ArrowRight, ChevronLeft, ChevronRight, Palette, Shuffle } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight, MousePointerClick, Palette, Shuffle } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   computeFloatingCalloutLayout,
@@ -451,6 +451,9 @@ export function ColorSpectrumLab({
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [hoverId, setHoverId] = useState<number | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
+  const [isOverClickable, setIsOverClickable] = useState(false);
+  const [isOverHub, setIsOverHub] = useState(false);
+  const [isBarPressed, setIsBarPressed] = useState(false);
   const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
 
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -458,7 +461,7 @@ export function ColorSpectrumLab({
   const wheelWrapRef = useRef<HTMLDivElement | null>(null);
   const floatingCardRef = useRef<HTMLElement | null>(null);
   const hitAreaRef = useRef<HTMLDivElement | null>(null);
-  const spotlightBtnRef = useRef<HTMLButtonElement | null>(null);
+  const openOriginRef = useRef<HTMLDivElement | null>(null);
   const hasItems = items.length > 0;
   const [calloutMetrics, setCalloutMetrics] = useState({
     stageW: 1088,
@@ -1332,7 +1335,7 @@ export function ColorSpectrumLab({
         const hubR = faceMode === "color" ? PRISM_HUB_R : WHEEL_HUB_R;
         const d = Math.hypot(pt.x - WHEEL_CENTER, pt.y - WHEEL_CENTER);
         if (d <= hubR && activeEntry) {
-          onOpenRelease(spotlightBtnRef.current, activeEntry.item.release_id);
+          onOpenRelease(openOriginRef.current ?? wheelWrapRef.current, activeEntry.item.release_id);
         }
         return;
       }
@@ -1359,6 +1362,7 @@ export function ColorSpectrumLab({
       safeCorridorRef.current.lastY = e.clientY;
       safeCorridorRef.current.timestamp = performance.now();
       setIsScrubbing(true);
+      setIsBarPressed(true);
       setHoverId(e.pointerType === "mouse" ? null : hitId);
       setSelectedId(hitId);
     },
@@ -1384,6 +1388,12 @@ export function ColorSpectrumLab({
 
       if (e.pointerType === "mouse") {
         const hitId = hitTestCell(pt.x, pt.y);
+        const hubR = faceMode === "color" ? PRISM_HUB_R : WHEEL_HUB_R;
+        const distFromCenter = Math.hypot(pt.x - WHEEL_CENTER, pt.y - WHEEL_CENTER);
+        const overHub = distFromCenter <= hubR && Boolean(activeEntry);
+        setIsOverHub(overHub);
+        setIsOverClickable(hitId !== null || overHub);
+
         if (hitId === null) {
           clearPendingDwell();
           setIsScrubbing(false);
@@ -1473,7 +1483,7 @@ export function ColorSpectrumLab({
         setSelectedId(hitId);
       }
     },
-    [clearPendingDwell, clientToSvgPoint, hitTestCell, selectedId],
+    [activeEntry, clearPendingDwell, clientToSvgPoint, faceMode, hitTestCell, selectedId],
   );
 
   const handleWheelPointerUp = useCallback(
@@ -1504,11 +1514,12 @@ export function ColorSpectrumLab({
         wasAlreadySelected: false,
         downReleaseId: null,
       };
+      setIsBarPressed(false);
       setIsScrubbing(false);
       setHoverId(null);
 
       if (shouldOpen && openId !== null) {
-        onOpenRelease(spotlightBtnRef.current, openId);
+        onOpenRelease(openOriginRef.current ?? wheelWrapRef.current, openId);
       }
     },
     [onOpenRelease],
@@ -1520,6 +1531,9 @@ export function ColorSpectrumLab({
         clearPendingDwell();
         setHoverId(null);
         setIsScrubbing(false);
+        setIsOverClickable(false);
+        setIsOverHub(false);
+        setIsBarPressed(false);
       }
     },
     [clearPendingDwell],
@@ -1531,6 +1545,9 @@ export function ColorSpectrumLab({
     pointerStateRef.current.pointerId = null;
     setIsScrubbing(false);
     setHoverId(null);
+    setIsOverClickable(false);
+    setIsOverHub(false);
+    setIsBarPressed(false);
   }, [clearPendingDwell]);
 
   const nonActiveOpacity = isScrubbing ? 0.4 : 0.78;
@@ -1557,14 +1574,19 @@ export function ColorSpectrumLab({
 
   const activeCalloutTarget =
     faceMode === "color" ? (activeBinInfo?.bin ?? activeWheelCell) : activeWheelCell;
+  const activeColorIsMonoRing =
+    faceMode === "color" && activeCalloutTarget?.ringType === "mono" && hasChromatic;
+  const activePinOuterR = activeColorIsMonoRing
+    ? isScrubbing && !isBarPressed
+      ? 113
+      : 110
+    : isScrubbing && !isBarPressed
+      ? 277
+      : 274;
   const calloutAngleRad = activeCalloutTarget ? activeCalloutTarget.angleRad : -Math.PI / 4;
   const calloutAnchorRadiusRatio = activeCalloutTarget
     ? faceMode === "color"
-      ? activeCalloutTarget.ringType === "mono"
-        ? hasChromatic
-          ? 110 / WHEEL_SIZE
-          : 274 / WHEEL_SIZE
-        : 274 / WHEEL_SIZE
+      ? activePinOuterR / WHEEL_SIZE
       : activeWheelCell
         ? (activeWheelCell.midR + activeWheelCell.tileR * 1.42) / WHEEL_SIZE
         : 274 / WHEEL_SIZE
@@ -1930,8 +1952,8 @@ export function ColorSpectrumLab({
                       cy={WHEEL_CENTER}
                       r={hubR}
                       fill="#15120f"
-                      stroke="#d6a054"
-                      strokeWidth={2}
+                      stroke={isOverHub ? "#f4c26b" : "#d6a054"}
+                      strokeWidth={isOverHub ? 2.5 : 2}
                     />
                     {activeEntry && (
                       <>
@@ -2040,7 +2062,7 @@ export function ColorSpectrumLab({
                       ? halfSlice
                       : Math.max(halfSlice, ((isMonoRing ? 5.0 : 4.2) * Math.PI) / 180);
                     const pinInnerR = isMonoRing ? 68 : hasMono ? 104 : 68;
-                    const pinOuterR = isMonoRing ? (hasChromatic ? 110 : 274) : 274;
+                    const pinOuterR = activePinOuterR;
                     const pinPath = buildAnnularWedgePath(
                       WHEEL_CENTER,
                       WHEEL_CENTER,
@@ -2049,22 +2071,59 @@ export function ColorSpectrumLab({
                       activeTarget.angleRad - pinHalf,
                       activeTarget.angleRad + pinHalf,
                     );
+                    const isCompactCue = isMonoRing && hasChromatic;
+                    const badgeR = isCompactCue
+                      ? Math.min(pinOuterR - 11, (pinInnerR + pinOuterR) / 2 + 8)
+                      : pinOuterR - 15;
+                    const badgeX = WHEEL_CENTER + badgeR * Math.cos(activeTarget.angleRad);
+                    const badgeY = WHEEL_CENTER + badgeR * Math.sin(activeTarget.angleRad);
+                    const cueDeg = (activeTarget.angleRad * 180) / Math.PI;
+                    const accentStroke = isScrubbing ? "#f4c26b" : "#d6a054";
+                    const cueRadius = isCompactCue ? 6.5 : 8.5;
+                    const chevronScale = isCompactCue ? 0.78 : 1;
                     return (
                       <g pointerEvents="none">
                         <path
                           d={pinPath}
                           fill="none"
+                          stroke="#0f0c0a"
+                          strokeWidth={6.5}
+                          strokeLinejoin="round"
+                        />
+                        <path
+                          d={pinPath}
+                          fill="none"
                           stroke="#f2ece1"
-                          strokeWidth={4.2}
+                          strokeWidth={3.8}
                           strokeLinejoin="round"
                         />
                         <path
                           d={pinPath}
                           fill={activeTarget.wheelHex}
-                          stroke="#d6a054"
-                          strokeWidth={1.6}
+                          stroke={accentStroke}
+                          strokeWidth={1.8}
                           strokeLinejoin="round"
                         />
+                        <g
+                          data-testid="color-wheel-bar-cue"
+                          transform={`translate(${badgeX.toFixed(2)} ${badgeY.toFixed(2)})`}
+                        >
+                          <circle
+                            r={cueRadius}
+                            fill="#15120f"
+                            stroke={isScrubbing ? "#f4c26b" : "#f2ece1"}
+                            strokeWidth={1.3}
+                          />
+                          <path
+                            d="M -2.1 -3.2 L 2.2 0 L -2.1 3.2"
+                            fill="none"
+                            stroke={isScrubbing ? "#f4c26b" : "#f2ece1"}
+                            strokeWidth={1.6}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            transform={`rotate(${cueDeg.toFixed(1)}) scale(${chevronScale})`}
+                          />
+                        </g>
                       </g>
                     );
                   })()
@@ -2130,10 +2189,12 @@ export function ColorSpectrumLab({
                 ref={hitAreaRef}
                 data-testid="color-wheel-hit-area"
                 aria-hidden="true"
-                className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 cursor-crosshair select-none rounded-full"
+                className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 select-none rounded-full ${
+                  isOverClickable ? "cursor-pointer" : "cursor-default"
+                }`}
                 style={{
-                  width: "94.2857%",
-                  height: "94.2857%",
+                  width: "98.57%",
+                  height: "98.57%",
                   touchAction: "none",
                   pointerEvents: "auto",
                 }}
@@ -2205,7 +2266,10 @@ export function ColorSpectrumLab({
           >
             <div className="space-y-3 rounded-[3px] border border-[#d6a054]/55 bg-[#19140f] p-3.5 shadow-[0_6px_0_rgba(0,0,0,0.35)]">
               <div className="flex items-start gap-3">
-                <div className="h-14 w-14 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep">
+                <div
+                  ref={openOriginRef}
+                  className="h-14 w-14 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep"
+                >
                   <CoverArt
                     src={resolveCoverSrc(activeEntry.item.cover_image)}
                     title={activeEntry.item.title}
@@ -2297,19 +2361,17 @@ export function ColorSpectrumLab({
                 </div>
               )}
 
-              <button
-                ref={spotlightBtnRef}
-                type="button"
-                onClick={(e) => onOpenRelease(e.currentTarget, activeEntry.item.release_id)}
-                className="flex w-full items-center justify-center gap-2 rounded-[2px] border border-accent/55 bg-accent/15 px-3 py-2 font-mono text-[10.5px] uppercase tracking-[0.08em] text-accent transition hover:bg-accent/25"
+              <div
+                data-testid="color-wheel-click-hint"
+                className="flex items-center justify-center gap-1.5 rounded-[2px] border border-accent/35 bg-accent/[0.09] px-2.5 py-1.5 font-mono text-[9.5px] uppercase tracking-[0.06em] text-accent"
               >
-                <span>Open Record</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-
-              <p className="text-center font-mono text-[9px] text-dim">
-                Hover to browse · Click wedge or Open
-              </p>
+                <MousePointerClick className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>
+                  {faceMode === "color"
+                    ? "Click highlighted bar to open"
+                    : "Click highlighted cover to open"}
+                </span>
+              </div>
             </div>
           </aside>
         )}

@@ -2105,7 +2105,7 @@ describe("ShowcaseApp", () => {
     expect(wheelImages.some((src) => src?.includes("./covers/thumbs/301_w160.jpg?v=1"))).toBe(true);
 
     // Open release from Collector DNA -> Back returns to #/dna
-    await user.click(screen.getByRole("button", { name: /Open Record/i }));
+    await user.click(screen.getByRole("button", { name: /^Open$/i }));
     expect(
       await screen.findByRole("heading", { level: 1, name: "Clair Obscur OST" }),
     ).toBeInTheDocument();
@@ -2118,7 +2118,7 @@ describe("ShowcaseApp", () => {
     expect(dnaTab).toHaveAttribute("aria-current", "page");
 
     // Clicking Franchise link inside release detail opened from #/dna switches back to Shelf (#/)
-    await user.click(screen.getByRole("button", { name: /Open Record/i }));
+    await user.click(screen.getByRole("button", { name: /^Open$/i }));
     expect(
       await screen.findByRole("heading", { level: 1, name: "Clair Obscur OST" }),
     ).toBeInTheDocument();

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ColorSpectrumLab } from "../components/ColorSpectrumLab";
 import {
@@ -92,7 +92,7 @@ function buildTwentyFourReleases(): {
 }
 
 function makePointerEvent(
-  type: "pointerdown" | "pointermove" | "pointerup" | "pointerleave" | "pointerenter",
+  type: "pointerdown" | "pointermove" | "pointerup" | "pointerleave" | "pointerenter" | "pointerout",
   opts: {
     pointerId?: number;
     pointerType?: string;
@@ -255,9 +255,16 @@ describe("ColorSpectrumLab floating callout & sticky hover", () => {
     return { ...view, svg, hitArea, floatingCard, leaderSvg, onOpenRelease };
   }
 
-  it("renders floating card and brass leader SVG with valid polyline coordinates", () => {
+  it("renders floating card without Open Record button, shows click-to-open hint, and renders bar cue", () => {
     const { floatingCard, leaderSvg } = setupMockedSvgWheel();
     expect(floatingCard).toBeInTheDocument();
+    expect(
+      within(floatingCard).queryByRole("button", { name: /open record/i }),
+    ).not.toBeInTheDocument();
+    const clickHint = within(floatingCard).getByTestId("color-wheel-click-hint");
+    expect(clickHint).toHaveTextContent("Click highlighted bar to open");
+    expect(screen.getByTestId("color-wheel-bar-cue")).toBeInTheDocument();
+
     const polylines = leaderSvg.querySelectorAll("polyline");
     expect(polylines).toHaveLength(2);
     const pointsAttr = polylines[1].getAttribute("points") ?? "";
@@ -269,6 +276,30 @@ describe("ColorSpectrumLab floating callout & sticky hover", () => {
       expect(Number.isFinite(x)).toBe(true);
       expect(Number.isFinite(y)).toBe(true);
     }
+
+    fireEvent.click(screen.getByRole("button", { name: "Cover Art" }));
+    expect(clickHint).toHaveTextContent("Click highlighted cover to open");
+  });
+
+  it("toggles cursor-pointer when hovering a wedge or center hub and resets outside", () => {
+    const { hitArea } = setupMockedSvgWheel();
+    expect(hitArea).toHaveClass("cursor-default");
+
+    // Hover 3:00 wedge
+    fireEvent(hitArea, makePointerEvent("pointermove", { pointerType: "mouse", clientX: 470, clientY: 280 }));
+    expect(hitArea).toHaveClass("cursor-pointer");
+
+    // Move outside wheel
+    fireEvent(hitArea, makePointerEvent("pointermove", { pointerType: "mouse", clientX: 565, clientY: 280 }));
+    expect(hitArea).toHaveClass("cursor-default");
+
+    // Hover center hub
+    fireEvent(hitArea, makePointerEvent("pointermove", { pointerType: "mouse", clientX: 280, clientY: 280 }));
+    expect(hitArea).toHaveClass("cursor-pointer");
+
+    // Pointer leave
+    fireEvent(hitArea, makePointerEvent("pointerout", { pointerType: "mouse", clientX: 600, clientY: 280 }));
+    expect(hitArea).toHaveClass("cursor-default");
   });
 
   it("keeps hovered wedge selected when mouse moves outside the wheel and leaves (no snap-back)", () => {
@@ -285,7 +316,7 @@ describe("ColorSpectrumLab floating callout & sticky hover", () => {
     expect(floatingCard).toHaveTextContent("Album 07");
 
     // Pointer leave hit area -> must STILL stay on Album 07 (never snaps back to Album 01)
-    fireEvent(hitArea, makePointerEvent("pointerleave", { pointerType: "mouse", clientX: 600, clientY: 280 }));
+    fireEvent(hitArea, makePointerEvent("pointerout", { pointerType: "mouse", clientX: 600, clientY: 280 }));
     expect(floatingCard).toHaveTextContent("Album 07");
   });
 
