@@ -1,5 +1,9 @@
 import { ArrowRight, ChevronLeft, ChevronRight, Palette, Shuffle } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  computeFloatingCalloutLayout,
+  isPointInTriangle,
+} from "../lib/colorWheelCallout";
 import { CoverArt } from "./CoverArt";
 import { extractCleanArtists } from "../lib/format";
 import type { CoverPaletteInfo, CoverPaletteMap } from "../types";
@@ -104,6 +108,9 @@ const COVER_SAMPLE_CAP = 96;
 const MONO_BIN_THRESHOLD = 36;
 const HUE_BIN_COUNT = 72;
 const MONO_BIN_COUNT = 24;
+const CORRIDOR_WINDOW_MS = 420;
+const CORRIDOR_DWELL_MS = 220;
+const CORRIDOR_EDGE_PAD_PX = 14;
 const PRISM_MICRO_GROOVES: ReadonlyArray<number> = [118, 140, 162, 184, 206, 228, 250];
 const FULL_MICRO_GROOVES: ReadonlyArray<number> = [
   82, 98, 114, 130, 146, 162, 178, 194, 210, 226, 242, 254,
@@ -447,9 +454,54 @@ export function ColorSpectrumLab({
   const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
 
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const wheelWrapRef = useRef<HTMLDivElement | null>(null);
+  const floatingCardRef = useRef<HTMLElement | null>(null);
   const hitAreaRef = useRef<HTMLDivElement | null>(null);
   const spotlightBtnRef = useRef<HTMLButtonElement | null>(null);
   const hasItems = items.length > 0;
+  const [calloutMetrics, setCalloutMetrics] = useState({
+    stageW: 1088,
+    stageH: 532,
+    wheelCx: 544,
+    wheelCy: 266,
+    wheelW: 492,
+    cardW: 268,
+    cardH: 300,
+  });
+
+  const safeCorridorRef = useRef<{
+    originX: number;
+    originY: number;
+    lastX: number;
+    lastY: number;
+    timestamp: number;
+    pendingHitId: number | null;
+    dwellTimer: ReturnType<typeof setTimeout> | null;
+  }>({
+    originX: 0,
+    originY: 0,
+    lastX: 0,
+    lastY: 0,
+    timestamp: -Infinity,
+    pendingHitId: null,
+    dwellTimer: null,
+  });
+
+  const clearPendingDwell = useCallback(() => {
+    const sc = safeCorridorRef.current;
+    if (sc.dwellTimer !== null) {
+      clearTimeout(sc.dwellTimer);
+      sc.dwellTimer = null;
+    }
+    sc.pendingHitId = null;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearPendingDwell();
+    };
+  }, [clearPendingDwell]);
 
   useEffect(() => {
     const el = hitAreaRef.current;
@@ -958,6 +1010,75 @@ export function ColorSpectrumLab({
     [activeWheelCells, activeId],
   );
 
+  const measureCalloutStage = useCallback(() => {
+    const stage = stageRef.current;
+    const wheel = wheelWrapRef.current;
+    if (!stage || !wheel) return;
+    const stageRect = stage.getBoundingClientRect();
+    const wheelRect = wheel.getBoundingClientRect();
+    if (stageRect.width <= 0 || stageRect.height <= 0 || wheelRect.width <= 0) return;
+    const card = floatingCardRef.current;
+    const cardRect = card ? card.getBoundingClientRect() : null;
+    const fallbackCardW = stageRect.width >= 1100 ? 268 : 248;
+    const next = {
+      stageW: stageRect.width,
+      stageH: stageRect.height,
+      wheelCx: wheelRect.left - stageRect.left + wheelRect.width / 2,
+      wheelCy: wheelRect.top - stageRect.top + wheelRect.height / 2,
+      wheelW: wheelRect.width,
+      cardW: cardRect && cardRect.width > 0 ? cardRect.width : fallbackCardW,
+      cardH: cardRect && cardRect.height > 0 ? cardRect.height : 300,
+    };
+    setCalloutMetrics((prev) => {
+      if (
+        Math.abs(prev.stageW - next.stageW) < 0.5 &&
+        Math.abs(prev.stageH - next.stageH) < 0.5 &&
+        Math.abs(prev.wheelCx - next.wheelCx) < 0.5 &&
+        Math.abs(prev.wheelCy - next.wheelCy) < 0.5 &&
+        Math.abs(prev.wheelW - next.wheelW) < 0.5 &&
+        Math.abs(prev.cardW - next.cardW) < 0.5 &&
+        Math.abs(prev.cardH - next.cardH) < 0.5
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
+
+  const hasBinStepper = Boolean(
+    faceMode === "color" && activeBinInfo && activeBinInfo.bin.entries.length > 1,
+  );
+  const hasActiveEntry = Boolean(activeEntry);
+  const hasSwatches = Boolean(activeEntry?.palette);
+
+  useLayoutEffect(() => {
+    measureCalloutStage();
+  }, [
+    measureCalloutStage,
+    hasItems,
+    hasActiveEntry,
+    hasBinStepper,
+    hasSwatches,
+    activeEntry?.item.release_id,
+    faceMode,
+    items.length,
+  ]);
+
+  useEffect(() => {
+    if (!hasItems) return;
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measureCalloutStage);
+      return () => window.removeEventListener("resize", measureCalloutStage);
+    }
+    const ro = new ResizeObserver(() => {
+      measureCalloutStage();
+    });
+    if (stageRef.current) ro.observe(stageRef.current);
+    if (wheelWrapRef.current) ro.observe(wheelWrapRef.current);
+    if (floatingCardRef.current) ro.observe(floatingCardRef.current);
+    return () => ro.disconnect();
+  }, [measureCalloutStage, hasItems, hasActiveEntry]);
+
   const prismMonoPaths = useMemo(
     () =>
       prismMonoCells.map((cell) => {
@@ -1202,6 +1323,7 @@ export function ColorSpectrumLab({
   const handleWheelPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.button !== 0 && e.pointerType === "mouse") return;
+      clearPendingDwell();
       const pt = clientToSvgPoint(e.clientX, e.clientY);
       if (!pt) return;
       const hitId = hitTestCell(pt.x, pt.y);
@@ -1231,11 +1353,16 @@ export function ColorSpectrumLab({
         wasAlreadySelected,
         downReleaseId: hitId,
       };
+      safeCorridorRef.current.originX = e.clientX;
+      safeCorridorRef.current.originY = e.clientY;
+      safeCorridorRef.current.lastX = e.clientX;
+      safeCorridorRef.current.lastY = e.clientY;
+      safeCorridorRef.current.timestamp = performance.now();
       setIsScrubbing(true);
-      setHoverId(hitId);
+      setHoverId(e.pointerType === "mouse" ? null : hitId);
       setSelectedId(hitId);
     },
-    [clientToSvgPoint, hitTestCell, faceMode, activeEntry, onOpenRelease, selectedId],
+    [clearPendingDwell, clientToSvgPoint, hitTestCell, faceMode, activeEntry, onOpenRelease, selectedId],
   );
 
   const handleWheelPointerMove = useCallback(
@@ -1249,7 +1376,7 @@ export function ColorSpectrumLab({
         if (dist > ps.moved) ps.moved = dist;
         const hitId = hitTestCell(pt.x, pt.y);
         if (hitId !== null) {
-          setHoverId(hitId);
+          setHoverId(e.pointerType === "mouse" ? null : hitId);
           setSelectedId(hitId);
         }
         return;
@@ -1257,11 +1384,96 @@ export function ColorSpectrumLab({
 
       if (e.pointerType === "mouse") {
         const hitId = hitTestCell(pt.x, pt.y);
-        setHoverId(hitId);
-        setIsScrubbing(hitId !== null);
+        if (hitId === null) {
+          clearPendingDwell();
+          setIsScrubbing(false);
+          setHoverId(null);
+          return;
+        }
+
+        const now = performance.now();
+        const sc = safeCorridorRef.current;
+        setIsScrubbing(true);
+        setHoverId(null);
+
+        if (selectedId === null || hitId === selectedId) {
+          clearPendingDwell();
+          if (selectedId === null) {
+            setSelectedId(hitId);
+          }
+          sc.originX = e.clientX;
+          sc.originY = e.clientY;
+          sc.lastX = e.clientX;
+          sc.lastY = e.clientY;
+          sc.timestamp = now;
+          return;
+        }
+
+        const cardEl = floatingCardRef.current;
+        const cardRect = cardEl ? cardEl.getBoundingClientRect() : null;
+        const elapsed = now - sc.timestamp;
+        let shouldHoldCorridor = false;
+
+        if (cardRect && cardRect.width > 0 && elapsed >= 0 && elapsed < CORRIDOR_WINDOW_MS) {
+          const cardCx = cardRect.left + cardRect.width * 0.5;
+          const originIsLeft = sc.originX <= cardCx;
+          const originOutsideCard = originIsLeft
+            ? sc.originX < cardRect.left
+            : sc.originX > cardRect.right;
+
+          if (originOutsideCard) {
+            const facingX = originIsLeft ? cardRect.left : cardRect.right;
+            const c1x = facingX;
+            const c1y = cardRect.top - CORRIDOR_EDGE_PAD_PX;
+            const c2x = facingX;
+            const c2y = cardRect.bottom + CORRIDOR_EDGE_PAD_PX;
+            const insideTriangle = isPointInTriangle(
+              e.clientX,
+              e.clientY,
+              sc.originX,
+              sc.originY,
+              c1x,
+              c1y,
+              c2x,
+              c2y,
+            );
+            const prevDist = Math.abs(facingX - sc.lastX);
+            const curDist = Math.abs(facingX - e.clientX);
+            const movingCloser = curDist < prevDist;
+            shouldHoldCorridor = insideTriangle && movingCloser;
+          }
+        }
+
+        sc.lastX = e.clientX;
+        sc.lastY = e.clientY;
+
+        if (shouldHoldCorridor) {
+          if (sc.pendingHitId !== hitId) {
+            clearPendingDwell();
+            sc.pendingHitId = hitId;
+            sc.dwellTimer = setTimeout(() => {
+              const targetId = sc.pendingHitId;
+              sc.dwellTimer = null;
+              sc.pendingHitId = null;
+              if (targetId !== null) {
+                sc.originX = sc.lastX;
+                sc.originY = sc.lastY;
+                sc.timestamp = performance.now();
+                setSelectedId(targetId);
+              }
+            }, CORRIDOR_DWELL_MS);
+          }
+          return;
+        }
+
+        clearPendingDwell();
+        sc.originX = e.clientX;
+        sc.originY = e.clientY;
+        sc.timestamp = now;
+        setSelectedId(hitId);
       }
     },
-    [clientToSvgPoint, hitTestCell],
+    [clearPendingDwell, clientToSvgPoint, hitTestCell, selectedId],
   );
 
   const handleWheelPointerUp = useCallback(
@@ -1275,7 +1487,11 @@ export function ColorSpectrumLab({
       }
       const elapsed = performance.now() - ps.startTime;
       const isQuickTap = ps.moved < 8 && elapsed < 350;
-      const shouldOpen = isQuickTap && ps.wasAlreadySelected && ps.downReleaseId !== null;
+      const isMouseClick = e.pointerType === "mouse";
+      const shouldOpen =
+        isQuickTap &&
+        ps.downReleaseId !== null &&
+        (isMouseClick || ps.wasAlreadySelected);
       const openId = ps.downReleaseId;
 
       pointerStateRef.current = {
@@ -1298,19 +1514,24 @@ export function ColorSpectrumLab({
     [onOpenRelease],
   );
 
-  const handleWheelPointerLeave = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === "mouse" && !pointerStateRef.current.active) {
-      setHoverId(null);
-      setIsScrubbing(false);
-    }
-  }, []);
+  const handleWheelPointerLeave = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.pointerType === "mouse" && !pointerStateRef.current.active) {
+        clearPendingDwell();
+        setHoverId(null);
+        setIsScrubbing(false);
+      }
+    },
+    [clearPendingDwell],
+  );
 
   const handleWheelPointerCancel = useCallback(() => {
+    clearPendingDwell();
     pointerStateRef.current.active = false;
     pointerStateRef.current.pointerId = null;
     setIsScrubbing(false);
     setHoverId(null);
-  }, []);
+  }, [clearPendingDwell]);
 
   const nonActiveOpacity = isScrubbing ? 0.4 : 0.78;
   const activeArtists = activeEntry
@@ -1333,6 +1554,31 @@ export function ColorSpectrumLab({
         },
       ]
     : [];
+
+  const activeCalloutTarget =
+    faceMode === "color" ? (activeBinInfo?.bin ?? activeWheelCell) : activeWheelCell;
+  const calloutAngleRad = activeCalloutTarget ? activeCalloutTarget.angleRad : -Math.PI / 4;
+  const calloutAnchorRadiusRatio = activeCalloutTarget
+    ? faceMode === "color"
+      ? activeCalloutTarget.ringType === "mono"
+        ? hasChromatic
+          ? 110 / WHEEL_SIZE
+          : 274 / WHEEL_SIZE
+        : 274 / WHEEL_SIZE
+      : activeWheelCell
+        ? (activeWheelCell.midR + activeWheelCell.tileR * 1.42) / WHEEL_SIZE
+        : 274 / WHEEL_SIZE
+    : 274 / WHEEL_SIZE;
+  const calloutLayout = useMemo(
+    () =>
+      computeFloatingCalloutLayout({
+        ...calloutMetrics,
+        angleRad: calloutAngleRad,
+        anchorRadiusRatio: calloutAnchorRadiusRatio,
+      }),
+    [calloutMetrics, calloutAngleRad, calloutAnchorRadiusRatio],
+  );
+  const leaderPoints = `${calloutLayout.anchorX.toFixed(1)},${calloutLayout.anchorY.toFixed(1)} ${calloutLayout.elbowX.toFixed(1)},${calloutLayout.elbowY.toFixed(1)} ${calloutLayout.attachX.toFixed(1)},${calloutLayout.attachY.toFixed(1)}`;
 
   return (
     <section className="space-y-3 border-b border-ink/[0.12] pb-6 sm:space-y-4 sm:pb-8">
@@ -1437,17 +1683,18 @@ export function ColorSpectrumLab({
         </div>
       </div>
 
-      {/* 1-screen responsive layout: SVG + Spotlight Card (desktop) / Spotlight Dock (mobile) */}
-      <div className="grid grid-cols-1 items-center gap-3 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-8">
+      {/* Centered wheel stage with floating callout (lg+) / compact Spotlight Dock (< lg) */}
+      <div ref={stageRef} className="relative w-full space-y-3 lg:space-y-0">
         {/* SVG container with outer native-scroll thumb gutters around circular hit area */}
-        <div className="my-1 flex justify-center py-1">
+        <div className="my-1 flex justify-center py-1 lg:my-0 lg:py-5">
           {items.length === 0 ? (
             <div className="flex aspect-square w-full max-w-[330px] items-center justify-center rounded-[2px] border border-dashed border-ink/[0.14] font-serif text-sm italic text-muted sm:max-w-[400px]">
               No releases to display.
             </div>
           ) : (
             <div
-              className="relative aspect-square w-full max-w-[330px] select-none sm:max-w-[388px] lg:max-h-[540px] lg:max-w-[540px]"
+              ref={wheelWrapRef}
+              className="relative aspect-square w-full max-w-[330px] select-none sm:max-w-[388px] lg:w-[424px] lg:max-w-[424px] xl:w-[492px] xl:max-w-[492px]"
               style={{ touchAction: "auto" }}
             >
               <svg
@@ -1900,12 +2147,65 @@ export function ColorSpectrumLab({
           )}
         </div>
 
-        {/* Right Sticky Spotlight Card (desktop lg+) */}
+        {/* Brass leader line SVG connecting active wedge to floating info window (lg+) */}
+        {activeEntry && items.length > 0 && (
+          <svg
+            data-testid="color-wheel-leader"
+            className="pointer-events-none absolute inset-0 z-10 hidden h-full w-full overflow-visible lg:block"
+            aria-hidden="true"
+          >
+            <polyline
+              points={leaderPoints}
+              fill="none"
+              stroke="#0f0c0a"
+              strokeWidth={4}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+            <polyline
+              points={leaderPoints}
+              fill="none"
+              stroke="#d6a054"
+              strokeWidth={1.8}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+            <circle
+              cx={calloutLayout.anchorX}
+              cy={calloutLayout.anchorY}
+              r={3.2}
+              fill="#d6a054"
+              stroke="#f2ece1"
+              strokeWidth={1}
+            />
+            <circle
+              cx={calloutLayout.attachX}
+              cy={calloutLayout.attachY}
+              r={2.5}
+              fill="#d6a054"
+            />
+          </svg>
+        )}
+
+        {/* Floating Callout Info Window (desktop lg+) */}
         {activeEntry && (
-          <aside className="hidden lg:sticky lg:top-6 lg:block lg:w-80">
-            <div className="space-y-4 rounded-[3px] border border-ink/[0.14] bg-surface/80 p-5">
-              <div className="flex items-start gap-4">
-                <div className="h-28 w-28 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep">
+          <aside
+            ref={floatingCardRef}
+            data-testid="color-wheel-floating-card"
+            data-side={calloutLayout.side}
+            onPointerEnter={clearPendingDwell}
+            className="hidden lg:block absolute left-0 top-0 z-20 w-[248px] xl:w-[268px]"
+            style={{
+              transform: `translate3d(${Math.round(calloutLayout.cardX)}px, ${Math.round(calloutLayout.cardY)}px, 0)`,
+              transition:
+                isScrubbing && pointerStateRef.current.active
+                  ? "none"
+                  : "transform 150ms cubic-bezier(0.22, 1, 0.36, 1)",
+            }}
+          >
+            <div className="space-y-3 rounded-[3px] border border-[#d6a054]/55 bg-[#19140f] p-3.5 shadow-[0_6px_0_rgba(0,0,0,0.35)]">
+              <div className="flex items-start gap-3">
+                <div className="h-14 w-14 shrink-0 overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep">
                   <CoverArt
                     src={resolveCoverSrc(activeEntry.item.cover_image)}
                     title={activeEntry.item.title}
@@ -1913,25 +2213,25 @@ export function ColorSpectrumLab({
                     eager
                   />
                 </div>
-                <div className="min-w-0 flex-1 pt-0.5">
-                  <div className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-accent">
+                <div className="min-w-0 flex-1">
+                  <div className="font-mono text-[9px] uppercase tracking-[0.09em] text-accent">
                     {activeEntry.isMissing
                       ? "No Palette"
                       : activeEntry.isMono
                         ? "Neutral / Mono"
                         : "Chromatic Match"}
                   </div>
-                  <h3 className="mt-1 line-clamp-2 font-serif text-lg leading-snug text-ink">
+                  <h3 className="mt-0.5 line-clamp-2 font-serif text-[15px] leading-snug text-ink">
                     {activeEntry.item.title}
                   </h3>
-                  <p className="mt-1 line-clamp-2 font-mono text-[10.5px] text-muted">
+                  <p className="mt-0.5 line-clamp-1 font-mono text-[10px] text-muted">
                     {activeArtists}
                   </p>
                 </div>
               </div>
 
               {/* Hue / Saturation readout */}
-              <div className="flex items-center justify-between border-y border-ink/[0.1] py-2.5 font-mono text-[10.5px] tabular-nums">
+              <div className="flex items-center justify-between border-y border-ink/[0.1] py-2 font-mono text-[9.5px] tabular-nums">
                 <span className="uppercase tracking-[0.06em] text-dim">
                   {hueSource === "accent" ? "Vibrant" : "Dominant"} Readout
                 </span>
@@ -1948,20 +2248,20 @@ export function ColorSpectrumLab({
 
               {/* 3-swatch palette hex chips */}
               {swatchChips.length > 0 && (
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-1.5">
                   {swatchChips.map((chip) => (
                     <div
                       key={chip.label}
-                      className="rounded-[2px] border border-ink/[0.12] bg-canvas-deep p-2"
+                      className="rounded-[2px] border border-ink/[0.12] bg-canvas-deep p-1.5"
                     >
                       <div
-                        className="h-5 w-full rounded-[1px] ring-1 ring-ink/15"
+                        className="h-4 w-full rounded-[1px] ring-1 ring-ink/15"
                         style={{ backgroundColor: chip.hex }}
                       />
-                      <div className="mt-1.5 font-mono text-[8.5px] uppercase tracking-[0.06em] text-dim">
+                      <div className="mt-1 font-mono text-[8px] uppercase tracking-[0.05em] text-dim">
                         {chip.label}
                       </div>
-                      <div className="font-mono text-[10px] text-ink/90 tabular-nums">
+                      <div className="font-mono text-[9.5px] text-ink/90 tabular-nums">
                         {chip.hex.toUpperCase()}
                       </div>
                     </div>
@@ -1971,12 +2271,12 @@ export function ColorSpectrumLab({
 
               {/* Bin stepper for dense hue / tone bins */}
               {faceMode === "color" && activeBinInfo && activeBinInfo.bin.entries.length > 1 && (
-                <div className="flex items-center justify-between gap-2 rounded-[2px] border border-ink/[0.12] bg-canvas-deep px-2 py-1.5 font-mono text-[10px] tabular-nums">
+                <div className="flex items-center justify-between gap-1.5 rounded-[2px] border border-ink/[0.12] bg-canvas-deep px-1.5 py-1 font-mono text-[9.5px] tabular-nums">
                   <button
                     type="button"
                     aria-label="Previous record in bin"
                     onClick={() => stepActiveBin(-1)}
-                    className="inline-flex items-center gap-0.5 rounded-[2px] border border-ink/[0.14] px-1.5 py-1 uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/55 hover:text-accent"
+                    className="inline-flex items-center gap-0.5 rounded-[2px] border border-ink/[0.14] px-1.5 py-0.5 uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/55 hover:text-accent"
                   >
                     <ChevronLeft className="h-3 w-3" />
                     <span>Prev</span>
@@ -1989,7 +2289,7 @@ export function ColorSpectrumLab({
                     type="button"
                     aria-label="Next record in bin"
                     onClick={() => stepActiveBin(1)}
-                    className="inline-flex items-center gap-0.5 rounded-[2px] border border-ink/[0.14] px-1.5 py-1 uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/55 hover:text-accent"
+                    className="inline-flex items-center gap-0.5 rounded-[2px] border border-ink/[0.14] px-1.5 py-0.5 uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/55 hover:text-accent"
                   >
                     <span>Next</span>
                     <ChevronRight className="h-3 w-3" />
@@ -2001,14 +2301,14 @@ export function ColorSpectrumLab({
                 ref={spotlightBtnRef}
                 type="button"
                 onClick={(e) => onOpenRelease(e.currentTarget, activeEntry.item.release_id)}
-                className="flex w-full items-center justify-center gap-2 rounded-[2px] border border-accent/55 bg-accent/15 px-3 py-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-accent transition hover:bg-accent/25"
+                className="flex w-full items-center justify-center gap-2 rounded-[2px] border border-accent/55 bg-accent/15 px-3 py-2 font-mono text-[10.5px] uppercase tracking-[0.08em] text-accent transition hover:bg-accent/25"
               >
                 <span>Open Record</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
 
-              <p className="text-center font-mono text-[9.5px] text-dim">
-                Hover or scrub · Tap selected again to open
+              <p className="text-center font-mono text-[9px] text-dim">
+                Hover to browse · Click wedge or Open
               </p>
             </div>
           </aside>
