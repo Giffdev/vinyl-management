@@ -891,6 +891,38 @@ describe("CollectionPage", () => {
     expect(tableRow.querySelector("[data-edition-badge]")).toHaveTextContent("#1311 / 2000");
   });
 
+  it("shows each record's cleaned artist names in shelf captions", () => {
+    const { container } = render(
+      <CollectionPage
+        items={[
+          { ...SAMPLE_ITEMS[0], instance_id: 1, release_id: 101, title: "Solo", artists: ["Lisa (68)"] },
+          {
+            ...SAMPLE_ITEMS[1],
+            instance_id: 2,
+            release_id: 202,
+            title: "Duet",
+            artists: ["Yuki Kajiura", "Go Shiina"],
+          },
+          { ...SAMPLE_ITEMS[1], instance_id: 3, release_id: 303, title: "Nobody", artists: [] },
+        ]}
+        facets={FACETS}
+        stats={null}
+        inboxCount={0}
+        loading={false}
+        onSelectRelease={vi.fn()}
+        onOpenInbox={vi.fn()}
+      />,
+    );
+
+    const captions = Object.fromEntries(
+      Array.from(container.querySelectorAll(".shelf-caption-btn"), (btn) => [
+        btn.firstElementChild?.textContent,
+        btn.querySelector("[data-shelf-artist]")?.textContent,
+      ]),
+    );
+    expect(captions).toEqual({ Solo: "Lisa", Duet: "Yuki Kajiura, Go Shiina", Nobody: "Unknown" });
+  });
+
   it("renders Day-0 onboarding checklist when collection is empty and token is missing", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input) === "/api/showcase/status") {

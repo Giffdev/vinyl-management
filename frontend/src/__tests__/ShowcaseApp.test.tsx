@@ -1689,6 +1689,27 @@ describe("ShowcaseApp", () => {
     expect(searchBox).not.toHaveClass("hidden");
   });
 
+  it("shows cleaned artist names in showcase shelf captions", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+
+    const { container } = render(<ShowcaseApp />);
+    expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+
+    const captions = Object.fromEntries(
+      Array.from(container.querySelectorAll(".shelf-caption-btn"), (btn) => [
+        btn.firstElementChild?.textContent,
+        btn.querySelector("[data-shelf-artist]")?.textContent,
+      ]),
+    );
+    expect(captions).toEqual({
+      [MOCK_DATA.items[0].title]: "Lorien Testard",
+      [MOCK_DATA.items[1].title]: "Keiichi Okabe",
+    });
+  });
+
   it("displays read-only numbered edition stamps in shelf captions, table, and detail hero and filters by edition", async () => {
     const editionData: ShowcaseCollectionData = {
       ...MOCK_DATA,
