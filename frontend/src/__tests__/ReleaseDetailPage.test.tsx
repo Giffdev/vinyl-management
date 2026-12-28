@@ -68,6 +68,44 @@ describe("ReleaseDetailPage", () => {
     vi.restoreAllMocks();
   });
 
+  it.each([
+    ["a vinyl LP", DETAIL.formats, null, true],
+    ["a cassette", [{ name: "Cassette", qty: "1", text: "", descriptions: ["Album"] }], null, false],
+    [
+      "a cassette with a saved override, so it can still be reset",
+      [{ name: "Cassette", qty: "1", text: "", descriptions: ["Album"] }],
+      { release_id: 500, packaging: null, discs: [], updated_at: "2026-10-01T00:00:00Z" },
+      true,
+    ],
+  ])("offers the pressing editor in Manage & Ledger only where it applies: %s", async (_label, formats, override, shown) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input) === "/api/collection/500"
+          ? new Response(JSON.stringify({ ...DETAIL, formats, pressing_override: override }), { status: 200 })
+          : new Response("Not found", { status: 404 }),
+      ),
+    );
+    const user = userEvent.setup();
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+    expect(screen.queryByTestId("pressing-override-editor") !== null).toBe(shown);
+  });
+
   it("loads release detail, fetches dynamic cover palette gradient, and falls back gracefully without backdrop blur", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

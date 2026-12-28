@@ -551,6 +551,9 @@
 .sleeve-stage.no-discs {
   justify-content: center;
 }
+.sleeve-stage.no-discs .hero-cover {
+  cursor: default;
+}
 
 .hero-cover {
   position: relative;

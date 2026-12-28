@@ -4047,36 +4047,38 @@ export function ReleaseDetailPage({
                       </form>
                     </section>
 
-                    <PressingOverrideEditor
-                      key={`pressing-${activeDetail.release_id}-${activeDetail.pressing_override?.updated_at ?? "none"}`}
-                      releaseId={activeDetail.release_id}
-                      formats={activeDetail.formats}
-                      coverSrc={coverSrc}
-                      savedOverride={activeDetail.pressing_override ?? null}
-                      draftOverride={activeDraftPressing}
-                      onDraftChange={handleDraftPressingChange}
-                      onSaved={(record) => {
-                        setDetail((cur) =>
-                          cur && cur.release_id === activeDetail.release_id
-                            ? { ...cur, pressing_override: record }
-                            : cur,
-                        );
-                        setDraftPressingOverride(null);
-                        onChanged();
-                        showToast("Pressing override saved");
-                      }}
-                      onReset={() => {
-                        setDetail((cur) =>
-                          cur && cur.release_id === activeDetail.release_id
-                            ? { ...cur, pressing_override: null }
-                            : cur,
-                        );
-                        setDraftPressingOverride(null);
-                        onChanged();
-                        showToast("Reset to Discogs metadata");
-                      }}
-                      onError={(msg) => setError(msg)}
-                    />
+                    {(pressing.hasDisc || Boolean(activeDetail.pressing_override)) && (
+                      <PressingOverrideEditor
+                        key={`pressing-${activeDetail.release_id}-${activeDetail.pressing_override?.updated_at ?? "none"}`}
+                        releaseId={activeDetail.release_id}
+                        formats={activeDetail.formats}
+                        coverSrc={coverSrc}
+                        savedOverride={activeDetail.pressing_override ?? null}
+                        draftOverride={activeDraftPressing}
+                        onDraftChange={handleDraftPressingChange}
+                        onSaved={(record) => {
+                          setDetail((cur) =>
+                            cur && cur.release_id === activeDetail.release_id
+                              ? { ...cur, pressing_override: record }
+                              : cur,
+                          );
+                          setDraftPressingOverride(null);
+                          onChanged();
+                          showToast("Pressing override saved");
+                        }}
+                        onReset={() => {
+                          setDetail((cur) =>
+                            cur && cur.release_id === activeDetail.release_id
+                              ? { ...cur, pressing_override: null }
+                              : cur,
+                          );
+                          setDraftPressingOverride(null);
+                          onChanged();
+                          showToast("Reset to Discogs metadata");
+                        }}
+                        onError={(msg) => setError(msg)}
+                      />
+                    )}
 
                     <section className="border-t border-[rgba(246,241,232,0.12)] pt-6">
                       <div className="mb-3 flex items-center justify-between">

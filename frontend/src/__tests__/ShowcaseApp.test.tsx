@@ -1363,6 +1363,7 @@ describe("ShowcaseApp", () => {
 
     expect(container.querySelector("[data-disc-idx]")).toBeNull();
     expect(container.querySelector("[data-swatch-idx]")).toBeNull();
+    expect(screen.queryByTestId("stage-swatch-controls")).not.toBeInTheDocument();
     expect(screen.queryByText(/Click or drag/i)).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Preview Lumiere" }).length).toBeGreaterThan(0);
 
