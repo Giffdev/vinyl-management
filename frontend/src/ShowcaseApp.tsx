@@ -32,8 +32,10 @@ import { ShowcaseReleaseDetail } from "./components/ShowcaseReleaseDetail";
 import { WalnutShelfGrid } from "./components/WalnutShelfGrid";
 import { mergeIdenticalArtistGroups } from "./lib/artistGroups";
 import {
+  countMediaTypes,
   extractCleanArtists,
   extractFormatTags,
+  extractMediaTypes,
   formatEditionStamp,
   isDiscogsNumberedFormat,
 } from "./lib/format";
@@ -105,6 +107,7 @@ interface ShowcaseView {
   styleFilter: string;
   genreFilter: string;
   formatFilter: string;
+  mediumFilter: string;
   editionFilter: EditionFilter;
   seriesFilter: string;
   artistFilter: string;
@@ -193,6 +196,7 @@ function readShowcaseView(): ShowcaseView {
     styleFilter: params.get("style") || "ALL",
     genreFilter: params.get("genre") || "ALL",
     formatFilter: params.get("format") || "ALL",
+    mediumFilter: params.get("media") || "ALL",
     editionFilter: edition === "numbered" ? "NUMBERED" : edition === "tracked" ? "TRACKED" : "ALL",
     seriesFilter: params.get("franchise") || "ALL",
     artistFilter: params.get("artist") || "ALL",
@@ -237,6 +241,7 @@ function showcaseViewQuery(view: ShowcaseView): string {
   if (view.styleFilter !== "ALL") params.set("style", view.styleFilter);
   if (view.genreFilter !== "ALL") params.set("genre", view.genreFilter);
   if (view.formatFilter !== "ALL") params.set("format", view.formatFilter);
+  if (view.mediumFilter !== "ALL") params.set("media", view.mediumFilter);
   if (view.editionFilter !== "ALL") params.set("edition", view.editionFilter.toLowerCase());
   if (view.seriesFilter !== "ALL") params.set("franchise", view.seriesFilter);
   if (view.artistFilter !== "ALL") params.set("artist", view.artistFilter);
@@ -253,6 +258,7 @@ export function ShowcaseApp() {
   const [styleFilter, setStyleFilter] = useState(initialView.styleFilter);
   const [genreFilter, setGenreFilter] = useState(initialView.genreFilter);
   const [formatFilter, setFormatFilter] = useState(initialView.formatFilter);
+  const [mediumFilter, setMediumFilter] = useState(initialView.mediumFilter);
   const [editionFilter, setEditionFilter] = useState<EditionFilter>(initialView.editionFilter);
   const [seriesFilter, setSeriesFilter] = useState(initialView.seriesFilter);
   const [artistFilter, setArtistFilter] = useState(initialView.artistFilter);
@@ -268,6 +274,7 @@ export function ShowcaseApp() {
     styleFilter,
     genreFilter,
     formatFilter,
+    mediumFilter,
     editionFilter,
     seriesFilter,
     artistFilter,
@@ -441,6 +448,7 @@ export function ShowcaseApp() {
     setStyleFilter(view.styleFilter);
     setGenreFilter(view.genreFilter);
     setFormatFilter(view.formatFilter);
+    setMediumFilter(view.mediumFilter);
     setEditionFilter(view.editionFilter);
     setSeriesFilter(view.seriesFilter);
     setArtistFilter(view.artistFilter);
@@ -693,12 +701,17 @@ export function ShowcaseApp() {
     return Array.from(map.values()).sort((a, b) => a.display.localeCompare(b.display));
   }, [items]);
 
+  const mediumCounts = useMemo(() => countMediaTypes(items), [items]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = items.filter((item) => {
       if (styleFilter !== "ALL" && !item.styles.includes(styleFilter)) return false;
       if (genreFilter !== "ALL" && !item.genres.includes(genreFilter)) return false;
       if (formatFilter !== "ALL" && !extractFormatTags(item.formats).includes(formatFilter)) {
+        return false;
+      }
+      if (mediumFilter !== "ALL" && !extractMediaTypes(item.formats).includes(mediumFilter)) {
         return false;
       }
       if (
@@ -781,6 +794,7 @@ export function ShowcaseApp() {
     styleFilter,
     genreFilter,
     formatFilter,
+    mediumFilter,
     editionFilter,
     seriesFilter,
     artistFilter,
@@ -870,6 +884,7 @@ export function ShowcaseApp() {
     (styleFilter !== "ALL" ? 1 : 0) +
     (genreFilter !== "ALL" ? 1 : 0) +
     (formatFilter !== "ALL" ? 1 : 0) +
+    (mediumFilter !== "ALL" ? 1 : 0) +
     (editionFilter !== "ALL" ? 1 : 0) +
     (seriesFilter !== "ALL" ? 1 : 0) +
     (artistFilter !== "ALL" ? 1 : 0) +
@@ -882,6 +897,7 @@ export function ShowcaseApp() {
     setStyleFilter("ALL");
     setGenreFilter("ALL");
     setFormatFilter("ALL");
+    setMediumFilter("ALL");
     setEditionFilter("ALL");
     setSeriesFilter("ALL");
     setArtistFilter("ALL");
@@ -1095,6 +1111,26 @@ export function ShowcaseApp() {
               ))}
             </select>
           </div>
+          {(mediumCounts.length > 1 || mediumFilter !== "ALL") && (
+            <div className="min-w-0">
+              <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+                Media
+              </div>
+              <select
+                aria-label="Filter by media"
+                value={mediumFilter}
+                onChange={(e) => setMediumFilter(e.target.value)}
+                className={selectCls}
+              >
+                <option value="ALL">All Media</option>
+                {mediumCounts.map(([name, count]) => (
+                  <option key={name} value={name}>
+                    {name} ({count})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="min-w-0">
             <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
               Format

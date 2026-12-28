@@ -35,8 +35,10 @@ import { WalnutShelfGrid } from "../components/WalnutShelfGrid";
 import { mergeIdenticalArtistGroups } from "../lib/artistGroups";
 import { withCoverWidth } from "../lib/coverUrl";
 import {
+  countMediaTypes,
   extractCleanArtists,
   extractFormatTags,
+  extractMediaTypes,
   formatEditionStamp,
   formatUsd,
   isDiscogsNumberedFormat,
@@ -85,6 +87,7 @@ export const DEFAULT_COLLECTION_VIEW_STATE: CollectionViewState = {
   genreFilter: "ALL",
   retailerFilter: "ALL",
   formatFilter: "ALL",
+  mediumFilter: "ALL",
   seriesFilter: "ALL",
   artistFilter: "ALL",
   mediaTypeFilter: "ALL",
@@ -218,6 +221,7 @@ export const CollectionPage = memo(function CollectionPage({
     genreFilter,
     retailerFilter,
     formatFilter,
+    mediumFilter,
     seriesFilter,
     artistFilter,
     mediaTypeFilter,
@@ -253,6 +257,8 @@ export const CollectionPage = memo(function CollectionPage({
     updateViewState((s) => ({ ...s, retailerFilter: value }));
   const setFormatFilter = (value: string) =>
     updateViewState((s) => ({ ...s, formatFilter: value }));
+  const setMediumFilter = (value: string) =>
+    updateViewState((s) => ({ ...s, mediumFilter: value }));
   const setSeriesFilter = (value: string) =>
     updateViewState((s) => ({ ...s, seriesFilter: value }));
   const setArtistFilter = (value: string) =>
@@ -507,6 +513,8 @@ export const CollectionPage = memo(function CollectionPage({
       .map(([name]) => name);
   }, [items]);
 
+  const mediumCounts = useMemo(() => countMediaTypes(items), [items]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = items.filter((item) => {
@@ -514,6 +522,9 @@ export const CollectionPage = memo(function CollectionPage({
       if (genreFilter !== "ALL" && !item.genres.includes(genreFilter)) return false;
       if (retailerFilter !== "ALL" && item.purchase?.retailer !== retailerFilter) return false;
       if (formatFilter !== "ALL" && !extractFormatTags(item.formats).includes(formatFilter)) {
+        return false;
+      }
+      if (mediumFilter !== "ALL" && !extractMediaTypes(item.formats).includes(mediumFilter)) {
         return false;
       }
       if (seriesFilter === "__UNTAGGED__" && item.series?.name) return false;
@@ -631,6 +642,7 @@ export const CollectionPage = memo(function CollectionPage({
     genreFilter,
     retailerFilter,
     formatFilter,
+    mediumFilter,
     seriesFilter,
     artistFilter,
     mediaTypeFilter,
@@ -785,6 +797,7 @@ export const CollectionPage = memo(function CollectionPage({
     (genreFilter !== "ALL" ? 1 : 0) +
     (retailerFilter !== "ALL" ? 1 : 0) +
     (formatFilter !== "ALL" ? 1 : 0) +
+    (mediumFilter !== "ALL" ? 1 : 0) +
     (seriesFilter !== "ALL" ? 1 : 0) +
     (artistFilter !== "ALL" ? 1 : 0) +
     (mediaTypeFilter !== "ALL" ? 1 : 0) +
@@ -1002,6 +1015,26 @@ export const CollectionPage = memo(function CollectionPage({
               ))}
             </select>
           </div>
+          {(mediumCounts.length > 1 || mediumFilter !== "ALL") && (
+            <div className="min-w-0">
+              <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+                Media
+              </div>
+              <select
+                aria-label="Filter by media"
+                value={mediumFilter}
+                onChange={(e) => setMediumFilter(e.target.value)}
+                className={selectCls}
+              >
+                <option value="ALL">All Media</option>
+                {mediumCounts.map(([name, count]) => (
+                  <option key={name} value={name}>
+                    {name} ({count})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="min-w-0">
             <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
               Format

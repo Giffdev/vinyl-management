@@ -105,6 +105,44 @@ export function extractFormatTags(formats: FormatInfo[]): string[] {
   return Array.from(tags).sort();
 }
 
+const MEDIA_TYPE_NAMES: Array<[RegExp, string]> = [
+  [/^(vinyl|lathe cut|flexi-disc)$/i, "Vinyl"],
+  [/^(cd|cdr|cdv|hybrid)$/i, "CD"],
+  [/^sacd$/i, "SACD"],
+  [/^(dvd|dvdr|hd dvd)$/i, "DVD"],
+  [/^blu-?ray(-r)?$/i, "Blu-ray"],
+  [/^(cassette|microcassette)$/i, "Cassette"],
+  [/^minidisc$/i, "MiniDisc"],
+  [/^file$/i, "Digital"],
+];
+
+// Discogs packaging entries that hold other media rather than being a medium themselves.
+const MEDIA_WRAPPER_NAMES = new Set(["box set", "all media"]);
+
+/** Physical media in a release ("Vinyl", "CD", "Cassette", …); a mixed box set lists each one. */
+export function extractMediaTypes(formats: FormatInfo[]): string[] {
+  const media = new Set<string>();
+  for (const fmt of formats || []) {
+    const name = (fmt.name || "").trim();
+    if (!name || MEDIA_WRAPPER_NAMES.has(name.toLowerCase())) continue;
+    media.add(MEDIA_TYPE_NAMES.find(([re]) => re.test(name))?.[1] ?? name);
+  }
+  if (media.size === 0) media.add("Other");
+  return Array.from(media);
+}
+
+/** Media types with release counts, vinyl first, then most common. */
+export function countMediaTypes(items: Array<{ formats: FormatInfo[] }>): Array<[string, number]> {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    for (const m of extractMediaTypes(item.formats)) counts.set(m, (counts.get(m) ?? 0) + 1);
+  }
+  return Array.from(counts.entries()).sort(
+    (a, b) =>
+      Number(b[0] === "Vinyl") - Number(a[0] === "Vinyl") || b[1] - a[1] || a[0].localeCompare(b[0]),
+  );
+}
+
 export function convertCurrencyToUsd(
   amount: number,
   currency: string,
