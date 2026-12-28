@@ -7,6 +7,7 @@ import {
   extractMediaTypes,
   formatPct,
   formatUsd,
+  pickArtistWebsite,
 } from "../lib/format";
 
 describe("format utilities", () => {
@@ -67,5 +68,24 @@ describe("format utilities", () => {
       ["CD", 3],
       ["DVD", 1],
     ]);
+  });
+
+  it("picks the first credited artist with a safe official website", () => {
+    const websites = {
+      "Massive Attack": "http://www.massiveattack.co.uk/",
+      Sia: "https://www.siamusic.net/",
+      "Various Artists": "https://various.example/",
+      Evil: "javascript:alert(1)",
+    };
+    expect(pickArtistWebsite(["Labrinth", "Sia", "Massive Attack"], websites)).toEqual({
+      artist: "Sia",
+      url: "https://www.siamusic.net/",
+    });
+    expect(pickArtistWebsite(["massive attack"], websites)?.url).toBe(
+      "http://www.massiveattack.co.uk/",
+    );
+    expect(pickArtistWebsite(["Various Artists"], websites)).toBeNull();
+    expect(pickArtistWebsite(["Evil"], websites)).toBeNull();
+    expect(pickArtistWebsite(["Sia"], undefined)).toBeNull();
   });
 });

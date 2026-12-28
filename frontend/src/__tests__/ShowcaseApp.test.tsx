@@ -828,6 +828,32 @@ describe("ShowcaseApp", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("links to the artist's official website only when the export lists one", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ...MOCK_DATA,
+        artist_websites: { "Keiichi Okabe": "https://monaca.jp/" },
+      }),
+    } as Response);
+    const user = userEvent.setup();
+    render(<ShowcaseApp />);
+    await user.click(await screen.findByRole("button", { name: "Nier Automata" }));
+    expect(await screen.findByRole("heading", { name: "Nier Automata" })).toBeInTheDocument();
+
+    const link = screen.getByRole("link", { name: "Keiichi Okabe official website" });
+    expect(link).toHaveAttribute("href", "https://monaca.jp/");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+
+    await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Nier Automata" })).not.toBeInTheDocument(),
+    );
+    await user.click(await screen.findByRole("button", { name: "Clair Obscur OST" }));
+    expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /official website/i })).not.toBeInTheDocument();
+  });
+
   it("portals album backdrop into root detail-backdrop-slot, lifts immersive header, and syncs theme-color", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,

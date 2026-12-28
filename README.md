@@ -178,7 +178,7 @@ All secrets and paths are supplied at runtime via environment variables or optio
 | `DISCOGS_ENV_FILE` | Optional path to read-only `.env` file providing `DISCOGS_TOKEN` | — |
 | `DISCOGS_USERNAME` | Optional Discogs username (auto-discovered via `/oauth/identity` if omitted) | auto |
 | `DISCOGS_API_BASE` | Optional Discogs API base URL (override for testing) | `https://api.discogs.com` |
-| `MUSICBRAINZ_API_BASE` | MusicBrainz API used once per artist for "Last name" sort names (so bands like Massive Attack aren't reversed); set empty to turn off | `https://musicbrainz.org/ws/2` |
+| `MUSICBRAINZ_API_BASE` | MusicBrainz API used once per artist for "Last name" sort names (so bands like Massive Attack aren't reversed) and official website links (rechecked monthly); set empty to turn off | `https://musicbrainz.org/ws/2` |
 | `DATA_DIR` | Directory holding `vinyl.db`, cached `covers/`, `receipts/`, and optional showcase export | `./data` |
 | `DATA_HOST_DIR` | Host directory bind-mounted to `/data` in Docker Compose | `./data` |
 | `LEGACY_VINYL_DIR` | Optional read-only path to legacy JSON/JSONL files for one-time auto-import | — |

@@ -71,6 +71,8 @@ export interface ShowcaseCollectionData {
   facets: ShowcaseFacets;
   /** Artist name -> MusicBrainz sort name ("Dylan, Bob"), for "Last name" sorting. */
   artist_sort_names?: Record<string, string>;
+  /** Artist name -> official website (http/https) listed on MusicBrainz. */
+  artist_websites?: Record<string, string>;
 }
 
 export interface ShowcaseStatusResponse {

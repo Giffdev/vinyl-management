@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
 
 from app.db import VinylStore
-from app.services.musicbrainz_artists import MusicBrainzArtistService, pick_artist
+from app.services.musicbrainz_artists import (
+    MusicBrainzArtistService,
+    pick_artist,
+    pick_official_website,
+)
 
 MB_ARTISTS = {
     "Massive Attack": [
@@ -34,6 +39,21 @@ def _mock_musicbrainz(requests: list[httpx.Request], *, busy: dict[str, int] | N
 
 async def _no_sleep(_seconds: float) -> None:
     return None
+
+
+class _FakeTime:
+    """A clock that only moves when the service sleeps."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def clock(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
 
 
 def test_pick_artist_matches_name_or_alias_and_skips_weak_hits():
@@ -119,17 +139,37 @@ async def test_refresh_caches_hits_and_misses_with_get_requests_only(tmp_path: P
 async def test_refresh_backs_off_while_musicbrainz_is_busy(tmp_path: Path):
     store = VinylStore(tmp_path / "vinyl.db")
     requests: list[httpx.Request] = []
-    sleeps: list[float] = []
-
-    async def record_sleep(seconds: float) -> None:
-        sleeps.append(seconds)
-
+    fake_time = _FakeTime()
     service = MusicBrainzArtistService(
-        store, transport=_mock_musicbrainz(requests, busy={"Bob Dylan": 2}), sleep=record_sleep
+        store,
+        transport=_mock_musicbrainz(requests, busy={"Bob Dylan": 2}),
+        sleep=fake_time.sleep,
+        clock=fake_time.clock,
     )
     assert await service.refresh_sort_names(["Massive Attack", "Bob Dylan"]) == 2
     assert len(requests) == 4
-    assert sleeps == [1.5, 3.0, 3.0]
+    assert fake_time.sleeps == [1.5, 3.0, 3.0]
+
+
+async def test_requests_stay_paced_from_sort_names_into_websites(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    requests: list[httpx.Request] = []
+    fake_time = _FakeTime()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.path.endswith("/artist/mb-ma"):
+            return httpx.Response(200, json={"relations": []})
+        return httpx.Response(200, json={"artists": MB_ARTISTS["Massive Attack"]})
+
+    service = MusicBrainzArtistService(
+        store, transport=httpx.MockTransport(handler), sleep=fake_time.sleep, clock=fake_time.clock
+    )
+    await service.refresh_sort_names(["Massive Attack"])
+    await service.refresh_websites(["Massive Attack"])
+
+    assert [r.url.path for r in requests] == ["/ws/2/artist", "/ws/2/artist/mb-ma"]
+    assert fake_time.sleeps == [1.5]
 
 
 async def test_refresh_stops_when_musicbrainz_stays_busy_without_caching_it(tmp_path: Path):
@@ -146,3 +186,106 @@ async def test_refresh_stops_when_musicbrainz_stays_busy_without_caching_it(tmp_
         'artist:"Bob Dylan"',
     }
     assert set(store.list_musicbrainz_artist_lookups()) == {"Massive Attack"}
+
+
+def _homepage(url: str, *, ended: bool = False) -> dict:
+    return {"type": "official homepage", "ended": ended, "url": {"resource": url}}
+
+
+def test_pick_official_website_prefers_live_https_homepages():
+    massive_attack = [
+        _homepage("https://web.archive.org/web/19970131155102/http://www.vmg.co.uk/massive/"),
+        _homepage("http://www.massiveattack.co.uk/"),
+        {"type": "bandcamp", "url": {"resource": "https://massiveattack.bandcamp.com/"}},
+    ]
+    assert pick_official_website(massive_attack) == "http://www.massiveattack.co.uk/"
+    radiohead = [_homepage("http://www.radiohead.com/"), _homepage("https://radiohead.com/")]
+    assert pick_official_website(radiohead) == "https://radiohead.com/"
+    assert pick_official_website([_homepage("https://old.example/", ended=True)]) is None
+    assert pick_official_website([_homepage("javascript:alert(1)")]) is None
+    assert pick_official_website([_homepage("https://myarchive.org/")]) == "https://myarchive.org/"
+
+
+async def test_refresh_websites_checks_matched_artists_monthly(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    store.upsert_musicbrainz_artist("Big Thief", "mb-bt", "Big Thief")
+    store.upsert_musicbrainz_artist("Erika Lundahl", None, None)
+    sites = {"mb-bt": [_homepage("https://bigthief.net/")]}
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        mbid = request.url.path.rsplit("/", 1)[-1]
+        return httpx.Response(200, json={"relations": sites.get(mbid, [])})
+
+    service = MusicBrainzArtistService(
+        store, transport=httpx.MockTransport(handler), sleep=_no_sleep
+    )
+    names = ["Big Thief", "Erika Lundahl"]
+
+    assert await service.refresh_websites(names) == 1
+    assert [(r.method, r.url.path, r.url.params["inc"]) for r in requests] == [
+        ("GET", "/ws/2/artist/mb-bt", "url-rels")
+    ]
+    assert store.get_artist_websites() == {"Big Thief": "https://bigthief.net/"}
+
+    assert await service.refresh_websites(names) == 0
+    assert len(requests) == 1
+
+    old = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat()
+    with store.connect() as conn:
+        conn.execute("UPDATE musicbrainz_artists SET website_checked_at = ?", (old,))
+    sites["mb-bt"] = []
+    assert await service.refresh_websites(names) == 1
+    assert store.get_artist_websites() == {}
+
+
+async def test_refresh_websites_spreads_monthly_rechecks_over_several_runs(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    names = [f"Artist {i:02d}" for i in range(25)]
+    for i, name in enumerate(names):
+        store.upsert_musicbrainz_artist(name, f"mb-{i:02d}", name)
+    store.upsert_musicbrainz_artist("New Act", "mb-new", "New Act")
+    now = datetime.now(timezone.utc)
+    with store.connect() as conn:
+        for i, name in enumerate(names):
+            checked = (now - timedelta(days=60 - i)).isoformat()
+            conn.execute(
+                "UPDATE musicbrainz_artists SET website_checked_at = ? WHERE name = ?",
+                (checked, name),
+            )
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"relations": []})
+
+    service = MusicBrainzArtistService(
+        store, transport=httpx.MockTransport(handler), sleep=_no_sleep
+    )
+
+    await service.refresh_websites([*names, "New Act"])
+    fetched = [r.url.path.rsplit("/", 1)[-1] for r in requests]
+    assert fetched == ["mb-new", *[f"mb-{i:02d}" for i in range(20)]]
+
+    requests.clear()
+    await service.refresh_websites([*names, "New Act"])
+    assert [r.url.path.rsplit("/", 1)[-1] for r in requests] == [
+        f"mb-{i:02d}" for i in range(20, 25)
+    ]
+
+
+def test_store_adds_website_columns_to_an_existing_musicbrainz_table(tmp_path: Path):
+    db_path = tmp_path / "vinyl.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TABLE musicbrainz_artists (name TEXT PRIMARY KEY, mbid TEXT, "
+            "sort_name TEXT, fetched_at TEXT NOT NULL)"
+        )
+        conn.execute("INSERT INTO musicbrainz_artists VALUES ('Beck', 'mb-b', 'Beck', 'x')")
+
+    store = VinylStore(db_path)
+    store.set_artist_website("Beck", "https://www.beck.com/")
+
+    assert store.get_artist_websites() == {"Beck": "https://www.beck.com/"}
+    assert store.get_artist_sort_names() == {"Beck": "Beck"}

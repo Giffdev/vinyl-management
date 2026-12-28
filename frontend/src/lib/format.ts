@@ -191,6 +191,29 @@ export function extractCleanArtists(artists: string[] | null | undefined): strin
   return out;
 }
 
+export interface ArtistWebsite {
+  artist: string;
+  url: string;
+}
+
+/** The first credited artist (skipping "Various") with an http(s) official website. */
+export function pickArtistWebsite(
+  artists: string[],
+  websites: Record<string, string> | null | undefined,
+): ArtistWebsite | null {
+  if (!websites) return null;
+  const byName = new Map(
+    Object.entries(websites).map(([name, url]) => [name.toLowerCase(), url] as const),
+  );
+  for (const artist of artists) {
+    const key = artist.toLowerCase();
+    if (key === "various" || key === "various artists") continue;
+    const url = byName.get(key);
+    if (url && /^https?:\/\//i.test(url)) return { artist, url };
+  }
+  return null;
+}
+
 export interface EditionStampLike {
   edition_number?: string | null;
   edition_total?: number | null;

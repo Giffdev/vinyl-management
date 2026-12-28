@@ -668,6 +668,12 @@ def build_showcase_payload(
             for name, sort_name in store.get_artist_sort_names().items()
             if name in artist_names
         },
+        # Official websites from MusicBrainz for the exported artists, http/https only.
+        "artist_websites": {
+            name: cleaned
+            for name, url in store.get_artist_websites().items()
+            if name in artist_names and (cleaned := _sanitize_public_url(url))
+        },
     }
     return payload, covers_to_sync
 

@@ -3359,6 +3359,40 @@ describe("ReleaseDetailPage", () => {
     expect(onBack).not.toHaveBeenCalled();
   });
 
+  it("links to the artist's official website beside the Discogs links", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/collection/500") {
+          return new Response(JSON.stringify(DETAIL), { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      }),
+    );
+
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+        artistWebsites={{ "Choro Club": "https://choroclub.example/" }}
+      />,
+    );
+
+    const link = await screen.findByRole("link", { name: "Choro Club official website" });
+    expect(link).toHaveAttribute("href", "https://choroclub.example/");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(link).toHaveTextContent("Website");
+  });
+
   it("shows hero edition hint, applies hint, saves, renders in overview, and clears local edition", async () => {
     const initialDetail: ReleaseDetail = {
       ...DETAIL,

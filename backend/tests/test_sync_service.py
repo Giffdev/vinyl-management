@@ -255,8 +255,14 @@ async def test_quick_sync_finishes_before_the_background_artist_lookup(tmp_path:
     async def musicbrainz(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         await musicbrainz_answers.wait()
+        if request.url.path.endswith("/artist/mb-x"):
+            homepage = {"type": "official homepage", "url": {"resource": "https://artistx.com/"}}
+            return httpx.Response(200, json={"relations": [homepage]})
         hit = {"id": "mb-x", "score": 100, "name": "Artist X", "sort-name": "X, Artist"}
         return httpx.Response(200, json={"artists": [hit]})
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
 
     def capture() -> None:
         exported.append(build_showcase_payload(store, covers_dir=tmp_path)[0])
@@ -266,7 +272,7 @@ async def test_quick_sync_finishes_before_the_background_artist_lookup(tmp_path:
         fake,
         on_collection_changed=capture,
         musicbrainz_artists=MusicBrainzArtistService(
-            store, transport=httpx.MockTransport(musicbrainz)
+            store, transport=httpx.MockTransport(musicbrainz), sleep=no_sleep
         ),
     )
     run = await svc.run_sync("light")
@@ -274,10 +280,11 @@ async def test_quick_sync_finishes_before_the_background_artist_lookup(tmp_path:
     assert run["status"] == "success"
     assert not svc.is_running
     musicbrainz_answers.set()
-    assert svc._artist_names_task is not None
-    await svc._artist_names_task
-    assert [r.url.params["query"] for r in requests] == ['artist:"Artist X"']
+    assert svc._artist_lookup_task is not None
+    await svc._artist_lookup_task
+    assert [r.url.path for r in requests] == ["/ws/2/artist", "/ws/2/artist/mb-x"]
     assert exported[-1]["artist_sort_names"] == {"Artist X": "X, Artist"}
+    assert exported[-1]["artist_websites"] == {"Artist X": "https://artistx.com/"}
 
 
 async def test_failed_sync_logs_error_run(tmp_path: Path):
