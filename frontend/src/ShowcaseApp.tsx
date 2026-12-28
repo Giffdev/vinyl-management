@@ -1396,14 +1396,14 @@ export function ShowcaseApp() {
               <div className="space-y-6">
               <div
                 data-testid="collection-utility-bar"
-                className="sticky-utility-bar sticky top-0 z-10 -mx-4 -mt-4 flex flex-col gap-2 border-b border-[rgba(242,236,225,0.10)] px-4 pb-2 pt-2 sm:-mx-9 sm:-mt-5 sm:gap-2.5 sm:px-9 sm:pb-2.5 sm:pt-4 md:flex-row md:items-center md:justify-between md:gap-5"
+                className="sticky-utility-bar sticky top-0 z-10 -mx-4 -mt-4 flex flex-col gap-2 border-b border-[rgba(242,236,225,0.10)] px-4 pb-2 pt-2 sm:-mx-9 sm:-mt-5 sm:gap-2.5 sm:px-9 sm:pb-2.5 sm:pt-4"
               >
                 <div
                   ref={searchBarRef}
                   data-testid="collection-search-box"
                   className={`${
                     mobileSearchOpen ? "flex" : "hidden sm:flex"
-                  } h-[28px] flex-none items-center gap-2 border-b border-transparent transition focus-within:border-[#d6a054]/55 sm:h-auto sm:flex-1 sm:py-0.5 md:max-w-[340px]`}
+                  } h-8 flex-none items-center gap-2 rounded-[2px] border border-[rgba(242,236,225,0.13)] px-2.5 transition focus-within:border-[#d6a054]/55`}
                 >
                   <button
                     type="button"
@@ -1456,9 +1456,9 @@ export function ShowcaseApp() {
                 <div
                   className={`${
                     mobileSearchOpen ? "hidden sm:flex" : "flex"
-                  } flex-wrap items-center justify-between gap-x-2 gap-y-2 sm:gap-3 md:justify-end md:gap-5`}
+                  } flex-wrap items-center justify-end gap-x-2 gap-y-2 sm:gap-3 md:gap-5`}
                 >
-                  <div ref={groupPillRef} className="relative flex items-center gap-2.5 sm:gap-4">
+                  <div ref={groupPillRef} className="relative mr-auto flex items-center gap-2.5 sm:gap-4">
                     {groupPill.width > 0 && (
                       <span
                         aria-hidden="true"
@@ -1564,7 +1564,7 @@ export function ShowcaseApp() {
                       onClick={handleRandomSpin}
                       aria-label="Random spin"
                       title={hasActiveFilters ? "Random spin from filtered records" : "Random spin"}
-                      className="inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.13)] p-0 font-mono text-[10px] uppercase tracking-[0.08em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 sm:h-auto sm:w-auto sm:px-2.5 sm:py-1"
+                      className="inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.13)] p-0 font-mono text-[10px] uppercase tracking-[0.08em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto sm:px-2.5"
                     >
                       <Shuffle className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                       <span className="hidden sm:inline">Random Spin</span>
@@ -1585,7 +1585,7 @@ export function ShowcaseApp() {
                           e.stopPropagation();
                           setFilterOpen((cur) => !cur);
                         }}
-                        className={`relative inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border p-0 font-mono text-[10px] uppercase tracking-[0.08em] transition sm:h-auto sm:w-auto sm:px-2.5 sm:py-1 ${
+                        className={`relative inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border p-0 font-mono text-[10px] uppercase tracking-[0.08em] transition sm:w-auto sm:px-2.5 ${
                           filterOpen
                             ? "border-[#d6a054]/55 bg-[#d6a054]/10 text-[#f2ece1]"
                             : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
