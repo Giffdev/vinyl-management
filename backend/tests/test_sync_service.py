@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import httpx
@@ -244,14 +245,16 @@ async def test_username_auto_discovery(tmp_path: Path):
     assert store.get_raw_setting("discovered_discogs_username") == "demo_user"
 
 
-async def test_sync_looks_up_artists_and_exports_their_sort_names(tmp_path: Path):
+async def test_quick_sync_finishes_before_the_background_artist_lookup(tmp_path: Path):
     store = VinylStore(tmp_path / "vinyl.db")
     fake = FakeDiscogsClient(overview=[_make_item(1, 101, "First")], details={101: {}}, stats={})
     requests: list[httpx.Request] = []
     exported: list[dict] = []
+    musicbrainz_answers = asyncio.Event()
 
-    def musicbrainz(request: httpx.Request) -> httpx.Response:
+    async def musicbrainz(request: httpx.Request) -> httpx.Response:
         requests.append(request)
+        await musicbrainz_answers.wait()
         hit = {"id": "mb-x", "score": 100, "name": "Artist X", "sort-name": "X, Artist"}
         return httpx.Response(200, json={"artists": [hit]})
 
@@ -269,6 +272,10 @@ async def test_sync_looks_up_artists_and_exports_their_sort_names(tmp_path: Path
     run = await svc.run_sync("light")
 
     assert run["status"] == "success"
+    assert not svc.is_running
+    musicbrainz_answers.set()
+    assert svc._artist_names_task is not None
+    await svc._artist_names_task
     assert [r.url.params["query"] for r in requests] == ['artist:"Artist X"']
     assert exported[-1]["artist_sort_names"] == {"Artist X": "X, Artist"}
 

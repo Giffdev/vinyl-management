@@ -28,6 +28,8 @@ REQUEST_INTERVAL_SECONDS = 1.5
 # MusicBrainz answers 503 when it's busy or we're too fast; back off and retry before giving up.
 BUSY_RETRY_DELAYS = (2.0, 5.0, 10.0, 20.0)
 RETRY_MISSES_AFTER = timedelta(days=30)
+# Compilation credits, not artists: looking them up only risks matching an unrelated act.
+_VARIOUS_ARTISTS = frozenset({"various", "various artists"})
 
 
 _DASHES = re.compile(r"[\u2010-\u2015\u2212]")
@@ -47,19 +49,26 @@ def _quote(name: str) -> str:
 
 
 def pick_artist(name: str, artists: list[dict[str, Any]]) -> tuple[str, str] | None:
-    """(mbid, sort name) of the best-scored search hit whose name or alias is `name`."""
+    """(mbid, sort name) of a strong search hit named `name`, else one with `name` as an alias.
+
+    Primary names are checked across every hit first, so an alias on an earlier hit can't
+    beat an exact name on a later one.
+    """
     wanted = _fold(name)
-    for artist in artists:
-        if int(artist.get("score") or 0) < MIN_SCORE:
-            continue
-        mbid = str(artist.get("id") or "")
+    strong = [
+        a for a in artists if int(a.get("score") or 0) >= MIN_SCORE and str(a.get("id") or "")
+    ]
+    for artist in strong:
         if _fold(str(artist.get("name") or "")) == wanted:
             sort_name = str(artist.get("sort-name") or "").strip()
-            return (mbid, sort_name) if mbid and sort_name else None
+            if sort_name:
+                return str(artist["id"]), sort_name
+    for artist in strong:
         for alias in artist.get("aliases") or []:
             if _fold(str(alias.get("name") or "")) == wanted:
-                sort_name = str(alias.get("sort-name") or "").strip()
-                return (mbid, sort_name) if mbid and sort_name else None
+                sort_name = str(alias.get("sort-name") or artist.get("sort-name") or "").strip()
+                if sort_name:
+                    return str(artist["id"]), sort_name
     return None
 
 
@@ -82,6 +91,8 @@ class MusicBrainzArtistService:
         retry_before = datetime.now(timezone.utc) - RETRY_MISSES_AFTER
         todo: list[str] = []
         for name in dict.fromkeys(n.strip() for n in names if n and n.strip()):
+            if _fold(name) in _VARIOUS_ARTISTS:
+                continue
             row = looked_up.get(name)
             if row is None:
                 todo.append(name)
@@ -89,12 +100,7 @@ class MusicBrainzArtistService:
                 todo.append(name)
         return todo
 
-    async def refresh_sort_names(
-        self,
-        names: Iterable[str],
-        *,
-        on_progress: Callable[[int, int], None] | None = None,
-    ) -> int:
+    async def refresh_sort_names(self, names: Iterable[str]) -> int:
         """Look up names with no cached answer. Returns how many sort names were found.
 
         Stops at the first network or API error so the rest are retried on the next sync.
@@ -107,8 +113,6 @@ class MusicBrainzArtistService:
             for idx, name in enumerate(todo):
                 if idx:
                     await self._sleep(REQUEST_INTERVAL_SECONDS)
-                if on_progress is not None:
-                    on_progress(idx + 1, len(todo))
                 try:
                     resp = await self._get(
                         client,

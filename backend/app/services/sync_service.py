@@ -45,6 +45,7 @@ class SyncService:
         self.wantlist_monitor: Any = None
         self._lock = asyncio.Lock()
         self._active_task: asyncio.Task[Any] | None = None
+        self._artist_names_task: asyncio.Task[None] | None = None
         self._scheduler_task: asyncio.Task[None] | None = None
         self._last_scheduled_date: str | None = None
         self.progress: dict[str, Any] = {
@@ -339,29 +340,32 @@ class SyncService:
             self.store.upsert_price_snapshots(snapshot_rows)
         return refreshed, errors
 
-    async def _run_artist_names_phase(self) -> None:
-        """Fetch MusicBrainz sort names for new artists; a lookup failure never fails the sync."""
+    async def _look_up_artist_names(self) -> None:
+        """Fetch MusicBrainz sort names for new artists; a lookup failure is only logged."""
         if self.musicbrainz_artists is None:
             return
         names: list[str] = []
         for rel in self.store.list_releases():
             names.extend(extract_clean_artists(rel.get("artists") or []))
-
-        def report(current: int, total: int) -> None:
-            self.progress.update(
-                phase="artists",
-                current=current,
-                total=total,
-                message=f"Looking up artist sort names on MusicBrainz ({current}/{total})...",
-            )
-
         try:
-            found = await self.musicbrainz_artists.refresh_sort_names(names, on_progress=report)
+            found = await self.musicbrainz_artists.refresh_sort_names(names)
         except Exception:
             logger.exception("Artist sort-name lookup failed")
             return
         if found:
             self._notify_collection_changed()
+
+    def _start_artist_names_lookup(self) -> None:
+        """Run the MusicBrainz lookup in the background, outside the sync lock.
+
+        The first backfill takes minutes at MusicBrainz's rate limit, and a Quick Sync
+        shouldn't wait for it. Only one lookup runs at a time.
+        """
+        if self.musicbrainz_artists is None:
+            return
+        if self._artist_names_task is not None and not self._artist_names_task.done():
+            return
+        self._artist_names_task = asyncio.create_task(self._look_up_artist_names())
 
     async def run_sync(
         self,
@@ -402,7 +406,6 @@ class SyncService:
                         new_releases,
                         discogs_value,
                     ) = await self._run_light_phase()
-                    await self._run_artist_names_phase()
 
                 if job_type in ("prices", "full"):
                     prices_refreshed, price_errors = await self._run_prices_phase(
@@ -432,6 +435,8 @@ class SyncService:
                     error_message=error_msg,
                 )
                 self._set_progress(running=False, message="Sync complete")
+                if job_type in ("light", "full"):
+                    self._start_artist_names_lookup()
                 return run
             except Exception as exc:
                 logger.exception("Sync job %s failed", job_type)
@@ -498,5 +503,11 @@ class SyncService:
             self._active_task.cancel()
             try:
                 await self._active_task
+            except asyncio.CancelledError:
+                pass
+        if self._artist_names_task is not None and not self._artist_names_task.done():
+            self._artist_names_task.cancel()
+            try:
+                await self._artist_names_task
             except asyncio.CancelledError:
                 pass

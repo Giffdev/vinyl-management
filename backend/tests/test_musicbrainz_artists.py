@@ -66,6 +66,23 @@ def test_pick_artist_matches_name_or_alias_and_skips_weak_hits():
     ]
     assert pick_artist("Nathaniel Rateliff And The Night Sweats", rateliff)
     assert pick_artist("Erika Lundahl", MB_ARTISTS["Bob Dylan"]) is None
+    # An exact name on a later hit beats an alias on an earlier one.
+    alias_first = [
+        {
+            "id": "other",
+            "score": 100,
+            "name": "Other Act",
+            "sort-name": "Other Act",
+            "aliases": [{"name": "Massive Attack", "sort-name": "Wrong"}],
+        },
+        *MB_ARTISTS["Massive Attack"],
+    ]
+    assert pick_artist("Massive Attack", alias_first) == ("mb-ma", "Massive Attack")
+    # An alias without its own sort name uses the artist's; a hit without one is skipped.
+    no_alias_sort = [{**alias_hit[0], "aliases": [{"name": "Annie Clark"}]}]
+    assert pick_artist("Annie Clark", no_alias_sort) == ("mb-sv", "Saint Vincent")
+    unsorted_first = [{"id": "x", "score": 100, "name": "Bob Dylan"}, *MB_ARTISTS["Bob Dylan"]]
+    assert pick_artist("Bob Dylan", unsorted_first) == ("mb-bd", "Dylan, Bob")
 
 
 async def test_refresh_caches_hits_and_misses_with_get_requests_only(tmp_path: Path):
@@ -76,7 +93,7 @@ async def test_refresh_caches_hits_and_misses_with_get_requests_only(tmp_path: P
     )
 
     found = await service.refresh_sort_names(
-        ["Massive Attack", "Bob Dylan", "Unknown Act", "Bob Dylan"]
+        ["Massive Attack", "Bob Dylan", "Unknown Act", "Bob Dylan", "Various Artists", "Various"]
     )
 
     assert found == 2
