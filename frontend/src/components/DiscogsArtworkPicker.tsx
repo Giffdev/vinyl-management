@@ -1,0 +1,74 @@
+import { useState } from "react";
+import { api } from "../lib/api";
+
+interface DiscogsArtworkPickerProps {
+  releaseId: number;
+  disabled: boolean;
+  onSelect: (url: string) => void;
+  selected?: string | null;
+}
+
+export function DiscogsArtworkPicker({
+  releaseId, disabled, onSelect, selected,
+}: DiscogsArtworkPickerProps) {
+  const [photos, setPhotos] = useState<Awaited<ReturnType<typeof api.getReleaseImages>>>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+
+  const toggle = async () => {
+    setOpen(!open);
+    if (open || photos) return;
+    setLoading(true);
+    setError(null);
+    try {
+      setPhotos(await api.getReleaseImages(releaseId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load Discogs photos");
+      setOpen(false);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        disabled={disabled || loading}
+        onClick={toggle}
+        className="text-xs text-accent underline underline-offset-4 transition hover:text-ink disabled:opacity-50"
+      >
+        {loading ? "Loading photos..." : open ? "Hide Discogs photos" : "Browse this pressing's Discogs photos"}
+      </button>
+      {error && <p role="alert" className="text-xs text-loss">{error}</p>}
+      {open && photos && (
+        photos.length === 0 ? (
+          <p className="text-xs text-muted">No photos available for this pressing.</p>
+        ) : (
+          <div className="grid max-h-64 grid-cols-3 gap-2 overflow-y-auto p-1 sm:grid-cols-4">
+            {photos.map(({ url, thumbnail }, index) => (
+              <button
+                type="button"
+                key={url}
+                disabled={disabled}
+                aria-pressed={selected === url}
+                onClick={() => onSelect(url)}
+                className="aspect-square overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep transition hover:border-accent/55 aria-pressed:ring-2 aria-pressed:ring-accent"
+              >
+                <img
+                  className="h-full w-full object-contain"
+                  src={thumbnail}
+                  referrerPolicy="no-referrer"
+                  loading="lazy"
+                  alt={`Discogs photo ${index + 1}`}
+                />
+              </button>
+            ))}
+          </div>
+        )
+      )}
+    </div>
+  );
+}

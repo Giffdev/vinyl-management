@@ -40,6 +40,8 @@ export interface PressingDiscOverride {
   secondary: string;
   tertiary?: string | null;
   label_color?: string | null;
+  front_image?: string | null;
+  back_image?: string | null;
 }
 
 export interface PressingOverrideInput {

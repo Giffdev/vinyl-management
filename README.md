@@ -36,6 +36,7 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
 - **Coupled-Carousel Grouping:** Switch smoothly between **All**, **By Franchise** (AI-assisted or manual Anime / Game / Movie / TV / Other grouping), and **By Artist** with animated shelf sweeps and synchronized walnut plank motion.
 - **Instant Navigation:** Sticky search & filter bar (`/` or `⌘K` / `Ctrl+K` across title, artist, label, catalog #, tracklist, and notes), multi-facet filters (Style, Franchise, Artist, Genre, Format, Retailer, Purchase / Receipt status, Rating), and a floating **↑ Top** button.
 - **High-Resolution Cover Upgrades:** Built-in cover picker with MusicBrainz/Cover Art Archive & custom URL search, local cover caching, automatic aspect/resolution audit, and color palette extraction.
+- **Exact pressing photos:** In **Change Cover**, browse the Discogs photos for your specific release and select a front, back, or alternate sleeve to cache as the cover. Under **Vinyl Pressing Appearance**, choose each LP side and select a center label (or a full-face photo for Picture Disc). Save the override to show it on the dashboard and showcase. Side images load from Discogs; unassigned or unavailable sides use the original rendering. Nothing is written back to Discogs.
 
 ### Interactive Gatefold Album Detail (`#/release/<id>`)
 - **13 Procedural Vinyl Pressing Finishes** rendered off the main thread in a priority **Web Worker** pool:

@@ -209,6 +209,8 @@ export interface VinylDiscSpec {
   secondary: string;
   tertiary?: string;
   labelColor: string;
+  frontImage?: string;
+  backImage?: string;
 }
 
 export interface VinylPressingSpec {
@@ -864,6 +866,8 @@ export function resolveVinylPressing(
     secondary: d.secondary,
     tertiary: d.tertiary || undefined,
     labelColor: d.label_color || LABEL_COLORS[idx % LABEL_COLORS.length],
+    frontImage: d.front_image || undefined,
+    backImage: d.back_image || undefined,
   }));
   const packaging = override.packaging ?? inferPackaging(discs.length, hasBoxSetHint(formats));
   return buildPressingSpec(packaging, discs, inferVinylSize(formats));

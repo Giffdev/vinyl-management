@@ -713,7 +713,11 @@ export const VinylDiscSvg = memo(function VinylDiscSvg({
   const sloshDelay = `${(-discIdx * 2.7).toFixed(1)}s`;
   const labelR = mini ? 46 : 44;
   const isPicture = disc.finish === "picture";
-  const usePictureCover = isPicture && Boolean(coverSrc);
+  const [failedArt, setFailedArt] = useState<string | null>(null);
+  const selectedArt = isBackFace ? disc.backImage : disc.frontImage;
+  const sideArt = selectedArt !== failedArt ? selectedArt : undefined;
+  const pictureSrc = sideArt || coverSrc;
+  const usePictureCover = isPicture && Boolean(pictureSrc);
   const isGlow = disc.finish === "glow";
   const showHalo = isGlow && !mini;
   const isLiquid = disc.finish === "liquid";
@@ -1916,7 +1920,8 @@ export const VinylDiscSvg = memo(function VinylDiscSvg({
                 <>
                   <circle cx={c} cy={c} r={R} fill="#181614" />
                   <image
-                    href={coverSrc!}
+                    href={pictureSrc!}
+                    onError={sideArt ? () => setFailedArt(sideArt) : undefined}
                     x={3}
                     y={3}
                     width={258}
@@ -1942,7 +1947,8 @@ export const VinylDiscSvg = memo(function VinylDiscSvg({
                 <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
                   <circle cx={c} cy={c} r={R} fill="#181614" />
                   <image
-                    href={coverSrc!}
+                    href={pictureSrc!}
+                    onError={sideArt ? () => setFailedArt(sideArt) : undefined}
                     x={3}
                     y={3}
                     width={258}
@@ -2291,7 +2297,23 @@ export const VinylDiscSvg = memo(function VinylDiscSvg({
           strokeWidth={mini ? 2 : 0.9}
         />
         {/* Archival center paper label (omitted on full-bleed picture discs) */}
-        {isPicture ? (
+        {sideArt && !isPicture ? (
+          <g className={mini ? undefined : "disc-rotor"} style={{ animationDelay: rotorDelay }}>
+            <clipPath id={`${safeId}-label-art`}>
+              <circle cx={c} cy={c} r={labelR} />
+            </clipPath>
+            <image
+              href={sideArt}
+              x={c - labelR}
+              y={c - labelR}
+              width={labelR * 2}
+              height={labelR * 2}
+              clipPath={`url(#${safeId}-label-art)`}
+              preserveAspectRatio="xMidYMid slice"
+              onError={() => setFailedArt(sideArt)}
+            />
+          </g>
+        ) : isPicture ? (
           !mini && (
             <>
               <circle

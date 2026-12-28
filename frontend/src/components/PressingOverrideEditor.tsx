@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import {
   DEFAULT_GLOW_COLORS,
+  getDiscSideLabels,
   parseVinylPressing,
   PRESSING_COLOR_PRESETS,
   PRESSING_FINISH_OPTIONS,
@@ -16,6 +17,7 @@ import type {
   VinylFinishType,
   VinylPackagingType,
 } from "../types";
+import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
 import { VinylDiscSvg } from "./VinylDiscSvg";
 
 type ColorSlot = "base" | "secondary" | "tertiary" | "label_color";
@@ -64,6 +66,8 @@ function cloneDisc(d: PressingDiscOverride): PressingDiscOverride {
     secondary: d.secondary,
     tertiary: d.tertiary ?? null,
     label_color: d.label_color ?? null,
+    front_image: d.front_image ?? null,
+    back_image: d.back_image ?? null,
   };
 }
 
@@ -119,6 +123,7 @@ export function PressingOverrideEditor({
   const initial = buildInitialDraft(formats, savedOverride, draftOverride);
   const [packaging, setPackaging] = useState<VinylPackagingType | null>(initial.packaging);
   const [discs, setDiscs] = useState<PressingDiscOverride[]>(initial.discs);
+  const [artSide, setArtSide] = useState(0);
   const [isDirty, setIsDirty] = useState(initial.dirty);
   const [activeSlots, setActiveSlots] = useState<Record<number, ColorSlot>>({});
   const [saving, setSaving] = useState(false);
@@ -193,13 +198,17 @@ export function PressingOverrideEditor({
       tertiary: null,
       label_color: null,
     };
-    pushDraft(cur.packaging, [...cur.discs, cloneDisc(source)]);
+    pushDraft(cur.packaging, [
+      ...cur.discs,
+      { ...cloneDisc(source), front_image: null, back_image: null },
+    ]);
   };
 
   const handleRemoveDisc = (idx: number) => {
     const cur = latestRef.current;
     if (cur.discs.length <= 1) return;
     const nextDiscs = cur.discs.filter((_, i) => i !== idx);
+    setArtSide(0);
     pushDraft(cur.packaging, nextDiscs);
   };
 
@@ -209,7 +218,11 @@ export function PressingOverrideEditor({
     const first = cur.discs[0];
     pushDraft(
       cur.packaging,
-      cur.discs.map(() => cloneDisc(first)),
+      cur.discs.map((d) => ({
+        ...cloneDisc(first),
+        front_image: d.front_image,
+        back_image: d.back_image,
+      })),
     );
   };
 
@@ -244,6 +257,8 @@ export function PressingOverrideEditor({
           secondary: normalizeHex(d.secondary, "#2a2d33"),
           tertiary: opt.showTertiary && d.tertiary ? normalizeHex(d.tertiary, "#e0dbd0") : null,
           label_color: d.label_color ? normalizeHex(d.label_color, "#c89648") : null,
+          front_image: d.front_image ?? null,
+          back_image: d.back_image ?? null,
         };
       });
       const res = await api.upsertPressingOverride(releaseId, {
@@ -267,6 +282,7 @@ export function PressingOverrideEditor({
   };
 
   const handleReset = async () => {
+    setArtSide(0);
     onError(null);
     if (!savedOverride) {
       const seeded = seedFromDiscogs(formats);
@@ -294,6 +310,9 @@ export function PressingOverrideEditor({
   };
 
   const busy = saving || resetting;
+  const artDisc = Math.floor(artSide / 2);
+  const artField = artSide % 2 === 0 ? "front_image" : "back_image";
+  const selectedArt = discs[artDisc]?.[artField];
   const inputCls =
     "mt-1 w-full rounded-[2px] border border-[rgba(242,236,225,0.16)] bg-[#15120f] px-2.5 py-1.5 text-xs text-[#f2ece1] placeholder:text-[#796d5e] focus:border-[#d6a054] focus:outline-none";
 
@@ -386,6 +405,59 @@ export function PressingOverrideEditor({
           </div>
         </div>
 
+        <div className="space-y-2 text-xs">
+          <label className="block">
+            Side artwork
+            <select
+              className={inputCls}
+              disabled={busy}
+              value={artSide}
+              onChange={(event) => setArtSide(Number(event.target.value))}
+            >
+              {discs.flatMap((disc, idx) => {
+                const labels = getDiscSideLabels([], idx);
+                return [
+                  <option key={idx * 2} value={idx * 2}>
+                    LP {idx + 1} · {labels.front}{disc.front_image ? " (custom)" : ""}
+                  </option>,
+                  <option key={idx * 2 + 1} value={idx * 2 + 1}>
+                    LP {idx + 1} · {labels.back}{disc.back_image ? " (custom)" : ""}
+                  </option>,
+                ];
+              })}
+            </select>
+          </label>
+          <p className="text-dim">
+            Choose a {discs[artDisc]?.finish === "picture" ? "full-disc photo" : "center label"}
+            {" "}for this side. Saved artwork is visible in the public showcase.
+          </p>
+          {selectedArt && (
+            <div className="flex items-center gap-2">
+              <img
+                src={selectedArt}
+                referrerPolicy="no-referrer"
+                className="h-14 w-14 rounded-full object-cover"
+                alt="Selected artwork"
+              />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => updateDisc(artDisc, { [artField]: null })}
+                className="rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[10px] text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-40"
+              >
+                Remove side artwork
+              </button>
+            </div>
+          )}
+          <DiscogsArtworkPicker
+            key={releaseId}
+            releaseId={releaseId}
+            disabled={busy}
+            selected={selectedArt}
+            onSelect={(url) => updateDisc(artDisc, { [artField]: url })}
+          />
+        </div>
+
         {/* Per-Disc Rows */}
         <div className="space-y-3">
           {discs.map((disc, idx) => {
@@ -421,6 +493,7 @@ export function PressingOverrideEditor({
                         <VinylDiscSvg
                           disc={previewDisc}
                           uid={`override-preview-${releaseId}-${idx}`}
+                          isBackFace={idx === artDisc && artField === "back_image"}
                           patternSeed={`${releaseId}-${idx}`}
                           coverSrc={coverSrc}
                           liveLiquid

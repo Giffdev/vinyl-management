@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.db import VinylStore
 from app.main import create_app
+from app.services.showcase_exporter import build_showcase_payload
 
 
 class DummyDiscogs:
@@ -54,6 +55,46 @@ def _build_client(tmp_path: Path) -> tuple[TestClient, VinylStore]:
     )
     app = create_app(settings=settings, store=store, discogs_client=DummyDiscogs())
     return TestClient(app), store
+
+
+def test_release_photos_and_per_side_showcase_art(tmp_path: Path):
+    client, store = _build_client(tmp_path)
+    front = "https://i.discogs.com/cover/h:600/w:600/front.jpg"
+    back = "https://i.discogs.com/cover/back.jpg"
+    private = "https://i.discogs.com/cover/other.jpg?token=private"
+
+    class Photos:
+        is_configured = True
+
+        async def get_release(self, release_id):
+            assert release_id == 9001
+            return {
+                "images": [
+                    {"uri": front, "uri150": private},
+                    {"uri": back},
+                    {"uri": private},
+                ]
+            }
+
+    client.app.state.discogs_client = Photos()
+    assert client.get("/api/covers/9001/release-images").json() == [
+        {"url": front, "thumbnail": front},
+        {"url": back, "thumbnail": back},
+    ]
+    assert client.get("/api/covers/999/release-images").status_code == 404
+
+    disc = {"base": "#111111", "secondary": "#aaaaaa", "front_image": front, "back_image": back}
+    path = "/api/collection/9001/pressing"
+    assert client.put(path, json={"discs": [disc]}).status_code == 200
+    assert client.get(path).json()["override"]["discs"][0]["back_image"] == back
+    payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
+    exported = payload["items"][0]["pressing_override"]["discs"][0]
+    assert (exported["front_image"], exported["back_image"]) == (front, back)
+    disc["back_image"] = private
+    assert client.put(path, json={"discs": [disc]}).status_code == 422
+    store.upsert_pressing_override(9001, "1lp", [disc])
+    payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
+    assert payload["items"][0]["pressing_override"]["discs"][0]["back_image"] is None
 
 
 def test_glow_override_round_trip(tmp_path: Path):

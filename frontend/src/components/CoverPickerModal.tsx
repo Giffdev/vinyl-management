@@ -6,6 +6,7 @@ import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
 import type { CoverCandidate, CoverCandidatesResponse, ReleaseSummary } from "../types";
 import { CoverArt } from "./CoverArt";
+import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
 
 interface CoverPickerModalProps {
   open: boolean;
@@ -104,7 +105,10 @@ export function CoverPickerModal({
     void loadCandidates(displayRelease.release_id, query.trim());
   };
 
-  const handleApplyCandidate = async (cand: CoverCandidate) => {
+  const handleApplyCandidate = async (cand: {
+    source: CoverCandidate["source"] | "custom_url";
+    source_url: string;
+  }) => {
     setApplying(cand.source_url);
     setError(null);
     try {
@@ -125,20 +129,7 @@ export function CoverPickerModal({
     e.preventDefault();
     const cleaned = customUrl.trim();
     if (!cleaned) return;
-    setApplying("custom_url");
-    setError(null);
-    try {
-      await api.applyCover(displayRelease.release_id, {
-        source: "custom_url",
-        source_url: cleaned,
-      });
-      onUpdated();
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to apply custom cover URL");
-    } finally {
-      setApplying(null);
-    }
+    await handleApplyCandidate({ source: "custom_url", source_url: cleaned });
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -349,10 +340,17 @@ export function CoverPickerModal({
                 className="inline-flex items-center gap-1 rounded-[2px] border border-[#89b4c4]/45 bg-[#89b4c4]/10 px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-[#89b4c4] transition hover:bg-[#89b4c4]/20 disabled:opacity-40"
               >
                 <Check className="h-3.5 w-3.5" />
-                {applying === "custom_url" ? "Downloading..." : "Apply URL"}
+                {applying === customUrl.trim() ? "Downloading..." : "Apply URL"}
               </button>
             </div>
           </form>
+
+          <DiscogsArtworkPicker
+            key={displayRelease.release_id}
+            releaseId={displayRelease.release_id}
+            disabled={applying !== null}
+            onSelect={(url) => handleApplyCandidate({ source: "custom_url", source_url: url })}
+          />
 
           {/* Search bar */}
           <form onSubmit={handleSearch} className="flex gap-2">
