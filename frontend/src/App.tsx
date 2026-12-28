@@ -44,6 +44,7 @@ import type {
   PurchasesSubTab,
   ReleaseSummary,
   ReleaseTransitionOrigin,
+  SettingsSubTab,
   StatsSubTab,
   SyncRunRecord,
   SyncStatus,
@@ -78,6 +79,7 @@ function parseHashRoute(): {
   tab: NavTab;
   purchasesSubTab: PurchasesSubTab;
   statsSubTab: StatsSubTab;
+  settingsSubTab: SettingsSubTab | null;
   releaseId: number | null;
 } {
   const parts = window.location.hash
@@ -91,46 +93,138 @@ function parseHashRoute(): {
   if (head === "release") {
     const parsed = Number.parseInt(sub, 10);
     if (Number.isInteger(parsed) && parsed > 0 && String(parsed) === sub) {
-      return { tab: "collection", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: parsed };
+      return {
+        tab: "collection",
+        purchasesSubTab: "receipts",
+        statsSubTab: "portfolio",
+        settingsSubTab: null,
+        releaseId: parsed,
+      };
     }
   }
   if (head === "stats-lab") {
-    return { tab: "stats", purchasesSubTab: "receipts", statsSubTab: "dna", releaseId: null };
+    return {
+      tab: "stats",
+      purchasesSubTab: "receipts",
+      statsSubTab: "dna",
+      settingsSubTab: null,
+      releaseId: null,
+    };
   }
   if (head === "stats" || head === "portfolio") {
     if (sub === "dna" || sub === "collector-dna") {
-      return { tab: "stats", purchasesSubTab: "receipts", statsSubTab: "dna", releaseId: null };
+      return {
+        tab: "stats",
+        purchasesSubTab: "receipts",
+        statsSubTab: "dna",
+        settingsSubTab: null,
+        releaseId: null,
+      };
     }
-    return { tab: "stats", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: null };
+    return {
+      tab: "stats",
+      purchasesSubTab: "receipts",
+      statsSubTab: "portfolio",
+      settingsSubTab: null,
+      releaseId: null,
+    };
   }
   if (head === "wantlist") {
-    return { tab: "wantlist", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: null };
+    return {
+      tab: "wantlist",
+      purchasesSubTab: "receipts",
+      statsSubTab: "portfolio",
+      settingsSubTab: null,
+      releaseId: null,
+    };
   }
   if (head === "settings") {
-    return { tab: "settings", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: null };
+    let settingsSubTab: SettingsSubTab | null = null;
+    if (sub === "general") {
+      settingsSubTab = "general";
+    } else if (sub === "sync" || sub === "pricing" || sub === "valuation") {
+      settingsSubTab = "sync";
+    } else if (
+      sub === "alerts" ||
+      sub === "wantlist" ||
+      sub === "telegram" ||
+      sub === "notifications"
+    ) {
+      settingsSubTab = "alerts";
+    } else if (sub === "previews" || sub === "audio") {
+      settingsSubTab = "previews";
+    } else if (sub === "integrations" || sub === "setup" || sub === "ai") {
+      settingsSubTab = "integrations";
+    }
+    return {
+      tab: "settings",
+      purchasesSubTab: "receipts",
+      statsSubTab: "portfolio",
+      settingsSubTab,
+      releaseId: null,
+    };
   }
   if (head === "preorders") {
-    return { tab: "purchases", purchasesSubTab: "orders", statsSubTab: "portfolio", releaseId: null };
+    return {
+      tab: "purchases",
+      purchasesSubTab: "orders",
+      statsSubTab: "portfolio",
+      settingsSubTab: null,
+      releaseId: null,
+    };
   }
   if (head === "inbox") {
-    return { tab: "purchases", purchasesSubTab: "triage", statsSubTab: "portfolio", releaseId: null };
+    return {
+      tab: "purchases",
+      purchasesSubTab: "triage",
+      statsSubTab: "portfolio",
+      settingsSubTab: null,
+      releaseId: null,
+    };
   }
   if (head === "purchases") {
     if (sub === "orders" || sub === "preorders") {
-      return { tab: "purchases", purchasesSubTab: "orders", statsSubTab: "portfolio", releaseId: null };
+      return {
+        tab: "purchases",
+        purchasesSubTab: "orders",
+        statsSubTab: "portfolio",
+        settingsSubTab: null,
+        releaseId: null,
+      };
     }
     if (sub === "triage" || sub === "inbox" || sub === "dates") {
-      return { tab: "purchases", purchasesSubTab: "triage", statsSubTab: "portfolio", releaseId: null };
+      return {
+        tab: "purchases",
+        purchasesSubTab: "triage",
+        statsSubTab: "portfolio",
+        settingsSubTab: null,
+        releaseId: null,
+      };
     }
-    return { tab: "purchases", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: null };
+    return {
+      tab: "purchases",
+      purchasesSubTab: "receipts",
+      statsSubTab: "portfolio",
+      settingsSubTab: null,
+      releaseId: null,
+    };
   }
-  return { tab: "collection", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: null };
+  return {
+    tab: "collection",
+    purchasesSubTab: "receipts",
+    statsSubTab: "portfolio",
+    settingsSubTab: null,
+    releaseId: null,
+  };
 }
 
 export function App() {
   const initialRoute = parseHashRoute();
   const [activeTab, setActiveTab] = useState<NavTab>(initialRoute.tab);
   const [statsSubTab, setStatsSubTab] = useState<StatsSubTab>(initialRoute.statsSubTab);
+  const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab | null>(
+    initialRoute.settingsSubTab,
+  );
   const [purchasesSubTab, setPurchasesSubTab] = useState<PurchasesSubTab>(
     initialRoute.purchasesSubTab,
   );
@@ -191,6 +285,8 @@ export function App() {
   activeTabRef.current = activeTab;
   const statsSubTabRef = useRef<StatsSubTab>(statsSubTab);
   statsSubTabRef.current = statsSubTab;
+  const settingsSubTabRef = useRef<SettingsSubTab | null>(settingsSubTab);
+  settingsSubTabRef.current = settingsSubTab;
   const [pageDirection, setPageDirection] = useState<"left" | "right" | "fade" | "none">("none");
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const overlayScrollRef = useRef<HTMLDivElement>(null);
@@ -335,7 +431,8 @@ export function App() {
         selectedReleaseIdRef.current === null &&
         next.tab === activeTabRef.current &&
         (next.tab !== "stats" || next.statsSubTab === statsSubTabRef.current) &&
-        (next.tab !== "purchases" || next.purchasesSubTab === purchasesSubTab)
+        (next.tab !== "purchases" || next.purchasesSubTab === purchasesSubTab) &&
+        (next.tab !== "settings" || next.settingsSubTab === settingsSubTabRef.current)
       ) {
         return;
       }
@@ -348,6 +445,9 @@ export function App() {
           setSelectedReleaseId(null);
           if (next.tab === "stats") {
             setStatsSubTab(next.statsSubTab);
+          }
+          if (next.tab === "settings") {
+            setSettingsSubTab(next.settingsSubTab);
           }
         }
         return;
@@ -363,6 +463,9 @@ export function App() {
       setSelectedReleaseId(null);
       if (next.tab === "stats") {
         setStatsSubTab(next.statsSubTab);
+      }
+      if (next.tab === "settings") {
+        setSettingsSubTab(next.settingsSubTab);
       }
       setActiveTab(next.tab);
       if (next.tab === "purchases") {
@@ -420,6 +523,20 @@ export function App() {
     [updatePeerTabDirection, setHashSilently],
   );
 
+  const navigateSettingsSubTab = useCallback(
+    (subTab: SettingsSubTab) => {
+      pendingOriginRef.current = null;
+      setTransitionOrigin(null);
+      updatePeerTabDirection("settings");
+      setHashSilently(subTab === "general" ? "#/settings" : `#/settings/${subTab}`);
+      setOverlayState("closed");
+      setSelectedReleaseId(null);
+      setActiveTab("settings");
+      setSettingsSubTab(subTab);
+    },
+    [updatePeerTabDirection, setHashSilently],
+  );
+
   const navigate = useCallback(
     (tab: NavTab) => {
       if (selectedReleaseIdRef.current !== null && tab === activeTabRef.current) {
@@ -435,6 +552,9 @@ export function App() {
       if (tab === "stats") {
         navigateStatsSubTab("portfolio");
         return;
+      }
+      if (tab === "settings") {
+        setSettingsSubTab(null);
       }
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
@@ -1084,6 +1204,8 @@ export function App() {
               onTriggerSync={handleTriggerSync}
               onRefreshWantlistBaseline={handleRefreshWantlistBaseline}
               onSettingsSaved={handleSettingsSaved}
+              activeSubTab={settingsSubTab}
+              onSelectSubTab={navigateSettingsSubTab}
             />
           )}
         </div>

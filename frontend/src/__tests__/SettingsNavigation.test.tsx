@@ -1,0 +1,268 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../lib/api";
+import { SettingsPage } from "../pages/SettingsPage";
+import type { AppSettings, SyncRunRecord, SyncStatus } from "../types";
+
+const BASE_SETTINGS: AppSettings = {
+  archive_title: "Vinyl Archive",
+  price_floor_usd: 2,
+  fx_rates: { USD: 1, CNY: 0.1436, JPY: 0.0068, EUR: 1.08, GBP: 1.27 },
+  daily_sync_hour: 3,
+  daily_sync_minute: 0,
+  price_refresh_mode: "daily",
+  price_refresh_weekday: 6,
+  rolling_batch_size: 20,
+  scheduler_enabled: true,
+  wantlist_monitor_enabled: true,
+  wantlist_restock_only_alerts: true,
+  wantlist_grail_tracked_low_alerts: true,
+  wantlist_high_interval_minutes: 5,
+  wantlist_normal_interval_minutes: 30,
+  wantlist_drop_pct_threshold: 15,
+  wantlist_alert_cooldown_hours: 24,
+  show_non_vinyl: false,
+  telegram_enabled: true,
+  telegram_chat_id: "",
+  telegram_thread_id: null,
+};
+
+const BASE_SYNC_STATUS: SyncStatus = {
+  progress: {
+    running: false,
+    job_type: null,
+    phase: null,
+    current: 0,
+    total: 0,
+    started_at: null,
+    message: "",
+  },
+  last_run: null,
+  discogs_configured: true,
+  discogs_username: "demo",
+  scheduler_active: true,
+  timezone: "UTC",
+  settings: BASE_SETTINGS,
+};
+
+function stubAuxApis() {
+  vi.spyOn(api, "getShowcaseStatus").mockResolvedValue({
+    enabled: false,
+    bundle_synced: false,
+    record_count: 0,
+    cover_count: 0,
+    last_exported_at: null,
+    last_error: null,
+  });
+  vi.spyOn(api, "getPreviewStatus").mockResolvedValue({
+    total_releases: 2,
+    matched_releases: 1,
+    partial_releases: 1,
+    unmatched_releases: 0,
+    unchecked_releases: 0,
+    total_tracks: 10,
+    matched_tracks: 6,
+    progress: {
+      running: false,
+      processed: 0,
+      total: 0,
+      matched_releases: 0,
+      partial_releases: 0,
+      unmatched_releases: 0,
+      current_title: null,
+      last_error: null,
+      started_at: null,
+      finished_at: null,
+    },
+    unmatched: [],
+    releases: [],
+  });
+  vi.spyOn(api, "getTriageStatus").mockResolvedValue({
+    llm_configured: false,
+    llm_model: "",
+  });
+  vi.spyOn(api, "getWantlistNotificationStatus").mockResolvedValue({
+    bot_configured: false,
+    chat_configured: false,
+    ready: false,
+    enabled: true,
+    chat_id_source: "none",
+    chat_id_masked: null,
+    thread_id_source: "none",
+    effective_thread_id: null,
+    last_sent_at: null,
+    last_status: null,
+    last_error: null,
+  });
+}
+
+function makeRuns(count: number): SyncRunRecord[] {
+  return Array.from({ length: count }, (_, idx) => ({
+    id: idx + 1,
+    job_type: idx % 2 === 0 ? "light" : "prices",
+    status: "success",
+    started_at: `2026-12-${String(28 - (idx % 20)).padStart(2, "0")}T10:00:00+00:00`,
+    finished_at: `2026-12-${String(28 - (idx % 20)).padStart(2, "0")}T10:01:00+00:00`,
+    items_synced: 10 + idx,
+    deep_fetched: 0,
+    prices_refreshed: idx,
+    wantlist_synced: 0,
+    new_releases: 0,
+    error_message: null,
+  }));
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("SettingsPage navigation and sticky save bar", () => {
+  it("renders all 5 tabs and switches panels cleanly", async () => {
+    stubAuxApis();
+    render(
+      <SettingsPage
+        syncStatus={BASE_SYNC_STATUS}
+        runs={[]}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("tab", { name: /general/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: "General" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Archive Title")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: /sync & pricing/i }));
+    expect(screen.getByRole("tabpanel", { name: "Sync & Pricing" })).toBeInTheDocument();
+    expect(screen.getByText(/Discogs Sync & Price Refresh/i)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: /wantlist & alerts/i }));
+    expect(screen.getByRole("tabpanel", { name: "Wantlist & Alerts" })).toBeInTheDocument();
+    expect(screen.getByText(/Wantlist Price Monitor/i)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: /track previews/i }));
+    expect(screen.getByRole("tabpanel", { name: "Track Previews" })).toBeInTheDocument();
+    expect(await screen.findByText(/Track Previews \(Apple Music\)/i)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: /integrations/i }));
+    expect(screen.getByRole("tabpanel", { name: "Integrations" })).toBeInTheDocument();
+    expect(screen.getByTestId("keyless-vs-ai-panel")).toBeInTheDocument();
+  });
+
+  it("defaults to Integrations when Discogs is unconfigured", async () => {
+    stubAuxApis();
+    render(
+      <SettingsPage
+        syncStatus={{
+          ...BASE_SYNC_STATUS,
+          discogs_configured: false,
+          discogs_username: "",
+          scheduler_active: false,
+        }}
+        runs={[]}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("tab", { name: /integrations/i })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByTestId("keyless-vs-ai-panel")).toBeInTheDocument();
+    expect(await screen.findByText(/Optional — Not Configured/i)).toBeInTheDocument();
+  });
+
+  it("persists unsaved edits across tab switches, supports discard, and saves from another tab", async () => {
+    stubAuxApis();
+    const updated: AppSettings = { ...BASE_SETTINGS, archive_title: "Midnight Wax" };
+    const updateSpy = vi.spyOn(api, "updateSettings").mockResolvedValue(updated);
+    const onSettingsSaved = vi.fn();
+
+    const { rerender } = render(
+      <SettingsPage
+        syncStatus={BASE_SYNC_STATUS}
+        runs={[]}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={(next) => {
+          onSettingsSaved(next);
+          rerender(
+            <SettingsPage
+              syncStatus={{ ...BASE_SYNC_STATUS, settings: next }}
+              runs={[]}
+              onTriggerSync={vi.fn()}
+              onRefreshWantlistBaseline={vi.fn()}
+              onSettingsSaved={onSettingsSaved}
+            />,
+          );
+        }}
+      />,
+    );
+
+    expect(screen.queryByTestId("settings-sticky-save-bar")).not.toBeInTheDocument();
+
+    const titleInput = screen.getByLabelText("Archive Title") as HTMLInputElement;
+    await userEvent.clear(titleInput);
+    await userEvent.type(titleInput, "Draft Title");
+
+    const bar = screen.getByTestId("settings-sticky-save-bar");
+    expect(bar).toHaveTextContent("Unsaved changes");
+    expect(bar).toHaveTextContent("General");
+
+    await userEvent.click(screen.getByRole("tab", { name: /integrations/i }));
+    expect(screen.getByTestId("settings-sticky-save-bar")).toHaveTextContent("General");
+
+    await userEvent.click(screen.getByRole("button", { name: /discard/i }));
+    expect(screen.queryByTestId("settings-sticky-save-bar")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: /general/i }));
+    const resetInput = screen.getByLabelText("Archive Title") as HTMLInputElement;
+    expect(resetInput.value).toBe("Vinyl Archive");
+
+    await userEvent.clear(resetInput);
+    await userEvent.type(resetInput, "Midnight Wax");
+    expect(screen.getByTestId("settings-sticky-save-bar")).toHaveTextContent("General");
+
+    await userEvent.click(screen.getByRole("tab", { name: /track previews/i }));
+    expect(screen.getByTestId("settings-sticky-save-bar")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /save settings/i }));
+
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ archive_title: "Midnight Wax" }),
+      ),
+    );
+    await waitFor(() => expect(onSettingsSaved).toHaveBeenCalledWith(updated));
+    expect(await screen.findByText("Settings saved")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByTestId("settings-sticky-save-bar")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("truncates Recent Sync Runs to 10 rows with a Show all toggle when more than 10 exist", async () => {
+    stubAuxApis();
+    render(
+      <SettingsPage
+        syncStatus={BASE_SYNC_STATUS}
+        runs={makeRuns(14)}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={vi.fn()}
+        activeSubTab="sync"
+      />,
+    );
+
+    expect(screen.getAllByRole("row")).toHaveLength(11); // header + 10 rows
+    const showAllBtn = screen.getByRole("button", { name: "Show all (14)" });
+    await userEvent.click(showAllBtn);
+    expect(screen.getAllByRole("row")).toHaveLength(15); // header + 14 rows
+
+    const showFewerBtn = screen.getByRole("button", { name: "Show fewer" });
+    await userEvent.click(showFewerBtn);
+    expect(screen.getAllByRole("row")).toHaveLength(11);
+  });
+});

@@ -110,6 +110,7 @@ describe("Telegram Push Alerts in SettingsPage", () => {
         onTriggerSync={vi.fn()}
         onRefreshWantlistBaseline={vi.fn()}
         onSettingsSaved={vi.fn()}
+        activeSubTab="alerts"
       />,
     );
 
@@ -149,6 +150,7 @@ describe("Telegram Push Alerts in SettingsPage", () => {
         onTriggerSync={vi.fn()}
         onRefreshWantlistBaseline={vi.fn()}
         onSettingsSaved={vi.fn()}
+        activeSubTab="alerts"
       />,
     );
 
@@ -204,6 +206,7 @@ describe("Telegram Push Alerts in SettingsPage", () => {
         onTriggerSync={vi.fn()}
         onRefreshWantlistBaseline={vi.fn()}
         onSettingsSaved={onSettingsSaved}
+        activeSubTab="alerts"
       />,
     );
 
