@@ -6,6 +6,9 @@ import {
   Pause,
   Play,
   SkipForward,
+  Volume1,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -167,6 +170,8 @@ export function FloatingVinylPuck({
   );
   const [isDragging, setIsDragging] = useState(false);
   const [previewCorner, setPreviewCorner] = useState<PuckCorner | null>(null);
+  const [volumePopoverOpen, setVolumePopoverOpen] = useState(false);
+  const [popoverAnchorLeft, setPopoverAnchorLeft] = useState<number | null>(null);
 
   useEffect(() => {
     if (corner !== undefined) {
@@ -175,12 +180,22 @@ export function FloatingVinylPuck({
   }, [corner]);
 
   const effectiveCorner: PuckCorner = corner ?? internalCorner;
+  const hasVolumeControl = Boolean(preview.toggleMute || preview.setVolume);
+  const volumeSupported = preview.volumeSupported ?? true;
+  const currentVolume =
+    typeof preview.volume === "number" && Number.isFinite(preview.volume)
+      ? clamp(preview.volume, 0, 1)
+      : 1;
+  const isEffectivelyMuted = Boolean(preview.muted || (volumeSupported && currentVolume === 0));
+  const displayVolume = isEffectivelyMuted ? 0 : currentVolume;
+  const volumePct = Math.round(displayVolume * 100);
 
   useEffect(() => {
     if (!mounted) {
       setExpanded(false);
       setIsDragging(false);
       setPreviewCorner(null);
+      setVolumePopoverOpen(false);
     }
   }, [mounted]);
 
@@ -202,7 +217,12 @@ export function FloatingVinylPuck({
   const [discTransitionKind, setDiscTransitionKind] = useState<"none" | "flip" | "swap">("none");
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const puckRef = useRef<HTMLDivElement | null>(null);
   const toggleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const volumeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const volumePopoverRef = useRef<HTMLDivElement | null>(null);
+  const hoverCloseTimerRef = useRef<number | null>(null);
+  const lastPointerTypeRef = useRef<string>("mouse");
   const snapAnimRef = useRef<Animation | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const suppressNextClickRef = useRef(false);
@@ -257,8 +277,137 @@ export function FloatingVinylPuck({
     setDiscTransitionKind("none");
   }, []);
 
+  const clearHoverCloseTimer = useCallback(() => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHoverClose = useCallback(() => {
+    clearHoverCloseTimer();
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      hoverCloseTimerRef.current = null;
+      setVolumePopoverOpen(false);
+    }, 160);
+  }, [clearHoverCloseTimer]);
+
+  const updatePopoverAnchor = useCallback(() => {
+    const btn = volumeBtnRef.current;
+    const puck = puckRef.current;
+    if (!btn || !puck) {
+      setPopoverAnchorLeft(null);
+      return;
+    }
+    const btnRect = btn.getBoundingClientRect();
+    const puckRect = puck.getBoundingClientRect();
+    if (btnRect.width > 0 && puckRect.width > 0) {
+      const center = btnRect.left + btnRect.width / 2 - puckRect.left;
+      setPopoverAnchorLeft(clamp(center, 24, Math.max(24, puckRect.width - 24)));
+    } else {
+      setPopoverAnchorLeft(null);
+    }
+  }, []);
+
+  const nudgeVolumeRef = useRef<(deltaY: number) => void>(() => {});
+  nudgeVolumeRef.current = (deltaY: number) => {
+    if (!volumeSupported || !preview.setVolume) return;
+    const next = Math.round(clamp(currentVolume + (deltaY < 0 ? 0.05 : -0.05), 0, 1) * 100) / 100;
+    preview.setVolume(next);
+  };
+
+  useEffect(() => {
+    if (!expanded || isDragging || exiting || !open || !volumeSupported) {
+      clearHoverCloseTimer();
+      setVolumePopoverOpen(false);
+    }
+  }, [expanded, isDragging, exiting, open, volumeSupported, clearHoverCloseTimer]);
+
+  useEffect(() => {
+    if (!volumePopoverOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        (volumePopoverRef.current?.contains(target) || volumeBtnRef.current?.contains(target))
+      ) {
+        return;
+      }
+      clearHoverCloseTimer();
+      setVolumePopoverOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        clearHoverCloseTimer();
+        setVolumePopoverOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [volumePopoverOpen, clearHoverCloseTimer]);
+
+  useEffect(() => {
+    if (!volumePopoverOpen) return;
+    updatePopoverAnchor();
+    const onResize = () => updatePopoverAnchor();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [volumePopoverOpen, effectiveCorner, updatePopoverAnchor]);
+
+  useEffect(() => {
+    if (!open || !hasVolumeControl || !preview.toggleMute) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.key !== "m" && e.key !== "M") || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          target.isContentEditable
+        ) {
+          return;
+        }
+      }
+      e.preventDefault();
+      preview.toggleMute?.();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, hasVolumeControl, preview.toggleMute]);
+
+  useEffect(() => {
+    if (!isRendered || !hasVolumeControl || !volumeSupported) return;
+    const btn = volumeBtnRef.current;
+    if (!btn) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      nudgeVolumeRef.current(e.deltaY);
+    };
+    btn.addEventListener("wheel", onWheel, { passive: false });
+    return () => btn.removeEventListener("wheel", onWheel);
+  }, [isRendered, hasVolumeControl, volumeSupported]);
+
+  useEffect(() => {
+    if (!isRendered || !expanded || !volumeSupported || !volumePopoverOpen || isDragging) return;
+    const popover = volumePopoverRef.current;
+    if (!popover) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      nudgeVolumeRef.current(e.deltaY);
+    };
+    popover.addEventListener("wheel", onWheel, { passive: false });
+    return () => popover.removeEventListener("wheel", onWheel);
+  }, [isRendered, expanded, volumeSupported, volumePopoverOpen, isDragging]);
+
   useEffect(
     () => () => {
+      clearHoverCloseTimer();
       transitionTokenRef.current += 1;
       if (discTimerRef.current !== null) {
         window.clearTimeout(discTimerRef.current);
@@ -282,7 +431,7 @@ export function FloatingVinylPuck({
         suppressClickTimerRef.current = null;
       }
     },
-    [cancelSnapAnim],
+    [cancelSnapAnim, clearHoverCloseTimer],
   );
 
   const handleTogglePointerDown = useCallback(
@@ -666,9 +815,23 @@ export function FloatingVinylPuck({
   isShownLiquidRef.current = isShownLiquid;
   shownSeedRef.current = shownSeed;
   const isLeft = effectiveCorner.endsWith("-left");
+  const isBottom = effectiveCorner.startsWith("bottom-");
   const accentColor = activeMeta.accentColor || "#d6a054";
   const ExpandIcon = isLeft ? ChevronRight : ChevronLeft;
   const RetractIcon = isLeft ? ChevronLeft : ChevronRight;
+  const VolumeIcon = isEffectivelyMuted
+    ? VolumeX
+    : volumeSupported && currentVolume > 0 && currentVolume < 0.5
+      ? Volume1
+      : Volume2;
+  const volumeAriaLabel = !volumeSupported
+    ? isEffectivelyMuted
+      ? "Unmute preview"
+      : "Mute preview"
+    : isEffectivelyMuted
+      ? "Unmute preview"
+      : "Mute or adjust volume";
+  const muteToggleLabel = isEffectivelyMuted ? "Unmute preview" : "Mute preview";
   const pos = (activeMeta.position || "").trim();
   const trackTitle = activeMeta.title || preview.playingTitle || activeMeta.disc.label;
   const trackLine = pos ? `${pos} · ${trackTitle}` : trackTitle;
@@ -679,6 +842,7 @@ export function FloatingVinylPuck({
   const animClass = exiting ? "floating-puck-slide-out" : "floating-puck-pop-in";
   const resolvedJumpLabel = jumpLabel || "Open playing album";
   const trayTabIndex = expanded ? 0 : -1;
+  const showVolumePopover = expanded && volumeSupported && volumePopoverOpen && !isDragging;
 
   return (
     <>
@@ -696,6 +860,7 @@ export function FloatingVinylPuck({
         className={`pointer-events-none fixed z-[32] ${CORNER_POSITION_CLASSES[effectiveCorner]}`}
       >
         <div
+          ref={puckRef}
           data-testid="floating-vinyl-puck"
           data-corner={effectiveCorner}
           data-dragging={isDragging ? "true" : "false"}
@@ -719,9 +884,9 @@ export function FloatingVinylPuck({
           >
             <div className="puck-expand-tray-inner">
               <div
-                className={`flex h-[50px] max-w-[calc(100vw-82px)] items-center gap-1.5 sm:h-[54px] sm:max-w-[356px] sm:gap-2 ${isLeft ? "flex-row-reverse pl-1.5 pr-4 sm:pr-5" : "pl-4 pr-1.5 sm:pl-5"}`}
+                className={`flex h-[50px] max-w-[calc(100vw-82px)] items-center gap-1.5 sm:h-[54px] sm:max-w-[392px] sm:gap-2 ${isLeft ? "flex-row-reverse pl-1.5 pr-4 sm:pr-5" : "pl-4 pr-1.5 sm:pl-5"}`}
               >
-              <div className="min-w-[116px] max-w-[160px] flex-1 sm:w-[186px] sm:max-w-[186px]">
+              <div className="min-w-[92px] max-w-[160px] flex-1 sm:w-[186px] sm:max-w-[186px]">
                 <div className="truncate font-serif text-[12.5px] font-medium leading-tight text-[#f6f1e8] sm:text-[13px]">
                   {trackLine}
                 </div>
@@ -768,6 +933,58 @@ export function FloatingVinylPuck({
                 >
                   <SkipForward className="h-3 w-3" />
                 </button>
+
+                {hasVolumeControl && (
+                  <button
+                    ref={volumeBtnRef}
+                    type="button"
+                    data-testid="floating-puck-volume-btn"
+                    tabIndex={trayTabIndex}
+                    aria-label={volumeAriaLabel}
+                    aria-pressed={isEffectivelyMuted}
+                    aria-expanded={volumeSupported ? volumePopoverOpen : undefined}
+                    title={volumeAriaLabel}
+                    onPointerDown={(e) => {
+                      lastPointerTypeRef.current = e.pointerType || "mouse";
+                    }}
+                    onPointerEnter={(e) => {
+                      if (!volumeSupported || !expanded || isDragging || e.pointerType !== "mouse") {
+                        return;
+                      }
+                      clearHoverCloseTimer();
+                      updatePopoverAnchor();
+                      setVolumePopoverOpen(true);
+                    }}
+                    onPointerLeave={(e) => {
+                      if (e.pointerType !== "mouse") return;
+                      scheduleHoverClose();
+                    }}
+                    onClick={(e) => {
+                      if (!volumeSupported) {
+                        preview.toggleMute?.();
+                        return;
+                      }
+                      const isKeyboardClick = e.detail === 0;
+                      const isTouchOrPen =
+                        !isKeyboardClick &&
+                        (lastPointerTypeRef.current === "touch" ||
+                          lastPointerTypeRef.current === "pen");
+                      if (isTouchOrPen && !volumePopoverOpen) {
+                        updatePopoverAnchor();
+                        setVolumePopoverOpen(true);
+                        return;
+                      }
+                      preview.toggleMute?.();
+                    }}
+                    className={`inline-flex h-7 w-7 items-center justify-center rounded-full border transition active:scale-[0.93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] ${
+                      isEffectivelyMuted
+                        ? "border-[rgba(246,241,232,0.12)] text-[rgba(246,241,232,0.45)] hover:border-[var(--puck-accent)] hover:text-[#f6f1e8]"
+                        : "border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.82)] hover:border-[var(--puck-accent)] hover:text-[#f6f1e8]"
+                    }`}
+                  >
+                    <VolumeIcon className="h-3.5 w-3.5" />
+                  </button>
+                )}
 
                 {canJump && onJump && (
                   <button
@@ -931,6 +1148,79 @@ export function FloatingVinylPuck({
             </span>
           )}
         </button>
+
+        {showVolumePopover && (
+          <div
+            ref={volumePopoverRef}
+            data-testid="floating-puck-volume-popover"
+            data-placement={isBottom ? "top" : "bottom"}
+            style={{ left: popoverAnchorLeft != null ? `${popoverAnchorLeft}px` : "50%" }}
+            onPointerEnter={(e) => {
+              if (e.pointerType !== "mouse") return;
+              clearHoverCloseTimer();
+            }}
+            onPointerLeave={(e) => {
+              if (e.pointerType !== "mouse") return;
+              scheduleHoverClose();
+            }}
+            className={`absolute z-20 -translate-x-1/2 ${isBottom ? "bottom-full pb-2" : "top-full pt-2"}`}
+          >
+            <div className="flex flex-col items-center gap-2 rounded-[18px] bg-[#191512] px-2.5 py-2.5 shadow-[0_12px_28px_rgba(0,0,0,0.75)] ring-1 ring-[rgba(246,241,232,0.18)]">
+              <span
+                data-testid="floating-puck-volume-pct"
+                className="font-mono text-[9.5px] leading-none text-[rgba(246,241,232,0.78)] tabular-nums"
+              >
+                {volumePct}%
+              </span>
+              <div className="relative flex h-[88px] w-6 touch-none items-center justify-center">
+                <div className="pointer-events-none relative h-full w-[4px] overflow-hidden rounded-full bg-[rgba(246,241,232,0.14)]">
+                  <div
+                    className="absolute bottom-0 left-0 right-0 rounded-full"
+                    style={{
+                      height: `${volumePct}%`,
+                      backgroundColor: "var(--puck-accent)",
+                    }}
+                  />
+                </div>
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-1/2 h-3 w-3 -translate-x-1/2 translate-y-1/2 rounded-full bg-[#f6f1e8] shadow-[0_2px_6px_rgba(0,0,0,0.65)] ring-2 ring-[var(--puck-accent)]"
+                  style={{ bottom: `${volumePct}%` }}
+                />
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={volumePct}
+                  aria-label="Preview volume"
+                  aria-valuetext={isEffectivelyMuted ? "Muted" : `${volumePct}%`}
+                  data-testid="floating-puck-volume-slider"
+                  onChange={(e) => {
+                    const next = clamp(Number(e.target.value) / 100, 0, 1);
+                    preview.setVolume?.(next);
+                  }}
+                  className="absolute h-6 w-[88px] -rotate-90 cursor-pointer opacity-0 touch-none"
+                />
+              </div>
+              <button
+                type="button"
+                data-testid="floating-puck-popover-mute-btn"
+                aria-label={muteToggleLabel}
+                aria-pressed={isEffectivelyMuted}
+                title={muteToggleLabel}
+                onClick={() => preview.toggleMute?.()}
+                className={`inline-flex h-6 w-6 items-center justify-center rounded-full border transition active:scale-[0.93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] ${
+                  isEffectivelyMuted
+                    ? "border-[rgba(246,241,232,0.12)] text-[rgba(246,241,232,0.45)] hover:border-[var(--puck-accent)] hover:text-[#f6f1e8]"
+                    : "border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.82)] hover:border-[var(--puck-accent)] hover:text-[#f6f1e8]"
+                }`}
+              >
+                <VolumeIcon className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {showDismiss && (
           <button

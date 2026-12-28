@@ -11,10 +11,15 @@ import * as liquidSim from "../lib/liquidSim";
 import {
   AUTO_ADVANCE_GAP_MS,
   buildAlbumPreviewQueue,
+  detectAudioVolumeSupport,
   formatPreviewTime,
   isExtendedPreviewUrl,
+  PREVIEW_VOLUME_STORAGE_KEY,
+  readSavedPreviewVolume,
   type TrackPreviewState,
   useTrackPreviewAudio,
+  volumeToGain,
+  writeSavedPreviewVolume,
 } from "../lib/useTrackPreviewAudio";
 import { partitionTracksByDisc, type VinylDiscSpec } from "../lib/vinylPressing";
 import type { TrackItem } from "../types";
@@ -24,6 +29,7 @@ class FakeAudio {
   src = "";
   preload = "";
   paused = true;
+  muted = false;
   currentTime = 0;
   duration = 30;
   volume = 1;
@@ -2087,6 +2093,319 @@ describe("TrackPreview", () => {
     } finally {
       Object.defineProperty(window, "innerWidth", { value: origInnerW, configurable: true });
       Object.defineProperty(window, "innerHeight", { value: origInnerH, configurable: true });
+      if (origPointerEvent === undefined) {
+        delete (window as { PointerEvent?: typeof PointerEvent }).PointerEvent;
+      } else {
+        Object.defineProperty(window, "PointerEvent", { value: origPointerEvent, configurable: true });
+      }
+    }
+  });
+
+  it("reads, clamps, persists, and falls back preview volume settings cleanly", () => {
+    window.localStorage.clear();
+    expect(readSavedPreviewVolume()).toEqual({ volume: 1, muted: false });
+    expect(volumeToGain(0)).toBe(0);
+    expect(volumeToGain(1)).toBe(1);
+    expect(volumeToGain(0.5)).toBeCloseTo(Math.pow(0.5, 1.6), 6);
+
+    writeSavedPreviewVolume({ volume: 0.42, muted: true });
+    expect(JSON.parse(window.localStorage.getItem(PREVIEW_VOLUME_STORAGE_KEY) ?? "{}")).toEqual({
+      volume: 0.42,
+      muted: true,
+    });
+    expect(readSavedPreviewVolume()).toEqual({ volume: 0.42, muted: true });
+
+    window.localStorage.setItem(PREVIEW_VOLUME_STORAGE_KEY, JSON.stringify({ volume: 2.5, muted: false }));
+    expect(readSavedPreviewVolume()).toEqual({ volume: 1, muted: false });
+
+    window.localStorage.setItem(PREVIEW_VOLUME_STORAGE_KEY, JSON.stringify({ volume: -0.3, muted: "bad" }));
+    expect(readSavedPreviewVolume()).toEqual({ volume: 0, muted: false });
+
+    window.localStorage.setItem(PREVIEW_VOLUME_STORAGE_KEY, "{not-valid-json");
+    expect(readSavedPreviewVolume()).toEqual({ volume: 1, muted: false });
+
+    const origUA = navigator.userAgent;
+    const origPlatform = navigator.platform;
+    const origTouch = navigator.maxTouchPoints;
+    try {
+      Object.defineProperty(navigator, "userAgent", { value: "iPhone OS 18", configurable: true });
+      expect(detectAudioVolumeSupport()).toBe(false);
+      Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 Macintosh", configurable: true });
+      Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+      Object.defineProperty(navigator, "maxTouchPoints", { value: 5, configurable: true });
+      expect(detectAudioVolumeSupport()).toBe(false);
+    } finally {
+      Object.defineProperty(navigator, "userAgent", { value: origUA, configurable: true });
+      Object.defineProperty(navigator, "platform", { value: origPlatform, configurable: true });
+      Object.defineProperty(navigator, "maxTouchPoints", { value: origTouch, configurable: true });
+    }
+  });
+
+  it("decouples fade envelope from master gain, handles mute/unmute, and restores saved volume on mount", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    const raf = new FakeRafController();
+    raf.install();
+    const user = userEvent.setup();
+
+    writeSavedPreviewVolume({ volume: 0.5, muted: false });
+    const halfGain = volumeToGain(0.5);
+
+    function VolumeHarness() {
+      const preview = useTrackPreviewAudio(91, false, {
+        autoAdvanceGapMs: 0,
+        onTrackEnded: (endedKey) =>
+          endedKey === "k1"
+            ? { key: "k2", url: SAMPLE_TRACKS[1].preview_url!, title: SAMPLE_TRACKS[1].title }
+            : null,
+      });
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={() => preview.toggleTrack("k1", SAMPLE_TRACKS[0].preview_url!, "Track 1")}
+          >
+            Play K1
+          </button>
+          <button type="button" onClick={() => preview.setVolume?.(0.4)}>
+            Set 40
+          </button>
+          <button type="button" onClick={() => preview.setVolume?.(0)}>
+            Set 0
+          </button>
+          <button type="button" onClick={() => preview.setVolume?.(0.5)}>
+            Set 50
+          </button>
+          <button type="button" onClick={() => preview.toggleMute?.()}>
+            Toggle Mute
+          </button>
+          <span data-testid="vol">{preview.volume}</span>
+          <span data-testid="muted">{String(preview.muted)}</span>
+        </div>
+      );
+    }
+
+    render(<VolumeHarness />);
+    expect(screen.getByTestId("vol")).toHaveTextContent("0.5");
+    expect(screen.getByTestId("muted")).toHaveTextContent("false");
+
+    // Initial fade-in caps at volumeToGain(0.5)
+    await user.click(screen.getByRole("button", { name: "Play K1" }));
+    const audio = FakeAudio.instances[0];
+    expect(audio.muted).toBe(false);
+    expect(audio.volume).toBe(0);
+    act(() => raf.advance(500, 100));
+    expect(audio.volume).toBeCloseTo(halfGain, 3);
+
+    // Tail fade scales by master gain instead of jumping toward 1.0
+    act(() => {
+      audio.currentTime = 29.4;
+      audio.emit("timeupdate");
+    });
+    expect(audio.volume).toBeCloseTo(0.5 * halfGain, 2);
+
+    // Auto-advance fades in capped at volumeToGain(0.5)
+    act(() => {
+      audio.emit("ended");
+    });
+    await waitFor(() => expect(audio.src).toContain("/a2.m4a"));
+    act(() => raf.advance(500, 100));
+    expect(audio.volume).toBeCloseTo(halfGain, 3);
+
+    // Mute sets audio.muted=true and volume=0; unmute restores prior non-zero volume
+    await user.click(screen.getByRole("button", { name: "Toggle Mute" }));
+    expect(audio.muted).toBe(true);
+    expect(audio.volume).toBe(0);
+    expect(readSavedPreviewVolume()).toEqual({ volume: 0.5, muted: true });
+
+    // Setting positive volume while muted auto-unmutes and updates audio live
+    await user.click(screen.getByRole("button", { name: "Set 40" }));
+    expect(audio.muted).toBe(false);
+    expect(audio.volume).toBeCloseTo(volumeToGain(0.4), 3);
+    expect(readSavedPreviewVolume()).toEqual({ volume: 0.4, muted: false });
+
+    // Setting volume to 0 and toggling mute restores last non-zero volume (0.4)
+    await user.click(screen.getByRole("button", { name: "Set 0" }));
+    expect(audio.volume).toBe(0);
+    await user.click(screen.getByRole("button", { name: "Toggle Mute" }));
+    expect(screen.getByTestId("vol")).toHaveTextContent("0.4");
+    expect(audio.volume).toBeCloseTo(volumeToGain(0.4), 3);
+
+    // Live setVolume during active pause/resume keeps fade envelope capped at new master gain
+    await user.click(screen.getByRole("button", { name: "Set 50" }));
+    expect(audio.volume).toBeCloseTo(halfGain, 3);
+    await user.click(screen.getByRole("button", { name: "Play K1" }));
+    const audio2 = FakeAudio.instances[1];
+    act(() => raf.advance(500, 100));
+    expect(audio2.volume).toBeCloseTo(halfGain, 3);
+  });
+
+  it("supports mouse, touch, wheel, M shortcut, corner placement, and iOS mute-only volume UI on FloatingVinylPuck", async () => {
+    const origPointerEvent = window.PointerEvent;
+    class TestPointerEvent extends MouseEvent {
+      pointerId: number;
+      pointerType: string;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerId = init.pointerId ?? 1;
+        this.pointerType = init.pointerType ?? "mouse";
+      }
+    }
+    vi.stubGlobal("PointerEvent", TestPointerEvent);
+
+    const disc: VinylDiscSpec = {
+      label: "Amber Translucent",
+      base: "#b5742c",
+      secondary: "#543414",
+      labelColor: "#15120f",
+      finish: "translucent",
+    };
+    const meta = {
+      releaseId: 950,
+      releaseTitle: "Volume UI LP",
+      discIdx: 0,
+      discCount: 1,
+      disc,
+      face: "front" as const,
+      sideLabel: "Side A",
+      position: "A1",
+      title: "Level Check",
+      coverSrc: null,
+      accentColor: "#d6a054",
+    };
+    const setVolume = vi.fn();
+    const toggleMute = vi.fn();
+    const makePreview = (overrides: Partial<TrackPreviewState> = {}): TrackPreviewState => ({
+      playingKey: "950:Side A:Level Check:0",
+      playingTitle: "Level Check",
+      isPlaying: true,
+      isLoading: false,
+      progress: 0.3,
+      currentTime: 9,
+      duration: 30,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent: vi.fn(),
+      stop: vi.fn(),
+      volume: 0.6,
+      muted: false,
+      volumeSupported: true,
+      setVolume,
+      toggleMute,
+      ...overrides,
+    });
+
+    try {
+      const { rerender } = render(
+        <div>
+          <input data-testid="search-input" type="text" />
+          <FloatingVinylPuck
+            open
+            corner="bottom-right"
+            meta={meta}
+            preview={makePreview()}
+            onDismiss={vi.fn()}
+          />
+        </div>,
+      );
+
+      // Expand puck
+      fireEvent.click(screen.getByTestId("floating-puck-toggle-btn"));
+      const volumeBtn = screen.getByTestId("floating-puck-volume-btn");
+
+      // Mouse hover opens popover upward on bottom-right corner
+      fireEvent.pointerEnter(volumeBtn, { pointerType: "mouse" });
+      const popover = screen.getByTestId("floating-puck-volume-popover");
+      expect(popover).toHaveAttribute("data-placement", "top");
+      expect(screen.getByTestId("floating-puck-volume-pct")).toHaveTextContent("60%");
+
+      // Slider change invokes setVolume
+      fireEvent.change(screen.getByTestId("floating-puck-volume-slider"), {
+        target: { value: "35" },
+      });
+      expect(setVolume).toHaveBeenCalledWith(0.35);
+
+      // Wheel nudges volume by ±0.05
+      fireEvent.wheel(volumeBtn, { deltaY: -100 });
+      expect(setVolume).toHaveBeenLastCalledWith(0.65);
+      fireEvent.wheel(popover, { deltaY: 100 });
+      expect(setVolume).toHaveBeenLastCalledWith(0.55);
+
+      // Mouse click toggles mute immediately
+      fireEvent.pointerDown(volumeBtn, { pointerType: "mouse" });
+      fireEvent.click(volumeBtn, { detail: 1 });
+      expect(toggleMute).toHaveBeenCalledTimes(1);
+
+      // Global M shortcut toggles mute, ignored inside <input>
+      const input = screen.getByTestId("search-input");
+      fireEvent.keyDown(input, { key: "m" });
+      expect(toggleMute).toHaveBeenCalledTimes(1);
+      fireEvent.keyDown(window, { key: "M" });
+      expect(toggleMute).toHaveBeenCalledTimes(2);
+
+      // Top corner flips popover downward
+      rerender(
+        <div>
+          <input data-testid="search-input" type="text" />
+          <FloatingVinylPuck
+            open
+            corner="top-right"
+            meta={meta}
+            preview={makePreview()}
+            onDismiss={vi.fn()}
+          />
+        </div>,
+      );
+      expect(screen.getByTestId("floating-puck-volume-popover")).toHaveAttribute(
+        "data-placement",
+        "bottom",
+      );
+
+      // Close popover via outside pointerdown
+      fireEvent.pointerDown(document.body);
+      expect(screen.queryByTestId("floating-puck-volume-popover")).not.toBeInTheDocument();
+
+      // Touch model: first tap opens popover without muting; second tap & popover mute button call toggleMute
+      toggleMute.mockClear();
+      fireEvent.pointerDown(volumeBtn, { pointerType: "touch" });
+      fireEvent.click(volumeBtn, { detail: 1 });
+      expect(toggleMute).not.toHaveBeenCalled();
+      expect(screen.getByTestId("floating-puck-volume-popover")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId("floating-puck-popover-mute-btn"));
+      expect(toggleMute).toHaveBeenCalledTimes(1);
+
+      fireEvent.pointerDown(volumeBtn, { pointerType: "touch" });
+      fireEvent.click(volumeBtn, { detail: 1 });
+      expect(toggleMute).toHaveBeenCalledTimes(2);
+
+      // Collapsing puck closes popover
+      fireEvent.click(screen.getByTestId("floating-puck-toggle-btn"));
+      expect(screen.queryByTestId("floating-puck-volume-popover")).not.toBeInTheDocument();
+
+      // iOS / read-only volume: click toggles mute immediately and never renders popover
+      fireEvent.click(screen.getByTestId("floating-puck-toggle-btn"));
+      rerender(
+        <div>
+          <input data-testid="search-input" type="text" />
+          <FloatingVinylPuck
+            open
+            corner="bottom-right"
+            meta={meta}
+            preview={makePreview({ volumeSupported: false })}
+            onDismiss={vi.fn()}
+          />
+        </div>,
+      );
+      toggleMute.mockClear();
+      const iosBtn = screen.getByTestId("floating-puck-volume-btn");
+      expect(iosBtn).toHaveAttribute("aria-label", "Mute preview");
+      fireEvent.pointerEnter(iosBtn, { pointerType: "mouse" });
+      expect(screen.queryByTestId("floating-puck-volume-popover")).not.toBeInTheDocument();
+      fireEvent.pointerDown(iosBtn, { pointerType: "touch" });
+      fireEvent.click(iosBtn, { detail: 1 });
+      expect(toggleMute).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId("floating-puck-volume-popover")).not.toBeInTheDocument();
+    } finally {
       if (origPointerEvent === undefined) {
         delete (window as { PointerEvent?: typeof PointerEvent }).PointerEvent;
       } else {

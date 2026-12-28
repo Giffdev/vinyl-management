@@ -29,6 +29,11 @@ export interface TrackPreviewState {
   stop: () => void;
   subscribeTime?: (listener: () => void) => () => void;
   getTimeSnapshot?: () => PreviewTimeSnapshot;
+  volume?: number;
+  muted?: boolean;
+  volumeSupported?: boolean;
+  setVolume?: (volume: number) => void;
+  toggleMute?: () => void;
 }
 
 export function usePreviewPlaybackTime(
@@ -87,8 +92,14 @@ export interface NowPlayingMeta {
 
 export const AUTO_ADVANCE_GAP_MS = 500;
 export const PLAYBACK_STORAGE_KEY = "vinyl_preview_playback_v1";
+export const PREVIEW_VOLUME_STORAGE_KEY = "vinyl_preview_volume_v1";
 const PLAYBACK_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const PERSIST_THROTTLE_MS = 750;
+
+export interface PreviewVolumeSnapshot {
+  volume: number;
+  muted: boolean;
+}
 
 export interface PreviewQueueItem {
   key: string;
@@ -305,11 +316,92 @@ function clampVolume(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
+export function volumeToGain(volume: number): number {
+  return Math.pow(clampVolume(volume), 1.6);
+}
+
+export function readSavedPreviewVolume(): PreviewVolumeSnapshot {
+  const fallback: PreviewVolumeSnapshot = { volume: 1, muted: false };
+  if (typeof window === "undefined") return fallback;
+  let raw: string | null = null;
+  try {
+    raw = window.localStorage.getItem(PREVIEW_VOLUME_STORAGE_KEY);
+  } catch {
+    return fallback;
+  }
+  if (!raw) return fallback;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return fallback;
+    }
+    const obj = parsed as Record<string, unknown>;
+    const volume =
+      typeof obj.volume === "number" && Number.isFinite(obj.volume)
+        ? clampVolume(obj.volume)
+        : 1;
+    const muted = typeof obj.muted === "boolean" ? obj.muted : false;
+    return { volume, muted };
+  } catch {
+    return fallback;
+  }
+}
+
+export function writeSavedPreviewVolume(snapshot: PreviewVolumeSnapshot): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      PREVIEW_VOLUME_STORAGE_KEY,
+      JSON.stringify({
+        volume: clampVolume(snapshot.volume),
+        muted: Boolean(snapshot.muted),
+      }),
+    );
+  } catch {
+    // Ignore storage quota or access errors
+  }
+}
+
+export function detectAudioVolumeSupport(): boolean {
+  if (typeof window === "undefined" || typeof Audio === "undefined") return true;
+  if (typeof navigator !== "undefined") {
+    const ua = navigator.userAgent || "";
+    const platform = navigator.platform || "";
+    const maxTouchPoints =
+      typeof navigator.maxTouchPoints === "number" ? navigator.maxTouchPoints : 0;
+    if (/iPad|iPhone|iPod/.test(ua) || (platform === "MacIntel" && maxTouchPoints > 1)) {
+      return false;
+    }
+  }
+  try {
+    // Prefer document.createElement("audio") to avoid triggering test Audio mocks on mount.
+    const testAudio =
+      typeof document !== "undefined" && typeof document.createElement === "function"
+        ? document.createElement("audio")
+        : new Audio();
+    testAudio.volume = 0.5;
+    if (typeof testAudio.volume !== "number" || Math.abs(testAudio.volume - 0.5) > 0.05) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 function setSafeVolume(audio: HTMLAudioElement, value: number): void {
   try {
     audio.volume = clampVolume(value);
   } catch {
     // Ignore engines where HTMLMediaElement.volume is read-only (e.g., iOS Safari)
+  }
+}
+
+function setSafeMuted(audio: HTMLAudioElement, muted: boolean): void {
+  try {
+    audio.muted = muted;
+  } catch {
+    // Ignore engines where muted assignment fails
   }
 }
 
@@ -345,25 +437,36 @@ function animateAudioVolume(
   from: number,
   to: number,
   durationMs: number,
-  options: { easeOut?: boolean; onDone?: () => void } = {},
+  options: {
+    easeOut?: boolean;
+    onDone?: () => void;
+    getScale?: () => number;
+    onEnvelope?: (env: number) => void;
+  } = {},
 ): () => void {
-  const rawStartVol = clampVolume(from);
-  const targetVol = clampVolume(to);
-  const isFadeIn = targetVol > rawStartVol;
-  const startVol =
-    isDocumentHidden() && isFadeIn && rawStartVol < BG_INITIAL_FADE_IN_VOLUME
-      ? Math.min(targetVol, BG_INITIAL_FADE_IN_VOLUME)
-      : rawStartVol;
+  const rawStartEnv = clampVolume(from);
+  const targetEnv = clampVolume(to);
+  const isFadeIn = targetEnv > rawStartEnv;
+  const startEnv =
+    isDocumentHidden() && isFadeIn && rawStartEnv < BG_INITIAL_FADE_IN_VOLUME
+      ? Math.min(targetEnv, BG_INITIAL_FADE_IN_VOLUME)
+      : rawStartEnv;
+  const applyEnv = (env: number) => {
+    const clampedEnv = clampVolume(env);
+    options.onEnvelope?.(clampedEnv);
+    const scale = options.getScale ? options.getScale() : 1;
+    setSafeVolume(audio, clampedEnv * scale);
+  };
   const hasRaf = typeof requestAnimationFrame !== "undefined";
   const hasWindow = typeof window !== "undefined";
   let cancelled = false;
 
   if (
     durationMs <= 0 ||
-    Math.abs(targetVol - startVol) < 0.001 ||
+    Math.abs(targetEnv - startEnv) < 0.001 ||
     (!hasRaf && !hasWindow)
   ) {
-    setSafeVolume(audio, targetVol);
+    applyEnv(targetEnv);
     options.onDone?.();
     return () => {
       cancelled = true;
@@ -436,7 +539,7 @@ function animateAudioVolume(
     if (cancelled || finished) return;
     finished = true;
     cleanupListeners();
-    setSafeVolume(audio, targetVol);
+    applyEnv(targetEnv);
     options.onDone?.();
   };
 
@@ -469,11 +572,11 @@ function animateAudioVolume(
     const elapsed = Math.max(0, nowMs() - startTime);
     const rawT = Math.min(1, elapsed / durationMs);
     const eased = options.easeOut ? 1 - (1 - rawT) * (1 - rawT) : rawT;
-    let nextVol = startVol + (targetVol - startVol) * eased;
-    if (isDocumentHidden() && isFadeIn && nextVol < BG_INITIAL_FADE_IN_VOLUME) {
-      nextVol = Math.min(targetVol, BG_INITIAL_FADE_IN_VOLUME);
+    let nextEnv = startEnv + (targetEnv - startEnv) * eased;
+    if (isDocumentHidden() && isFadeIn && nextEnv < BG_INITIAL_FADE_IN_VOLUME) {
+      nextEnv = Math.min(targetEnv, BG_INITIAL_FADE_IN_VOLUME);
     }
-    setSafeVolume(audio, nextVol);
+    applyEnv(nextEnv);
     if (rawT < 1) {
       scheduleNext();
     } else {
@@ -481,7 +584,7 @@ function animateAudioVolume(
     }
   };
 
-  setSafeVolume(audio, startVol);
+  applyEnv(startEnv);
   if (canAttachDocEvents) {
     document.addEventListener("visibilitychange", onVisibilityChange);
     visibilityAttached = true;
@@ -680,6 +783,76 @@ export function useTrackPreviewAudio(
   const [isLoading, setIsLoading] = useState(false);
   const [errorKey, setErrorKey] = useState<string | null>(null);
 
+  const initialVolumeRef = useRef<PreviewVolumeSnapshot | null>(null);
+  if (initialVolumeRef.current === null) {
+    initialVolumeRef.current = readSavedPreviewVolume();
+  }
+  const initialVolumeSupportedRef = useRef<boolean | null>(null);
+  if (initialVolumeSupportedRef.current === null) {
+    initialVolumeSupportedRef.current = detectAudioVolumeSupport();
+  }
+  const [volume, setVolumeState] = useState<number>(initialVolumeRef.current.volume);
+  const [muted, setMutedState] = useState<boolean>(initialVolumeRef.current.muted);
+  const volumeSupported = initialVolumeSupportedRef.current;
+
+  const userVolumeRef = useRef<number>(initialVolumeRef.current.volume);
+  const mutedRef = useRef<boolean>(initialVolumeRef.current.muted);
+  const volumeSupportedRef = useRef<boolean>(volumeSupported);
+  const lastNonZeroVolumeRef = useRef<number>(
+    initialVolumeRef.current.volume > 0 ? initialVolumeRef.current.volume : 1,
+  );
+  const fadeEnvelopeRef = useRef<number>(1);
+  const getEffectiveGain = useCallback(
+    () => (mutedRef.current ? 0 : volumeToGain(userVolumeRef.current)),
+    [],
+  );
+
+  const setVolume = useCallback(
+    (next: number) => {
+      const clamped = clampVolume(next);
+      userVolumeRef.current = clamped;
+      setVolumeState(clamped);
+      if (clamped > 0) {
+        lastNonZeroVolumeRef.current = clamped;
+        if (mutedRef.current) {
+          mutedRef.current = false;
+          setMutedState(false);
+        }
+      }
+      if (audioRef.current) {
+        setSafeMuted(audioRef.current, mutedRef.current);
+        setSafeVolume(audioRef.current, fadeEnvelopeRef.current * getEffectiveGain());
+      }
+      writeSavedPreviewVolume({ volume: clamped, muted: mutedRef.current });
+    },
+    [getEffectiveGain],
+  );
+
+  const toggleMute = useCallback(() => {
+    const currentlyMuted =
+      mutedRef.current || (volumeSupportedRef.current && userVolumeRef.current === 0);
+    if (currentlyMuted) {
+      mutedRef.current = false;
+      setMutedState(false);
+      if (volumeSupportedRef.current && userVolumeRef.current === 0) {
+        const restored = lastNonZeroVolumeRef.current > 0 ? lastNonZeroVolumeRef.current : 1;
+        userVolumeRef.current = restored;
+        setVolumeState(restored);
+      }
+    } else {
+      if (userVolumeRef.current > 0) {
+        lastNonZeroVolumeRef.current = userVolumeRef.current;
+      }
+      mutedRef.current = true;
+      setMutedState(true);
+    }
+    if (audioRef.current) {
+      setSafeMuted(audioRef.current, mutedRef.current);
+      setSafeVolume(audioRef.current, fadeEnvelopeRef.current * getEffectiveGain());
+    }
+    writeSavedPreviewVolume({ volume: userVolumeRef.current, muted: mutedRef.current });
+  }, [getEffectiveGain]);
+
   const initialDuration = validInitial?.duration ?? 30;
   const initialCurrentTime = validInitial?.currentTime ?? 0;
   const timeSnapshotRef = useRef<PreviewTimeSnapshot>({
@@ -783,7 +956,9 @@ export function useTrackPreviewAudio(
         cancelActiveFade();
         setErrorKey(null);
         setIsLoading(true);
-        setSafeVolume(audio, isDocumentHidden() ? BG_INITIAL_FADE_IN_VOLUME : 0);
+        fadeEnvelopeRef.current = isDocumentHidden() ? BG_INITIAL_FADE_IN_VOLUME : 0;
+        setSafeMuted(audio, mutedRef.current);
+        setSafeVolume(audio, fadeEnvelopeRef.current * getEffectiveGain());
         const p = audio.play();
         if (p && typeof p.catch === "function") {
           p.catch(() => {
@@ -826,7 +1001,7 @@ export function useTrackPreviewAudio(
       window.addEventListener("keydown", onKeyDown, { capture: true });
       emitPersistTick(audio);
     },
-    [cancelActiveFade, cancelAutoAdvance, disarmGestureResume, emitPersistTick],
+    [cancelActiveFade, cancelAutoAdvance, disarmGestureResume, emitPersistTick, getEffectiveGain],
   );
 
   const applyPendingSeek = useCallback((audio: HTMLAudioElement) => {
@@ -882,6 +1057,7 @@ export function useTrackPreviewAudio(
       activeUrlRef.current = null;
       activeTitleRef.current = null;
       activeDurationRef.current = 30;
+      fadeEnvelopeRef.current = 1;
       lastPersistMsRef.current = -Infinity;
       setPlayingKey(null);
       setPlayingTitle(null);
@@ -897,6 +1073,7 @@ export function useTrackPreviewAudio(
     if (typeof Audio === "undefined") return null;
     const audio = new Audio();
     audio.preload = "none";
+    setSafeMuted(audio, mutedRef.current);
 
     audio.addEventListener("loadstart", () => {
       if (audioRef.current !== audio) return;
@@ -923,9 +1100,13 @@ export function useTrackPreviewAudio(
 
       cancelActiveFade();
       const token = ++fadeTokenRef.current;
-      const startVol = getSafeVolume(audio);
-      cancelActiveFadeRef.current = animateAudioVolume(audio, startVol, 1, FADE_IN_MS, {
+      const startEnv = fadeEnvelopeRef.current;
+      cancelActiveFadeRef.current = animateAudioVolume(audio, startEnv, 1, FADE_IN_MS, {
         easeOut: true,
+        getScale: getEffectiveGain,
+        onEnvelope: (env) => {
+          fadeEnvelopeRef.current = env;
+        },
         onDone: () => {
           if (fadeTokenRef.current === token) {
             cancelActiveFadeRef.current = null;
@@ -1016,7 +1197,9 @@ export function useTrackPreviewAudio(
         const remaining = dur - ct;
         if (remaining >= 0 && remaining <= END_TAIL_FADE_SECONDS) {
           cancelActiveFade();
-          setSafeVolume(audio, remaining / END_TAIL_FADE_SECONDS);
+          const env = clampVolume(remaining / END_TAIL_FADE_SECONDS);
+          fadeEnvelopeRef.current = env;
+          setSafeVolume(audio, env * getEffectiveGain());
         }
       }
     });
@@ -1062,7 +1245,9 @@ export function useTrackPreviewAudio(
       setIsPlaying(false);
       onAutoAdvanceStartRef.current?.(next.key);
       const hidden = isDocumentHidden();
-      setSafeVolume(audio, hidden ? BG_INITIAL_FADE_IN_VOLUME : 0);
+      fadeEnvelopeRef.current = hidden ? BG_INITIAL_FADE_IN_VOLUME : 0;
+      setSafeMuted(audio, mutedRef.current);
+      setSafeVolume(audio, fadeEnvelopeRef.current * getEffectiveGain());
       audio.src = cleanNextUrl;
       emitPersistTick(audio);
 
@@ -1106,6 +1291,7 @@ export function useTrackPreviewAudio(
       activeUrlRef.current = null;
       activeTitleRef.current = null;
       activeDurationRef.current = 30;
+      fadeEnvelopeRef.current = 1;
       lastPersistMsRef.current = -Infinity;
       setIsPlaying(false);
       setIsLoading(false);
@@ -1123,6 +1309,7 @@ export function useTrackPreviewAudio(
     cancelActiveFade,
     disarmGestureResume,
     emitPersistTick,
+    getEffectiveGain,
     selfStop,
     updateTimeSnapshot,
   ]);
@@ -1155,14 +1342,18 @@ export function useTrackPreviewAudio(
           isFadingOutRef.current = true;
           emitPersistTick(audio);
           const token = ++fadeTokenRef.current;
-          const startVol = getSafeVolume(audio);
+          const startEnv = fadeEnvelopeRef.current;
           cancelActiveFadeRef.current = animateAudioVolume(
             audio,
-            startVol,
+            startEnv,
             0,
             FADE_OUT_PAUSE_MS,
             {
               easeOut: false,
+              getScale: getEffectiveGain,
+              onEnvelope: (env) => {
+                fadeEnvelopeRef.current = env;
+              },
               onDone: () => {
                 if (fadeTokenRef.current !== token || audioRef.current !== audio) return;
                 isFadingOutRef.current = false;
@@ -1186,9 +1377,13 @@ export function useTrackPreviewAudio(
           setErrorKey(null);
           emitPersistTick(audio);
           const token = ++fadeTokenRef.current;
-          const startVol = getSafeVolume(audio);
-          cancelActiveFadeRef.current = animateAudioVolume(audio, startVol, 1, FADE_RESUME_MS, {
+          const startEnv = fadeEnvelopeRef.current;
+          cancelActiveFadeRef.current = animateAudioVolume(audio, startEnv, 1, FADE_RESUME_MS, {
             easeOut: true,
+            getScale: getEffectiveGain,
+            onEnvelope: (env) => {
+              fadeEnvelopeRef.current = env;
+            },
             onDone: () => {
               if (fadeTokenRef.current === token) {
                 cancelActiveFadeRef.current = null;
@@ -1202,6 +1397,8 @@ export function useTrackPreviewAudio(
         cancelActiveFade();
         setErrorKey(null);
         setIsLoading(true);
+        fadeEnvelopeRef.current = 0;
+        setSafeMuted(audio, mutedRef.current);
         setSafeVolume(audio, 0);
         const p = audio.play();
         if (p && typeof p.catch === "function") {
@@ -1256,6 +1453,8 @@ export function useTrackPreviewAudio(
       setErrorKey(null);
       setIsLoading(true);
       setIsPlaying(false);
+      fadeEnvelopeRef.current = 0;
+      setSafeMuted(audio, mutedRef.current);
       setSafeVolume(audio, 0);
       audio.src = cleanUrl;
       emitPersistTick(audio);
@@ -1287,6 +1486,7 @@ export function useTrackPreviewAudio(
       createAudio,
       disarmGestureResume,
       emitPersistTick,
+      getEffectiveGain,
       selfStop,
       updateTimeSnapshot,
     ],
@@ -1331,7 +1531,9 @@ export function useTrackPreviewAudio(
     }
 
     setIsLoading(true);
-    setSafeVolume(audio, isDocumentHidden() ? BG_INITIAL_FADE_IN_VOLUME : 0);
+    fadeEnvelopeRef.current = isDocumentHidden() ? BG_INITIAL_FADE_IN_VOLUME : 0;
+    setSafeMuted(audio, mutedRef.current);
+    setSafeVolume(audio, fadeEnvelopeRef.current * getEffectiveGain());
     const p = audio.play();
     if (p && typeof p.catch === "function") {
       p.catch(() => {
@@ -1341,7 +1543,7 @@ export function useTrackPreviewAudio(
         armGestureResume(audio, validInitial.key);
       });
     }
-  }, [armGestureResume, createAudio, selfStop, validInitial]);
+  }, [armGestureResume, createAudio, getEffectiveGain, selfStop, validInitial]);
 
   // Flush playback snapshot immediately before reload/navigation
   useEffect(() => {
@@ -1415,6 +1617,11 @@ export function useTrackPreviewAudio(
       stop,
       subscribeTime,
       getTimeSnapshot,
+      volume,
+      muted,
+      volumeSupported,
+      setVolume,
+      toggleMute,
     };
   }, [
     playingKey,
@@ -1427,6 +1634,11 @@ export function useTrackPreviewAudio(
     stop,
     subscribeTime,
     getTimeSnapshot,
+    volume,
+    muted,
+    volumeSupported,
+    setVolume,
+    toggleMute,
   ]);
 }
 
