@@ -242,6 +242,11 @@ export const api = {
 
   getStats: (limit = 10) => request<PortfolioStats>(`/api/stats?limit=${limit}`),
   getCoverPalettes: () => request<CoverPalettesResponse>("/api/stats/palettes"),
+  warmCoverPalettes: () =>
+    request<{ total: number; cached: number; newly_extracted: number; failed: number }>(
+      "/api/stats/palettes/warm",
+      { method: "POST" },
+    ),
 
   getInbox: () => request<InboxItem[]>("/api/purchases/inbox"),
   getRetailers: () => request<string[]>("/api/purchases/retailers"),

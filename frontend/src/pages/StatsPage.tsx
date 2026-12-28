@@ -189,17 +189,27 @@ export const StatsPage = memo(function StatsPage({
     if (currentSubTab !== "dna" || items.length === 0 || paletteLoadedRef.current) return;
     paletteLoadedRef.current = true;
     setPaletteStatus("loading");
-    api
-      .getCoverPalettes()
-      .then((res) => {
+    const loadPalettes = async () => {
+      try {
+        const res = await api.getCoverPalettes();
         if (!mountedRef.current) return;
-        setPalettes(res.palettes ?? {});
+        const loaded = res.palettes ?? {};
+        setPalettes(loaded);
         setPaletteStatus("ready");
-      })
-      .catch(() => {
-        if (!mountedRef.current) return;
-        setPaletteStatus("error");
-      });
+        // Colors are only read from locally cached covers; fetch the rest once.
+        const missing = items.some(
+          (item) => (item.cover_image || item.thumb) && !loaded[String(item.release_id)],
+        );
+        if (!missing) return;
+        const warmed = await api.warmCoverPalettes();
+        if (!mountedRef.current || warmed.newly_extracted === 0) return;
+        const refreshed = await api.getCoverPalettes();
+        if (mountedRef.current) setPalettes(refreshed.palettes ?? {});
+      } catch {
+        if (mountedRef.current) setPaletteStatus((cur) => (cur === "loading" ? "error" : cur));
+      }
+    };
+    void loadPalettes();
   }, [currentSubTab, items.length]);
 
   const handleOpenLabRelease = useCallback(

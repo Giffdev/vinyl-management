@@ -209,6 +209,7 @@ async def warm_stats_palettes(request: Request) -> dict[str, int]:
 
     if newly_extracted > 0:
         _save_true_palettes_cache(path, cache)
+        request.app.state.showcase_exporter.schedule_export()
 
     total = cached_count + newly_extracted + failed
     return {
