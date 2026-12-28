@@ -38,14 +38,14 @@ export function DiscogsArtworkPicker({
         aria-expanded={open}
         disabled={disabled || loading}
         onClick={toggle}
-        className="text-xs underline underline-offset-4 disabled:opacity-50"
+        className="text-xs text-accent underline underline-offset-4 transition hover:text-ink disabled:opacity-50"
       >
         {loading ? "Loading photos..." : open ? "Hide Discogs photos" : "Browse this pressing's Discogs photos"}
       </button>
-      {error && <p role="alert" className="text-xs">{error}</p>}
+      {error && <p role="alert" className="text-xs text-loss">{error}</p>}
       {open && photos && (
         photos.length === 0 ? (
-          <p className="text-xs">No photos available for this pressing.</p>
+          <p className="text-xs text-muted">No photos available for this pressing.</p>
         ) : (
           <div className="grid max-h-64 grid-cols-3 gap-2 overflow-y-auto p-1 sm:grid-cols-4">
             {photos.map(({ url, thumbnail }, index) => (
@@ -55,11 +55,12 @@ export function DiscogsArtworkPicker({
                 disabled={disabled}
                 aria-pressed={selected === url}
                 onClick={() => onSelect(url)}
-                className="aspect-square overflow-hidden rounded-sm hover:ring-1 aria-pressed:ring-2 ring-current"
+                className="aspect-square overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep transition hover:border-accent/55 aria-pressed:ring-2 aria-pressed:ring-accent"
               >
                 <img
                   className="h-full w-full object-contain"
                   src={thumbnail}
+                  referrerPolicy="no-referrer"
                   loading="lazy"
                   alt={`Discogs photo ${index + 1}`}
                 />

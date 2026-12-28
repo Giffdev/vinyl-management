@@ -433,13 +433,24 @@ export function PressingOverrideEditor({
           </p>
           {selectedArt && (
             <div className="flex items-center gap-2">
-              <img src={selectedArt} className="h-14 w-14 rounded-full object-cover" alt="Selected artwork" />
-              <button type="button" disabled={busy} onClick={() => updateDisc(artDisc, { [artField]: null })}>
+              <img
+                src={selectedArt}
+                referrerPolicy="no-referrer"
+                className="h-14 w-14 rounded-full object-cover"
+                alt="Selected artwork"
+              />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => updateDisc(artDisc, { [artField]: null })}
+                className="rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[10px] text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-40"
+              >
                 Remove side artwork
               </button>
             </div>
           )}
           <DiscogsArtworkPicker
+            key={releaseId}
             releaseId={releaseId}
             disabled={busy}
             selected={selectedArt}

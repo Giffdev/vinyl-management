@@ -44,6 +44,30 @@ it("previews the selected face and saves distinct label photos for the same LP",
   expect(photos).toHaveBeenCalledTimes(1);
 });
 
+it("does not keep the previous release's Discogs photos after switching releases", async () => {
+  vi.spyOn(api, "getReleaseImages").mockResolvedValue([{ url: front, thumbnail: front }]);
+  const user = userEvent.setup();
+  const editor = (releaseId: number) => (
+    <PressingOverrideEditor
+      releaseId={releaseId}
+      formats={[{ name: "Vinyl", qty: "1", text: "", descriptions: ["LP"] }]}
+      savedOverride={null}
+      draftOverride={null}
+      onDraftChange={vi.fn()}
+      onSaved={vi.fn()}
+      onReset={vi.fn()}
+      onError={vi.fn()}
+    />
+  );
+  const { rerender } = render(editor(42));
+  await user.click(screen.getByRole("button", { name: /Browse this pressing/ }));
+  expect(await screen.findByRole("button", { name: "Discogs photo 1" })).toBeInTheDocument();
+
+  rerender(editor(43));
+  expect(screen.queryByRole("button", { name: "Discogs photo 1" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Browse this pressing/ })).toBeInTheDocument();
+});
+
 it("flips full-face picture art and falls back to the sleeve on image failure", () => {
   const disc = {
     finish: "picture" as const, label: "Picture Disc", base: "#111111",
