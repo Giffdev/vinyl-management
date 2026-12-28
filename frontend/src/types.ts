@@ -364,13 +364,14 @@ export type CollectionEditionFilter = "ALL" | "NUMBERED" | "TRACKED" | "NEEDS_NU
 
 export interface CollectionViewState {
   query: string;
-  styleFilter: string;
-  genreFilter: string;
-  retailerFilter: string;
-  formatFilter: string;
-  mediumFilter: string;
-  seriesFilter: string;
-  artistFilter: string;
+  /** Multi-select filters: an empty list means "all". */
+  styleFilter: string[];
+  genreFilter: string[];
+  retailerFilter: string[];
+  formatFilter: string[];
+  mediumFilter: string[];
+  seriesFilter: string[];
+  artistFilter: string[];
   mediaTypeFilter: "ALL" | SeriesMediaType;
   groupBy: CollectionGroupMode;
   onlyMultiGroups: boolean;

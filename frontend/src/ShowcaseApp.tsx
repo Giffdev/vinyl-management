@@ -26,6 +26,7 @@ import {
   type PuckCorner,
   readSavedPuckCorner,
 } from "./components/FloatingVinylPuck";
+import { MultiSelectFilter } from "./components/MultiSelectFilter";
 import { ReleaseTable } from "./components/ReleaseTable";
 import { ShelfSortControls } from "./components/ShelfSortControls";
 import { ShowcaseReleaseDetail } from "./components/ShowcaseReleaseDetail";
@@ -104,13 +105,13 @@ type EditionFilter = "ALL" | "NUMBERED" | "TRACKED";
 
 interface ShowcaseView {
   query: string;
-  styleFilter: string;
-  genreFilter: string;
-  formatFilter: string;
-  mediumFilter: string;
+  styleFilter: string[];
+  genreFilter: string[];
+  formatFilter: string[];
+  mediumFilter: string[];
   editionFilter: EditionFilter;
-  seriesFilter: string;
-  artistFilter: string;
+  seriesFilter: string[];
+  artistFilter: string[];
   mediaTypeFilter: "ALL" | SeriesMediaType;
   groupBy: CollectionGroupMode;
   onlyMultiGroups: boolean;
@@ -181,6 +182,11 @@ function readSortParam<K extends string>(
   return { sortBy: sortBy as K, sortDir: isAlphabetical(sortBy) ? "asc" : "desc" };
 }
 
+// Multi-select filters repeat their key (genre=Rock&genre=Pop); blank values are ignored.
+function listParam(params: URLSearchParams, key: string): string[] {
+  return [...new Set(params.getAll(key).filter(Boolean))];
+}
+
 // The shelf view lives after "?" in the hash, so a copied or shared link opens the same view.
 function readShowcaseView(): ShowcaseView {
   const hash = window.location.hash;
@@ -193,13 +199,13 @@ function readShowcaseView(): ShowcaseView {
   const mediaType = params.get("type");
   return {
     query: params.get("q") ?? "",
-    styleFilter: params.get("style") || "ALL",
-    genreFilter: params.get("genre") || "ALL",
-    formatFilter: params.get("format") || "ALL",
-    mediumFilter: params.get("media") || "ALL",
+    styleFilter: listParam(params, "style"),
+    genreFilter: listParam(params, "genre"),
+    formatFilter: listParam(params, "format"),
+    mediumFilter: listParam(params, "media"),
     editionFilter: edition === "numbered" ? "NUMBERED" : edition === "tracked" ? "TRACKED" : "ALL",
-    seriesFilter: params.get("franchise") || "ALL",
-    artistFilter: params.get("artist") || "ALL",
+    seriesFilter: listParam(params, "franchise"),
+    artistFilter: listParam(params, "artist"),
     mediaTypeFilter:
       MEDIA_TYPE_PILLS.find((pill) => pill.value !== "ALL" && pill.value === mediaType)?.value ??
       "ALL",
@@ -238,13 +244,13 @@ function showcaseViewQuery(view: ShowcaseView): string {
   }
   if (view.viewMode === "table") params.set("view", "list");
   if (view.query.trim()) params.set("q", view.query.trim());
-  if (view.styleFilter !== "ALL") params.set("style", view.styleFilter);
-  if (view.genreFilter !== "ALL") params.set("genre", view.genreFilter);
-  if (view.formatFilter !== "ALL") params.set("format", view.formatFilter);
-  if (view.mediumFilter !== "ALL") params.set("media", view.mediumFilter);
+  for (const value of view.styleFilter) params.append("style", value);
+  for (const value of view.genreFilter) params.append("genre", value);
+  for (const value of view.formatFilter) params.append("format", value);
+  for (const value of view.mediumFilter) params.append("media", value);
   if (view.editionFilter !== "ALL") params.set("edition", view.editionFilter.toLowerCase());
-  if (view.seriesFilter !== "ALL") params.set("franchise", view.seriesFilter);
-  if (view.artistFilter !== "ALL") params.set("artist", view.artistFilter);
+  for (const value of view.seriesFilter) params.append("franchise", value);
+  for (const value of view.artistFilter) params.append("artist", value);
   return params.toString();
 }
 
@@ -705,13 +711,20 @@ export function ShowcaseApp() {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const artistKeys = new Set(artistFilter.map((a) => a.toLowerCase()));
     const list = items.filter((item) => {
-      if (styleFilter !== "ALL" && !item.styles.includes(styleFilter)) return false;
-      if (genreFilter !== "ALL" && !item.genres.includes(genreFilter)) return false;
-      if (formatFilter !== "ALL" && !extractFormatTags(item.formats).includes(formatFilter)) {
+      if (styleFilter.length && !item.styles.some((s) => styleFilter.includes(s))) return false;
+      if (genreFilter.length && !item.genres.some((g) => genreFilter.includes(g))) return false;
+      if (
+        formatFilter.length &&
+        !extractFormatTags(item.formats).some((f) => formatFilter.includes(f))
+      ) {
         return false;
       }
-      if (mediumFilter !== "ALL" && !extractMediaTypes(item.formats).includes(mediumFilter)) {
+      if (
+        mediumFilter.length &&
+        !extractMediaTypes(item.formats).some((m) => mediumFilter.includes(m))
+      ) {
         return false;
       }
       if (
@@ -724,19 +737,12 @@ export function ShowcaseApp() {
       if (editionFilter === "TRACKED" && !item.edition) {
         return false;
       }
-      if (seriesFilter === "__UNTAGGED__" && item.series?.name) return false;
-      if (
-        seriesFilter !== "ALL" &&
-        seriesFilter !== "__UNTAGGED__" &&
-        item.series?.name !== seriesFilter
-      ) {
+      if (seriesFilter.length && !seriesFilter.includes(item.series?.name || "__UNTAGGED__")) {
         return false;
       }
       if (
-        artistFilter !== "ALL" &&
-        !extractCleanArtists(item.artists).some(
-          (a) => a.toLowerCase() === artistFilter.toLowerCase(),
-        )
+        artistKeys.size &&
+        !extractCleanArtists(item.artists).some((a) => artistKeys.has(a.toLowerCase()))
       ) {
         return false;
       }
@@ -881,26 +887,26 @@ export function ShowcaseApp() {
   }, [filtered, groupBy, onlyMultiGroups, artistSort]);
 
   const activeFilterCount =
-    (styleFilter !== "ALL" ? 1 : 0) +
-    (genreFilter !== "ALL" ? 1 : 0) +
-    (formatFilter !== "ALL" ? 1 : 0) +
-    (mediumFilter !== "ALL" ? 1 : 0) +
+    (styleFilter.length ? 1 : 0) +
+    (genreFilter.length ? 1 : 0) +
+    (formatFilter.length ? 1 : 0) +
+    (mediumFilter.length ? 1 : 0) +
     (editionFilter !== "ALL" ? 1 : 0) +
-    (seriesFilter !== "ALL" ? 1 : 0) +
-    (artistFilter !== "ALL" ? 1 : 0) +
+    (seriesFilter.length ? 1 : 0) +
+    (artistFilter.length ? 1 : 0) +
     (groupBy === "series" && mediaTypeFilter !== "ALL" ? 1 : 0);
 
   const hasActiveFilters = activeFilterCount > 0 || query.trim().length > 0;
 
   const clearFilters = () => {
     setQuery("");
-    setStyleFilter("ALL");
-    setGenreFilter("ALL");
-    setFormatFilter("ALL");
-    setMediumFilter("ALL");
+    setStyleFilter([]);
+    setGenreFilter([]);
+    setFormatFilter([]);
+    setMediumFilter([]);
     setEditionFilter("ALL");
-    setSeriesFilter("ALL");
-    setArtistFilter("ALL");
+    setSeriesFilter([]);
+    setArtistFilter([]);
     setMediaTypeFilter("ALL");
   };
 
@@ -1028,9 +1034,10 @@ export function ShowcaseApp() {
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
-                onClick={() => setStyleFilter("ALL")}
+                aria-pressed={styleFilter.length === 0}
+                onClick={() => setStyleFilter([])}
                 className={`rounded-[2px] border px-2 py-0.5 text-[11.5px] transition ${
-                  styleFilter === "ALL"
+                  styleFilter.length === 0
                     ? "border-[#d6a054] bg-[#d6a054] font-medium text-[#161310]"
                     : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
                 }`}
@@ -1041,9 +1048,14 @@ export function ShowcaseApp() {
                 <button
                   key={style}
                   type="button"
-                  onClick={() => setStyleFilter((cur) => (cur === style ? "ALL" : style))}
+                  aria-pressed={styleFilter.includes(style)}
+                  onClick={() =>
+                    setStyleFilter((cur) =>
+                      cur.includes(style) ? cur.filter((s) => s !== style) : [...cur, style],
+                    )
+                  }
                   className={`rounded-[2px] border px-2 py-0.5 text-[11.5px] transition ${
-                    styleFilter === style
+                    styleFilter.includes(style)
                       ? "border-[#d6a054] bg-[#d6a054] font-medium text-[#161310]"
                       : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
                   }`}
@@ -1055,100 +1067,56 @@ export function ShowcaseApp() {
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-2.5">
-          <div className="min-w-0">
-            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-              Franchise
-            </div>
-            <select
-              aria-label="Filter by franchise"
-              value={seriesFilter}
-              onChange={(e) => setSeriesFilter(e.target.value)}
-              className={selectCls}
-            >
-              <option value="ALL">All Franchises</option>
-              <option value="__UNTAGGED__">Standalone / Untagged</option>
-              {seriesCounts.map(([name, count]) => (
-                <option key={name} value={name}>
-                  {name} ({count})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="min-w-0">
-            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-              Artist
-            </div>
-            <select
-              aria-label="Filter by artist"
-              value={artistFilter}
-              onChange={(e) => setArtistFilter(e.target.value)}
-              className={selectCls}
-            >
-              <option value="ALL">All Artists</option>
-              {artistCounts.map((entry) => (
-                <option key={entry.display} value={entry.display}>
-                  {entry.display} ({entry.count})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="min-w-0">
-            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-              Genre
-            </div>
-            <select
-              aria-label="Filter by genre"
-              value={genreFilter}
-              onChange={(e) => setGenreFilter(e.target.value)}
-              className={selectCls}
-            >
-              <option value="ALL">All Genres</option>
-              {(data?.facets.genres ?? []).map((g) => (
-                <option key={g} value={g}>
-                  {g}
-                </option>
-              ))}
-            </select>
-          </div>
-          {(mediumCounts.length > 1 || mediumFilter !== "ALL") && (
-            <div className="min-w-0">
-              <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-                Media
-              </div>
-              <select
-                aria-label="Filter by media"
-                value={mediumFilter}
-                onChange={(e) => setMediumFilter(e.target.value)}
-                className={selectCls}
-              >
-                <option value="ALL">All Media</option>
-                {mediumCounts.map(([name, count]) => (
-                  <option key={name} value={name}>
-                    {name} ({count})
-                  </option>
-                ))}
-              </select>
-            </div>
+        <div className="flex flex-col gap-2.5">
+          <MultiSelectFilter
+            label="Franchise"
+            ariaLabel="Filter by franchise"
+            allLabel="All Franchises"
+            options={[
+              { value: "__UNTAGGED__", label: "Standalone / Untagged" },
+              ...seriesCounts.map(([name, count]) => ({ value: name, label: name, count })),
+            ]}
+            selected={seriesFilter}
+            onChange={setSeriesFilter}
+          />
+          <MultiSelectFilter
+            label="Artist"
+            ariaLabel="Filter by artist"
+            allLabel="All Artists"
+            options={artistCounts.map((entry) => ({
+              value: entry.display,
+              label: entry.display,
+              count: entry.count,
+            }))}
+            selected={artistFilter}
+            onChange={setArtistFilter}
+          />
+          <MultiSelectFilter
+            label="Genre"
+            ariaLabel="Filter by genre"
+            allLabel="All Genres"
+            options={(data?.facets.genres ?? []).map((g) => ({ value: g, label: g }))}
+            selected={genreFilter}
+            onChange={setGenreFilter}
+          />
+          {(mediumCounts.length > 1 || mediumFilter.length > 0) && (
+            <MultiSelectFilter
+              label="Media"
+              ariaLabel="Filter by media"
+              allLabel="All Media"
+              options={mediumCounts.map(([name, count]) => ({ value: name, label: name, count }))}
+              selected={mediumFilter}
+              onChange={setMediumFilter}
+            />
           )}
-          <div className="min-w-0">
-            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-              Format
-            </div>
-            <select
-              aria-label="Filter by format"
-              value={formatFilter}
-              onChange={(e) => setFormatFilter(e.target.value)}
-              className={selectCls}
-            >
-              <option value="ALL">All Formats</option>
-              {(data?.facets.formats ?? []).map((f) => (
-                <option key={f} value={f}>
-                  {f}
-                </option>
-              ))}
-            </select>
-          </div>
+          <MultiSelectFilter
+            label="Format"
+            ariaLabel="Filter by format"
+            allLabel="All Formats"
+            options={(data?.facets.formats ?? []).map((f) => ({ value: f, label: f }))}
+            selected={formatFilter}
+            onChange={setFormatFilter}
+          />
           <div className="min-w-0">
             <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
               Edition
@@ -1708,16 +1676,16 @@ export function ShowcaseApp() {
                               type="button"
                               onClick={() => {
                                 if (groupBy === "series") {
-                                  setSeriesFilter(group.title);
-                                  setArtistFilter("ALL");
+                                  setSeriesFilter([group.title]);
+                                  setArtistFilter([]);
                                 } else {
                                   const targetArtist = group.key.includes("|")
                                     ? (extractCleanArtists(group.items[0]?.artists).find(
                                         (a) => a.toLowerCase() === group.key.split("|")[0],
                                       ) ?? group.title)
                                     : group.title;
-                                  setArtistFilter(targetArtist);
-                                  setSeriesFilter("ALL");
+                                  setArtistFilter([targetArtist]);
+                                  setSeriesFilter([]);
                                 }
                                 setGroupBy("none");
                               }}
@@ -1865,16 +1833,16 @@ export function ShowcaseApp() {
                   activeTabRef.current = "shelf";
                   setActiveTab("shelf");
                   requestCloseRelease();
-                  setSeriesFilter(name);
-                  setArtistFilter("ALL");
+                  setSeriesFilter([name]);
+                  setArtistFilter([]);
                   setGroupBy("none");
                 }}
                 onFilterArtist={(artist) => {
                   activeTabRef.current = "shelf";
                   setActiveTab("shelf");
                   requestCloseRelease();
-                  setArtistFilter(artist);
-                  setSeriesFilter("ALL");
+                  setArtistFilter([artist]);
+                  setSeriesFilter([]);
                   setGroupBy("none");
                 }}
                 globalPreview={globalPreview}

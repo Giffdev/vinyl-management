@@ -222,18 +222,25 @@ describe("CollectionPage", () => {
       },
     ];
     render(<CollectionPage items={mixed} {...props} />);
-    const media = screen.getByLabelText("Filter by media");
-    expect(within(media).getAllByRole("option").map((o) => o.textContent)).toEqual([
-      "All Media",
-      "Vinyl (2)",
-      "CD (1)",
-    ]);
+    await user.click(screen.getByRole("button", { name: "Filter by media" }));
+    const options = within(screen.getByRole("group", { name: "Media options" }));
+    expect(options.getByRole("checkbox", { name: "All Media" })).toBeChecked();
+    expect(
+      options
+        .getAllByRole("checkbox")
+        .slice(1)
+        .map((c) => c.getAttribute("aria-label")),
+    ).toEqual(["Vinyl (2)", "CD (1)"]);
 
-    await user.selectOptions(media, "CD");
+    await user.click(options.getByRole("checkbox", { name: "CD (1)" }));
     expect(screen.getByText("Born To Die CD")).toBeInTheDocument();
     expect(screen.queryByText("The Odyssey OST")).not.toBeInTheDocument();
 
-    await user.selectOptions(media, "Vinyl");
+    await user.click(options.getByRole("checkbox", { name: "Vinyl (2)" }));
+    expect(screen.getByText("Born To Die CD")).toBeInTheDocument();
+    expect(screen.getByText("The Odyssey OST")).toBeInTheDocument();
+
+    await user.click(options.getByRole("checkbox", { name: "CD (1)" }));
     expect(screen.queryByText("Born To Die CD")).not.toBeInTheDocument();
     expect(screen.getByText("The Odyssey OST")).toBeInTheDocument();
     expect(screen.getByText("Nier Automata Vinyl")).toBeInTheDocument();
@@ -382,23 +389,38 @@ describe("CollectionPage", () => {
       />,
     );
 
-    // Cleaned artist dropdown collapses Lisa (68) -> Lisa (2)
-    const artistSelect = screen.getByLabelText("Filter by artist");
-    await user.selectOptions(artistSelect, "Lisa");
+    // Cleaned artist list collapses Lisa (68) -> Lisa (2)
+    const artistFilter = screen.getByRole("button", { name: "Filter by artist" });
+    await user.click(artistFilter);
+    await user.click(screen.getByRole("checkbox", { name: "Lisa (2)" }));
     expect(screen.getByText("Gurenge Single")).toBeInTheDocument();
     expect(screen.getByText("Second Lisa Single")).toBeInTheDocument();
     expect(screen.queryByText("Celeste OST")).not.toBeInTheDocument();
 
-    await user.selectOptions(artistSelect, "ALL");
+    // Picking a second artist widens the shelf to either artist
+    await user.click(screen.getByRole("checkbox", { name: "Lena Raine (1)" }));
+    expect(artistFilter).toHaveTextContent("Lisa +1");
+    expect(screen.getByText("Gurenge Single")).toBeInTheDocument();
+    expect(screen.getByText("Celeste OST")).toBeInTheDocument();
+    expect(screen.queryByText("Demon Slayer OST")).not.toBeInTheDocument();
 
-    // Franchise dropdown includes Standalone / Untagged
-    const seriesSelect = screen.getByLabelText("Filter by franchise");
-    await user.selectOptions(seriesSelect, "__UNTAGGED__");
+    await user.click(screen.getByRole("checkbox", { name: "All Artists" }));
+    expect(artistFilter).toHaveTextContent("All Artists");
+
+    // Franchise list includes Standalone / Untagged and combines with other franchises
+    await user.click(screen.getByRole("button", { name: "Filter by franchise" }));
+    await user.click(screen.getByRole("checkbox", { name: "Standalone / Untagged" }));
     expect(screen.getByText("Second Lisa Single")).toBeInTheDocument();
     expect(screen.getByText("Compilation LP")).toBeInTheDocument();
     expect(screen.queryByText("Demon Slayer OST")).not.toBeInTheDocument();
+    expect(screen.queryByText("Celeste OST")).not.toBeInTheDocument();
 
-    await user.selectOptions(seriesSelect, "ALL");
+    await user.click(screen.getByRole("checkbox", { name: "Celeste (1)" }));
+    expect(screen.getByText("Celeste OST")).toBeInTheDocument();
+    expect(screen.getByText("Compilation LP")).toBeInTheDocument();
+    expect(screen.queryByText("Demon Slayer OST")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: "All Franchises" }));
 
     // Group by Franchise shows every franchise, including 1-record Celeste, and collapses untagged
     await user.click(screen.getByRole("button", { name: "By Franchise" }));
@@ -676,7 +698,8 @@ describe("CollectionPage", () => {
       expect(backdrop).toHaveClass("is-open");
 
       // Interacting with a filter inside the portaled dialog keeps it open
-      await user.selectOptions(screen.getByLabelText("Filter by format"), "2×LP");
+      await user.click(screen.getByRole("button", { name: "Filter by format" }));
+      await user.click(screen.getByRole("checkbox", { name: "2×LP" }));
       expect(dialog).toHaveClass("is-open");
       expect(screen.getByText("1 / 2 shown")).toBeInTheDocument();
       expect(trigger).toHaveAttribute("aria-label", "Filters (1 active)");

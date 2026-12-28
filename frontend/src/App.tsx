@@ -499,8 +499,8 @@ export function App() {
     (seriesName: string) => {
       setCollectionViewState((s) => ({
         ...s,
-        seriesFilter: seriesName,
-        artistFilter: "ALL",
+        seriesFilter: [seriesName],
+        artistFilter: [],
         mediaTypeFilter: "ALL",
         groupBy: "none",
       }));
@@ -520,8 +520,8 @@ export function App() {
     (artistName: string) => {
       setCollectionViewState((s) => ({
         ...s,
-        artistFilter: artistName,
-        seriesFilter: "ALL",
+        artistFilter: [artistName],
+        seriesFilter: [],
         mediaTypeFilter: "ALL",
         groupBy: "none",
       }));

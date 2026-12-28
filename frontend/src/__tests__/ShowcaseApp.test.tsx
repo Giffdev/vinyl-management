@@ -1031,15 +1031,21 @@ describe("ShowcaseApp", () => {
       );
 
     await user.click(screen.getByRole("button", { name: "Filters" }));
-    const media = screen.getByLabelText("Filter by media");
-    expect(within(media).getAllByRole("option").map((o) => o.textContent)).toEqual([
-      "All Media",
-      "Vinyl (1)",
-      "CD (1)",
-    ]);
-    await user.selectOptions(media, "CD");
+    const media = screen.getByRole("button", { name: "Filter by media" });
+    await user.click(media);
+    const options = within(screen.getByRole("group", { name: "Media options" }));
+    expect(
+      options
+        .getAllByRole("checkbox")
+        .slice(1)
+        .map((c) => c.getAttribute("aria-label")),
+    ).toEqual(["Vinyl (1)", "CD (1)"]);
+    await user.click(options.getByRole("checkbox", { name: "CD (1)" }));
     expect(ids()).toEqual(["302"]);
     expect(window.location.hash).toBe("#/?media=CD");
+    await user.click(options.getByRole("checkbox", { name: "Vinyl (1)" }));
+    expect(ids()).toEqual(["302", "301"]);
+    expect(window.location.hash).toBe("#/?media=CD&media=Vinyl");
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(ids()).toEqual(["302", "301"]);
     expect(window.location.hash).toBe("#/");
@@ -1049,7 +1055,7 @@ describe("ShowcaseApp", () => {
       window.dispatchEvent(new Event("hashchange"));
     });
     await waitFor(() => expect(ids()).toEqual(["302"]));
-    expect(media).toHaveValue("CD");
+    expect(media).toHaveTextContent("CD");
   });
 
   it("defaults to Recently Purchased (purchase_date desc) and switches to Title sort asc/desc", async () => {
@@ -1103,11 +1109,60 @@ describe("ShowcaseApp", () => {
     expect(getOrderedReleaseIds()).toEqual(["302", "301"]);
 
     await user.click(filtersBtn);
-    await user.selectOptions(screen.getByLabelText("Filter by genre"), "Stage & Screen");
+    await user.click(screen.getByRole("button", { name: "Filter by genre" }));
+    await user.click(screen.getByRole("checkbox", { name: "Stage & Screen" }));
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(sortSelect.value).toBe("title");
     expect(getOrderedReleaseIds()).toEqual(["302", "301"]);
     expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+  });
+
+  it("lets friends pick several artists and styles at once", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+    const shownIds = () =>
+      Array.from(container.querySelectorAll<HTMLElement>("[data-release-card]"))
+        .map((el) => el.getAttribute("data-release-card"))
+        .sort();
+
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    const artistFilter = screen.getByRole("button", { name: "Filter by artist" });
+    await user.click(artistFilter);
+    await user.click(screen.getByRole("checkbox", { name: "Keiichi Okabe (1)" }));
+    expect(shownIds()).toEqual(["302"]);
+    await user.click(screen.getByRole("checkbox", { name: "Lorien Testard (1)" }));
+    expect(shownIds()).toEqual(["301", "302"]);
+    expect(artistFilter).toHaveTextContent("Keiichi Okabe +1");
+    expect(screen.getByRole("button", { name: "Filters (1 active)" })).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/?artist=Keiichi+Okabe&artist=Lorien+Testard");
+
+    const soundtrack = screen.getByRole("button", { name: "Soundtrack" });
+    await user.click(soundtrack);
+    expect(soundtrack).toHaveAttribute("aria-pressed", "true");
+    expect(shownIds()).toEqual(["302"]);
+    await user.click(screen.getByRole("button", { name: "Video Game Music" }));
+    expect(shownIds()).toEqual(["301", "302"]);
+    expect(screen.getByRole("button", { name: "Filters (2 active)" })).toBeInTheDocument();
+
+    await user.click(soundtrack);
+    expect(soundtrack).toHaveAttribute("aria-pressed", "false");
+    expect(shownIds()).toEqual(["301"]);
+
+    // A shared link repeats the key for each value; older single-value links still work
+    act(() => {
+      window.location.hash = "#/?genre=Stage+%26+Screen&artist=Keiichi+Okabe&artist=Lorien+Testard";
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    await waitFor(() => expect(shownIds()).toEqual(["301", "302"]));
+    expect(artistFilter).toHaveTextContent("Keiichi Okabe +1");
+    expect(screen.getByRole("button", { name: "Filter by genre" })).toHaveTextContent(
+      "Stage & Screen",
+    );
   });
 
   it("restores artist order and direction on a return visit", async () => {
