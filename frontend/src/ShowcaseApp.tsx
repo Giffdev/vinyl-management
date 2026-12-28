@@ -50,6 +50,7 @@ import {
   isAlphabetical,
   readShelfSort,
   type ShelfSort,
+  toArtistSortNames,
 } from "./lib/shelfSort";
 import {
   captureShelfSnapshot,
@@ -370,6 +371,10 @@ export function ShowcaseApp() {
   }, []);
 
   const items = data?.items ?? [];
+  const artistSortNames = useMemo(
+    () => toArtistSortNames(data?.artist_sort_names),
+    [data?.artist_sort_names],
+  );
 
   const { formatShelfCoverSrc, formatSmallCoverSrc } = useMemo(() => {
     const map512 = new Map<string, string>();
@@ -786,7 +791,7 @@ export function ShowcaseApp() {
         case "artist":
         case "artist_last_name":
         case "title":
-          return compareAlphabetically(a, b, sortBy) * dir;
+          return compareAlphabetically(a, b, sortBy, artistSortNames) * dir;
         case "year":
           return ((a.year ?? 0) - (b.year ?? 0)) * dir;
         case "disc_count":
@@ -808,6 +813,7 @@ export function ShowcaseApp() {
     mediaTypeFilter,
     sortBy,
     sortDir,
+    artistSortNames,
   ]);
 
   const groupedSections = useMemo(() => {
@@ -867,7 +873,7 @@ export function ShowcaseApp() {
     const mergedBuckets =
       groupBy === "artist" ? mergeIdenticalArtistGroups(buckets) : buckets;
     const allGroups = mergedBuckets.sort((a, b) => {
-      if (groupBy === "artist") return compareArtistGroups(a, b, artistSort);
+      if (groupBy === "artist") return compareArtistGroups(a, b, artistSort, artistSortNames);
       return b.items.length - a.items.length || a.title.localeCompare(b.title);
     });
     const visibleGroups: GroupedSection[] = [];
@@ -896,7 +902,7 @@ export function ShowcaseApp() {
       singleArtistCount:
         groupBy === "artist" ? allGroups.filter((grp) => grp.items.length < 2).length : 0,
     };
-  }, [filtered, groupBy, onlyMultiGroups, artistSort]);
+  }, [filtered, groupBy, onlyMultiGroups, artistSort, artistSortNames]);
 
   const activeFilterCount =
     (styleFilter.length ? 1 : 0) +

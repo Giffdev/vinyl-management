@@ -51,6 +51,7 @@ import {
   compareAlphabetically,
   compareArtistGroups,
   readShelfSort,
+  toArtistSortNames,
 } from "../lib/shelfSort";
 import {
   captureShelfSnapshot,
@@ -106,6 +107,8 @@ export const DEFAULT_COLLECTION_VIEW_STATE: CollectionViewState = {
 interface CollectionPageProps {
   items: ReleaseSummary[];
   facets: CollectionFacets;
+  /** Artist name -> MusicBrainz sort name, for "Last name" sorting. */
+  artistSortNames?: Record<string, string>;
   stats: PortfolioStats | null;
   inboxCount: number;
   loading: boolean;
@@ -191,6 +194,7 @@ function getIsMobileViewport(): boolean {
 export const CollectionPage = memo(function CollectionPage({
   items,
   facets,
+  artistSortNames: artistSortNameRecord,
   inboxCount,
   loading,
   archiveTitle = "Vinyl Archive",
@@ -213,6 +217,10 @@ export const CollectionPage = memo(function CollectionPage({
   const viewState = controlledViewState ?? localViewState;
   const [artistSort, setArtistSort] = useState(() =>
     readShelfSort(ARTIST_SORT_KEY, ARTIST_SORT_FIELDS, "artist"),
+  );
+  const artistSortNames = useMemo(
+    () => toArtistSortNames(artistSortNameRecord),
+    [artistSortNameRecord],
   );
   const updateViewState = onViewStateChange ?? setLocalViewState;
 
@@ -621,7 +629,7 @@ export const CollectionPage = memo(function CollectionPage({
         case "title":
         case "artist":
         case "artist_last_name":
-          return compareAlphabetically(a, b, sortBy) * dir;
+          return compareAlphabetically(a, b, sortBy, artistSortNames) * dir;
         case "year":
           return ((a.year ?? 0) - (b.year ?? 0)) * dir;
         case "paid":
@@ -656,6 +664,7 @@ export const CollectionPage = memo(function CollectionPage({
     minRating,
     sortBy,
     sortDir,
+    artistSortNames,
   ]);
 
   const handleRandomSpin = useCallback(() => {
@@ -745,7 +754,7 @@ export const CollectionPage = memo(function CollectionPage({
     const mergedBuckets =
       groupBy === "artist" ? mergeIdenticalArtistGroups(buckets) : buckets;
     const allGroups = mergedBuckets.sort((a, b) => {
-      if (groupBy === "artist") return compareArtistGroups(a, b, artistSort);
+      if (groupBy === "artist") return compareArtistGroups(a, b, artistSort, artistSortNames);
       return (
         b.items.length - a.items.length ||
         b.totalValue - a.totalValue ||
@@ -770,7 +779,16 @@ export const CollectionPage = memo(function CollectionPage({
       otherLabel: groupBy === "series" ? "Standalone / Untagged" : "Various Artists",
       hasMultiGroup,
     };
-  }, [filtered, groupBy, onlyMultiGroups, query, seriesFilter, artistFilter, artistSort]);
+  }, [
+    filtered,
+    groupBy,
+    onlyMultiGroups,
+    query,
+    seriesFilter,
+    artistFilter,
+    artistSort,
+    artistSortNames,
+  ]);
 
   const totalSingletonGroups = useMemo(() => {
     if (groupBy !== "artist") return 0;

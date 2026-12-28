@@ -62,8 +62,12 @@ function surnameFirst(name: string): string {
 }
 
 // Surname first for people and bands named after one; other band names stay as written.
-export function lastNameKey(name: string): string {
+// MusicBrainz sort names ("Dylan, Bob", "Massive Attack") win over this name-only guess,
+// which can't tell a two-word band from a person.
+export function lastNameKey(name: string, sortNames?: ArtistSortNames): string {
   const full = cleanArtistName(name).trim();
+  const known = sortNames?.get(full.toLowerCase());
+  if (known) return known;
   const withoutArticle = full.replace(LEADING_ARTICLE, "");
   const leader = full.replace(BACKING_BAND, "");
   if (leader !== full) return surnameFirst(leader);
@@ -73,9 +77,28 @@ export function lastNameKey(name: string): string {
   return surnameFirst(full);
 }
 
-function compareArtistNames(a: string, b: string, byLastName = false): number {
+export type ArtistSortNames = ReadonlyMap<string, string>;
+
+// Keyed by lowercased artist name; "Dylan, Bob" compares as "Dylan Bob" like the guessed keys.
+export function toArtistSortNames(names?: Readonly<Record<string, string>> | null): ArtistSortNames {
+  return new Map(
+    Object.entries(names ?? {}).map(([name, sortName]) => [
+      name.toLowerCase(),
+      sortName.replace(/,/g, ""),
+    ]),
+  );
+}
+
+function compareArtistNames(
+  a: string,
+  b: string,
+  byLastName = false,
+  sortNames?: ArtistSortNames,
+): number {
   const byName = alphabet.compare(artistKey(a), artistKey(b));
-  return byLastName ? alphabet.compare(lastNameKey(a), lastNameKey(b)) || byName : byName;
+  return byLastName
+    ? alphabet.compare(lastNameKey(a, sortNames), lastNameKey(b, sortNames)) || byName
+    : byName;
 }
 
 type ArtistGroup = { title: string; key?: string; items: readonly unknown[] };
@@ -85,14 +108,22 @@ function groupLeadArtist(group: ArtistGroup): string {
   return group.key?.includes("|") ? group.key.split("|")[0] : group.title;
 }
 
-export function compareArtistGroups(a: ArtistGroup, b: ArtistGroup, sort: ArtistGroupSort) {
+export function compareArtistGroups(
+  a: ArtistGroup,
+  b: ArtistGroup,
+  sort: ArtistGroupSort,
+  sortNames?: ArtistSortNames,
+) {
   const dir = sort.sortDir === "asc" ? 1 : -1;
   if (sort.sortBy === "count" && a.items.length !== b.items.length) {
     return (a.items.length - b.items.length) * dir;
   }
   const byLastName =
     sort.sortBy === "last_name"
-      ? alphabet.compare(lastNameKey(groupLeadArtist(a)), lastNameKey(groupLeadArtist(b)))
+      ? alphabet.compare(
+          lastNameKey(groupLeadArtist(a), sortNames),
+          lastNameKey(groupLeadArtist(b), sortNames),
+        )
       : 0;
   const name = byLastName || compareArtistNames(a.title, b.title) || a.title.localeCompare(b.title);
   return sort.sortBy === "count" ? name : name * dir;
@@ -110,11 +141,13 @@ export function compareAlphabetically(
   a: RecordInfo,
   b: RecordInfo,
   field: "artist" | "artist_last_name" | "title",
+  sortNames?: ArtistSortNames,
 ) {
   const artist = compareArtistNames(
     a.artists[0] || "",
     b.artists[0] || "",
     field === "artist_last_name",
+    sortNames,
   );
   const title = compareTitles(a.title, b.title);
   return (field === "title" ? title || artist : artist || title) || a.release_id - b.release_id;

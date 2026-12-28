@@ -454,6 +454,7 @@ def build_showcase_payload(
     styles: set[str] = set()
     formats_set: set[str] = set()
     artists_by_lower: dict[str, str] = {}
+    artist_names: set[str] = set()
     series_names: set[str] = set()
     seen_release_ids: set[int] = set()
     non_vinyl_ids: set[int] = set()
@@ -638,6 +639,7 @@ def build_showcase_payload(
         formats_set.update(extract_format_tags(formats))
         for artist in extract_clean_artists(artists):
             artists_by_lower.setdefault(artist.casefold(), artist)
+            artist_names.add(artist)
 
     items.sort(key=lambda r: (r["title"].casefold(), r["release_id"]))
     items.sort(key=lambda r: r["purchase_date"] or "", reverse=True)
@@ -659,6 +661,12 @@ def build_showcase_payload(
             "formats": sorted(formats_set, key=str.casefold),
             "artists": sorted(artists_by_lower.values(), key=str.casefold),
             "series": sorted(series_names, key=str.casefold),
+        },
+        # Public MusicBrainz sort names ("Dylan, Bob") for the exported artists only.
+        "artist_sort_names": {
+            name: sort_name
+            for name, sort_name in store.get_artist_sort_names().items()
+            if name in artist_names
         },
     }
     return payload, covers_to_sync

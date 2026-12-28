@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo
 from app.db import VinylStore, parse_notes_fields, utc_now_iso
 from app.models import JobType
 from app.services.discogs_client import DiscogsClient, DiscogsError
-from app.services.valuation import compute_release_valuation
+from app.services.musicbrainz_artists import MusicBrainzArtistService
+from app.services.valuation import compute_release_valuation, extract_clean_artists
 from app.services.wantlist_monitor import normalize_discogs_wantlist_items
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,7 @@ class SyncService:
         timezone_name: str = "UTC",
         enable_scheduler: bool = True,
         on_collection_changed: Callable[[], None] | None = None,
+        musicbrainz_artists: MusicBrainzArtistService | None = None,
     ) -> None:
         self.store = store
         self.client = discogs_client
@@ -39,6 +41,7 @@ class SyncService:
         self.timezone_name = timezone_name
         self.enable_scheduler = enable_scheduler
         self.on_collection_changed = on_collection_changed
+        self.musicbrainz_artists = musicbrainz_artists
         self.wantlist_monitor: Any = None
         self._lock = asyncio.Lock()
         self._active_task: asyncio.Task[Any] | None = None
@@ -336,6 +339,30 @@ class SyncService:
             self.store.upsert_price_snapshots(snapshot_rows)
         return refreshed, errors
 
+    async def _run_artist_names_phase(self) -> None:
+        """Fetch MusicBrainz sort names for new artists; a lookup failure never fails the sync."""
+        if self.musicbrainz_artists is None:
+            return
+        names: list[str] = []
+        for rel in self.store.list_releases():
+            names.extend(extract_clean_artists(rel.get("artists") or []))
+
+        def report(current: int, total: int) -> None:
+            self.progress.update(
+                phase="artists",
+                current=current,
+                total=total,
+                message=f"Looking up artist sort names on MusicBrainz ({current}/{total})...",
+            )
+
+        try:
+            found = await self.musicbrainz_artists.refresh_sort_names(names, on_progress=report)
+        except Exception:
+            logger.exception("Artist sort-name lookup failed")
+            return
+        if found:
+            self._notify_collection_changed()
+
     async def run_sync(
         self,
         job_type: JobType = "full",
@@ -375,6 +402,7 @@ class SyncService:
                         new_releases,
                         discogs_value,
                     ) = await self._run_light_phase()
+                    await self._run_artist_names_phase()
 
                 if job_type in ("prices", "full"):
                     prices_refreshed, price_errors = await self._run_prices_phase(

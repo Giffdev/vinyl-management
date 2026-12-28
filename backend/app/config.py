@@ -130,6 +130,8 @@ class Settings:
     enable_scheduler: bool
     discogs_api_base: str = "https://api.discogs.com"
     discogs_user_agent: str = "VinylManagement/1.0"
+    # Empty turns artist sort-name lookups off; load_settings() defaults to MusicBrainz.
+    musicbrainz_api_base: str = ""
     timezone_name: str = "UTC"
     auth_env_file: Path | None = None
     auth_username: str = "admin"
@@ -217,6 +219,10 @@ def load_settings() -> Settings:
         or file_values.get("DISCOGS_API_BASE", "").strip()
         or "https://api.discogs.com"
     )
+    # Set MUSICBRAINZ_API_BASE to an empty value to turn artist sort-name lookups off.
+    musicbrainz_api_base = os.environ.get(
+        "MUSICBRAINZ_API_BASE", "https://musicbrainz.org/ws/2"
+    ).strip()
 
     legacy_raw = os.environ.get("LEGACY_VINYL_DIR", "").strip()
     legacy_vinyl_dir = Path(legacy_raw) if legacy_raw else None
@@ -309,6 +315,7 @@ def load_settings() -> Settings:
         legacy_vinyl_dir=legacy_vinyl_dir,
         enable_scheduler=enable_scheduler,
         discogs_api_base=discogs_api_base,
+        musicbrainz_api_base=musicbrainz_api_base,
         timezone_name=timezone_name,
         auth_env_file=auth_env_file,
         auth_username=auth_username,

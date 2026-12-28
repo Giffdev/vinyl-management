@@ -100,6 +100,7 @@ jobs:
           docker run -d --name vinyl-ci \
             --network host \
             -e DISCOGS_API_BASE=http://127.0.0.1:18201 \
+            -e MUSICBRAINZ_API_BASE= \
             -e DISCOGS_TOKEN=mock-token \
             -e ENABLE_SCHEDULER=false \
             -e DATA_DIR=/data \

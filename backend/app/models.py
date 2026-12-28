@@ -414,6 +414,8 @@ class CollectionResponse(BaseModel):
     facets: CollectionFacets
     total: int
     price_floor_usd: float
+    # Artist name -> MusicBrainz sort name ("Dylan, Bob"), for "Last name" sorting.
+    artist_sort_names: dict[str, str] = Field(default_factory=dict)
 
 
 class PortfolioSeriesPoint(BaseModel):

@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import httpx
+
 from app.db import VinylStore
 from app.services.discogs_client import DiscogsError
+from app.services.musicbrainz_artists import MusicBrainzArtistService
 from app.services.showcase_exporter import build_showcase_payload
 from app.services.sync_service import SyncService
 
@@ -239,6 +242,35 @@ async def test_username_auto_discovery(tmp_path: Path):
     assert run["status"] == "success"
     assert svc.username == "demo_user"
     assert store.get_raw_setting("discovered_discogs_username") == "demo_user"
+
+
+async def test_sync_looks_up_artists_and_exports_their_sort_names(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    fake = FakeDiscogsClient(overview=[_make_item(1, 101, "First")], details={101: {}}, stats={})
+    requests: list[httpx.Request] = []
+    exported: list[dict] = []
+
+    def musicbrainz(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        hit = {"id": "mb-x", "score": 100, "name": "Artist X", "sort-name": "X, Artist"}
+        return httpx.Response(200, json={"artists": [hit]})
+
+    def capture() -> None:
+        exported.append(build_showcase_payload(store, covers_dir=tmp_path)[0])
+
+    svc = SyncService(
+        store,
+        fake,
+        on_collection_changed=capture,
+        musicbrainz_artists=MusicBrainzArtistService(
+            store, transport=httpx.MockTransport(musicbrainz)
+        ),
+    )
+    run = await svc.run_sync("light")
+
+    assert run["status"] == "success"
+    assert [r.url.params["query"] for r in requests] == ['artist:"Artist X"']
+    assert exported[-1]["artist_sort_names"] == {"Artist X": "X, Artist"}
 
 
 async def test_failed_sync_logs_error_run(tmp_path: Path):

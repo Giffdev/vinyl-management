@@ -230,6 +230,7 @@ export function App() {
   );
   const [items, setItems] = useState<ReleaseSummary[]>([]);
   const [facets, setFacets] = useState<CollectionFacets>(EMPTY_FACETS);
+  const [artistSortNames, setArtistSortNames] = useState<Record<string, string>>({});
   const [stats, setStats] = useState<PortfolioStats | null>(null);
   const [inbox, setInbox] = useState<InboxItem[]>([]);
   const [preorders, setPreorders] = useState<PreorderRecord[]>([]);
@@ -748,6 +749,7 @@ export function App() {
       ]);
       setItems(col.items);
       setFacets(col.facets);
+      setArtistSortNames(col.artist_sort_names ?? {});
       setStats(st);
       setInbox(ib);
       setPreorders(po);
@@ -1135,6 +1137,7 @@ export function App() {
             <CollectionPage
               items={items}
               facets={facets}
+              artistSortNames={artistSortNames}
               stats={stats}
               inboxCount={inbox.length}
               loading={loading}

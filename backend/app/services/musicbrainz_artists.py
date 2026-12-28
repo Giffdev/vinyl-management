@@ -1,0 +1,161 @@
+"""Artist facts from MusicBrainz, matched once per artist and cached.
+
+Discogs only gives artist names, and a name alone can't tell a band from a person,
+so "Last name" sorting uses each artist's curated MusicBrainz sort name ("Dylan, Bob"
+but "Massive Attack"). Only GET requests are made, at MusicBrainz's rate limit.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import unicodedata
+from collections.abc import Awaitable, Callable, Iterable
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import httpx
+
+from app.db import VinylStore
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_MUSICBRAINZ_API_BASE = "https://musicbrainz.org/ws/2"
+USER_AGENT = "VinylManagement/1.0 ( https://github.com/WIIASD/vinyl-management )"
+MIN_SCORE = 90
+REQUEST_INTERVAL_SECONDS = 1.5
+# MusicBrainz answers 503 when it's busy or we're too fast; back off and retry before giving up.
+BUSY_RETRY_DELAYS = (2.0, 5.0, 10.0, 20.0)
+RETRY_MISSES_AFTER = timedelta(days=30)
+
+
+_DASHES = re.compile(r"[\u2010-\u2015\u2212]")
+_AMPERSAND = re.compile(r"\s*&\s*")
+
+
+def _fold(name: str) -> str:
+    """Compare names loosely: case, accents, Unicode dashes and "&" vs "and"."""
+    decomposed = unicodedata.normalize("NFKD", name.casefold())
+    folded = "".join(c for c in decomposed if not unicodedata.combining(c))
+    folded = _AMPERSAND.sub(" and ", _DASHES.sub("-", folded))
+    return " ".join(folded.split())
+
+
+def _quote(name: str) -> str:
+    return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def pick_artist(name: str, artists: list[dict[str, Any]]) -> tuple[str, str] | None:
+    """(mbid, sort name) of the best-scored search hit whose name or alias is `name`."""
+    wanted = _fold(name)
+    for artist in artists:
+        if int(artist.get("score") or 0) < MIN_SCORE:
+            continue
+        mbid = str(artist.get("id") or "")
+        if _fold(str(artist.get("name") or "")) == wanted:
+            sort_name = str(artist.get("sort-name") or "").strip()
+            return (mbid, sort_name) if mbid and sort_name else None
+        for alias in artist.get("aliases") or []:
+            if _fold(str(alias.get("name") or "")) == wanted:
+                sort_name = str(alias.get("sort-name") or "").strip()
+                return (mbid, sort_name) if mbid and sort_name else None
+    return None
+
+
+class MusicBrainzArtistService:
+    def __init__(
+        self,
+        store: VinylStore,
+        *,
+        api_base: str = DEFAULT_MUSICBRAINZ_API_BASE,
+        transport: httpx.AsyncBaseTransport | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self.store = store
+        self.api_base = api_base.rstrip("/")
+        self._transport = transport
+        self._sleep = sleep
+
+    def _names_to_look_up(self, names: Iterable[str]) -> list[str]:
+        looked_up = self.store.list_musicbrainz_artist_lookups()
+        retry_before = datetime.now(timezone.utc) - RETRY_MISSES_AFTER
+        todo: list[str] = []
+        for name in dict.fromkeys(n.strip() for n in names if n and n.strip()):
+            row = looked_up.get(name)
+            if row is None:
+                todo.append(name)
+            elif row["mbid"] is None and _parse_iso(str(row["fetched_at"])) < retry_before:
+                todo.append(name)
+        return todo
+
+    async def refresh_sort_names(
+        self,
+        names: Iterable[str],
+        *,
+        on_progress: Callable[[int, int], None] | None = None,
+    ) -> int:
+        """Look up names with no cached answer. Returns how many sort names were found.
+
+        Stops at the first network or API error so the rest are retried on the next sync.
+        """
+        todo = self._names_to_look_up(names)
+        found = 0
+        if not todo:
+            return 0
+        async with self._client() as client:
+            for idx, name in enumerate(todo):
+                if idx:
+                    await self._sleep(REQUEST_INTERVAL_SECONDS)
+                if on_progress is not None:
+                    on_progress(idx + 1, len(todo))
+                try:
+                    resp = await self._get(
+                        client,
+                        "artist",
+                        {"query": f"artist:{_quote(name)}", "fmt": "json", "limit": 5},
+                    )
+                    match = pick_artist(name, resp.json().get("artists") or [])
+                except (httpx.HTTPError, ValueError) as exc:
+                    logger.warning("MusicBrainz sort-name lookup stopped at %r: %s", name, exc)
+                    break
+                mbid, sort_name = match if match else (None, None)
+                self.store.upsert_musicbrainz_artist(name, mbid, sort_name)
+                found += match is not None
+        return found
+
+    def _client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            timeout=15.0,
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+            transport=self._transport,
+        )
+
+    async def _get(
+        self, client: httpx.AsyncClient, path: str, params: dict[str, Any]
+    ) -> httpx.Response:
+        url = f"{self.api_base}/{path}"
+        for delay in BUSY_RETRY_DELAYS:
+            resp = await client.get(url, params=params)
+            if resp.status_code != 503:
+                break
+            await self._sleep(_retry_after(resp) or delay)
+        else:
+            resp = await client.get(url, params=params)
+        resp.raise_for_status()
+        return resp
+
+
+def _retry_after(resp: httpx.Response) -> float | None:
+    try:
+        return min(float(resp.headers.get("Retry-After", "")), 60.0)
+    except ValueError:
+        return None
+
+
+def _parse_iso(value: str) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)

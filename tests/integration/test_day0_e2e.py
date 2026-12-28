@@ -517,6 +517,7 @@ def run_local_mode(
                 "DISCOGS_TOKEN": "",
                 "DISCOGS_USERNAME": "",
                 "DISCOGS_API_BASE": f"http://127.0.0.1:{mock_port}",
+                "MUSICBRAINZ_API_BASE": "",
                 "ENABLE_SCHEDULER": "false",
             }
         )
@@ -678,6 +679,7 @@ def run_compose_mode(
                 "  vinyl-management:",
                 "    environment:",
                 f"      - DISCOGS_API_BASE=http://host.docker.internal:{mock_port}",
+                "      - MUSICBRAINZ_API_BASE=",
                 "      - ENABLE_SCHEDULER=false",
                 "    extra_hosts:",
                 '      - "host.docker.internal:host-gateway"',
