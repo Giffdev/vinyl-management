@@ -547,6 +547,13 @@
   width: 492px;
   height: 236px;
 }
+/* Cassettes and digital releases show only the sleeve, so center it in the space a disc would use. */
+.sleeve-stage.no-discs {
+  justify-content: center;
+}
+.sleeve-stage.no-discs .hero-cover {
+  cursor: default;
+}
 
 .hero-cover {
   position: relative;

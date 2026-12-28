@@ -287,7 +287,6 @@ export function ReleaseDetailPage({
   });
   const [draftPressingOverride, setDraftPressingOverride] =
     useState<PressingOverrideRecord | null>(null);
-  const activeDiscIdx = discSelection.releaseId === releaseId ? discSelection.idx : -1;
   const [previewDiscIdx, setPreviewDiscIdx] = useState(0);
   const [showAllTracks, setShowAllTracks] = useState(true);
   const [discFace, setDiscFace] = useState<DiscFace>("front");
@@ -441,6 +440,13 @@ export function ReleaseDetailPage({
   physRef.current = phys;
   const packagingRef = useRef(pressing.packaging);
   packagingRef.current = pressing.packaging;
+  // Cassettes and digital files have no disc to pull out, so they never enter disc focus.
+  const activeDiscIdx =
+    pressing.hasDisc && discSelection.releaseId === releaseId ? discSelection.idx : -1;
+  const stagePressing = useMemo(
+    () => (pressing.hasDisc ? pressing : { ...pressing, discs: [] }),
+    [pressing],
+  );
 
   const discSides = useMemo(
     () => partitionTracksByDisc(activeDetail?.tracklist ?? [], pressing.discs.length),
@@ -2152,7 +2158,7 @@ export function ReleaseDetailPage({
                     : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
               }`}
             >
-              {isLoadedPlaying ? (
+              {!pressing.hasDisc ? null : isLoadedPlaying ? (
                 <span
                   className={`${disc.finish === "liquid" ? "" : "now-playing-mini-spin "}h-3.5 w-3.5 shrink-0 overflow-hidden rounded-full ring-1 ring-[var(--detail-accent)] [&_svg]:block [&_svg]:h-full [&_svg]:w-full`}
                   data-spin-state={isSpinningPlaying ? "running" : "paused"}
@@ -2433,7 +2439,7 @@ export function ReleaseDetailPage({
                 releaseId={releaseId}
                 title={heroItem.title}
                 coverSrc={heroItem.cover_image || heroItem.thumb}
-                pressing={pressing}
+                pressing={stagePressing}
                 activeDiscIdx={activeDiscIdx}
                 activeDiscFace={discFace}
                 playingDiscIdx={playingDiscIdx}
@@ -3046,12 +3052,14 @@ export function ReleaseDetailPage({
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(246,241,232,0.10)] pb-2">
                         {discSides.length > 0 && shownDisc && !showAllTracks ? (
                           <span className="inline-flex min-w-0 items-center gap-2 font-mono text-[9.8px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.74)]">
-                            {renderDiscSwatchDot(shownDisc)}
+                            {pressing.hasDisc && renderDiscSwatchDot(shownDisc)}
                             <span className="truncate">
-                              {pressing.unit} {shownDiscIdx + 1} · {shownDisc.label}
+                              {pressing.unit} {shownDiscIdx + 1}
+                              {pressing.hasDisc && ` · ${shownDisc.label}`}
                             </span>
                             {shownSidesLabel && (
                               <span className="shrink-0 text-[var(--detail-accent)]">
+                                {!pressing.hasDisc && "Side "}
                                 {shownSidesLabel}
                               </span>
                             )}
@@ -3082,7 +3090,7 @@ export function ReleaseDetailPage({
                               <ExternalLink className="h-2.5 w-2.5" />
                             </a>
                           )}
-                          {discSides.length > 0 && showAllTracks && pressing.discs.length === 1 && (
+                          {pressing.hasDisc && discSides.length > 0 && showAllTracks && pressing.discs.length === 1 && (
                             <button
                               type="button"
                               onClick={() => handleSelectDisc(0)}
@@ -4039,36 +4047,38 @@ export function ReleaseDetailPage({
                       </form>
                     </section>
 
-                    <PressingOverrideEditor
-                      key={`pressing-${activeDetail.release_id}-${activeDetail.pressing_override?.updated_at ?? "none"}`}
-                      releaseId={activeDetail.release_id}
-                      formats={activeDetail.formats}
-                      coverSrc={coverSrc}
-                      savedOverride={activeDetail.pressing_override ?? null}
-                      draftOverride={activeDraftPressing}
-                      onDraftChange={handleDraftPressingChange}
-                      onSaved={(record) => {
-                        setDetail((cur) =>
-                          cur && cur.release_id === activeDetail.release_id
-                            ? { ...cur, pressing_override: record }
-                            : cur,
-                        );
-                        setDraftPressingOverride(null);
-                        onChanged();
-                        showToast("Pressing override saved");
-                      }}
-                      onReset={() => {
-                        setDetail((cur) =>
-                          cur && cur.release_id === activeDetail.release_id
-                            ? { ...cur, pressing_override: null }
-                            : cur,
-                        );
-                        setDraftPressingOverride(null);
-                        onChanged();
-                        showToast("Reset to Discogs metadata");
-                      }}
-                      onError={(msg) => setError(msg)}
-                    />
+                    {(pressing.hasDisc || Boolean(activeDetail.pressing_override)) && (
+                      <PressingOverrideEditor
+                        key={`pressing-${activeDetail.release_id}-${activeDetail.pressing_override?.updated_at ?? "none"}`}
+                        releaseId={activeDetail.release_id}
+                        formats={activeDetail.formats}
+                        coverSrc={coverSrc}
+                        savedOverride={activeDetail.pressing_override ?? null}
+                        draftOverride={activeDraftPressing}
+                        onDraftChange={handleDraftPressingChange}
+                        onSaved={(record) => {
+                          setDetail((cur) =>
+                            cur && cur.release_id === activeDetail.release_id
+                              ? { ...cur, pressing_override: record }
+                              : cur,
+                          );
+                          setDraftPressingOverride(null);
+                          onChanged();
+                          showToast("Pressing override saved");
+                        }}
+                        onReset={() => {
+                          setDetail((cur) =>
+                            cur && cur.release_id === activeDetail.release_id
+                              ? { ...cur, pressing_override: null }
+                              : cur,
+                          );
+                          setDraftPressingOverride(null);
+                          onChanged();
+                          showToast("Reset to Discogs metadata");
+                        }}
+                        onError={(msg) => setError(msg)}
+                      />
+                    )}
 
                     <section className="border-t border-[rgba(246,241,232,0.12)] pt-6">
                       <div className="mb-3 flex items-center justify-between">
