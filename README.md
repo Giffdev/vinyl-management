@@ -199,6 +199,7 @@ All secrets and paths are supplied at runtime via environment variables or optio
    docker compose up -d
    ```
    Open `http://localhost:7577` and follow the Day-0 Getting Started checklist to run your first sync.
+   On an empty collection, the shelves populate from the Discogs overview before per-release details and prices finish. An open showcase checks for the first export and updated details for up to 15 minutes; reload later if the import takes longer.
 4. *(Optional)* Publish the **zero-API static showcase** alongside your dashboard: uncomment `SHOWCASE_EXPORT_DIR=/data/showcase-site` in `.env`, then run:
    ```bash
    docker compose --profile showcase up -d

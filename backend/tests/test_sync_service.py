@@ -4,6 +4,7 @@ from pathlib import Path
 
 from app.db import VinylStore
 from app.services.discogs_client import DiscogsError
+from app.services.showcase_exporter import build_showcase_payload
 from app.services.sync_service import SyncService
 
 
@@ -59,6 +60,8 @@ class FakeDiscogsClient:
 
     async def get_release(self, release_id: int):
         self.detail_calls.append(release_id)
+        if release_id not in self._details:
+            raise DiscogsError("Release unavailable")
         return self._details[release_id]
 
     async def get_wantlist(self, username: str):
@@ -185,6 +188,47 @@ async def test_incremental_sync_preserves_purchases_and_refreshes_prices(tmp_pat
     assert len(ps) == 1
     assert ps[0]["discogs_median_usd"] == 150.0
     assert ps[0]["realtime_listings_usd"] == 157.5
+
+
+async def test_first_sync_exports_overview_then_details_before_pricing(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    fake = FakeDiscogsClient(
+        overview=[_make_item(1, 101, "First"), _make_item(2, 202, "Second")],
+        details={101: {"tracklist": [{"title": "Intro", "position": "A1"}]}, 202: {}},
+        stats={101: {}, 202: {}},
+    )
+    exports = []
+
+    def capture():
+        payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
+        exports.append((payload, list(fake.detail_calls), list(fake.stats_calls)))
+
+    svc = SyncService(store, fake, on_collection_changed=capture)
+    run = await svc.run_sync("full")
+    assert run["status"] == "success"
+    assert run["new_releases"] == run["deep_fetched"] == 2
+    (overview, before_details, _), (complete, after_details, before_prices) = exports
+    assert before_details == []
+    assert overview["pending_details"]
+    assert {item["title"] for item in overview["items"]} == {"First", "Second"}
+    assert after_details == [101, 202]
+    assert not complete["pending_details"]
+    assert complete["items"][0]["track_titles"] == ["Intro"]
+    assert before_prices == []
+    assert sorted(fake.stats_calls) == [101, 202]
+
+
+async def test_interrupted_first_sync_keeps_overview_and_retries_details(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    fake = FakeDiscogsClient(overview=[_make_item(1, 101, "First")], details={}, stats={})
+    svc = SyncService(store, fake)
+    failed = await svc.run_sync("light")
+    assert failed["status"] == "failed"
+    assert store.get_release_by_id(101)["details_fetched_at"] is None
+    fake._details[101] = {}
+    retry = await svc.run_sync("light")
+    assert retry["deep_fetched"] == 1
+    assert store.get_release_by_id(101)["details_fetched_at"]
 
 
 async def test_username_auto_discovery(tmp_path: Path):

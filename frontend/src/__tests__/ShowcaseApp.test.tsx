@@ -99,6 +99,28 @@ describe("ShowcaseApp", () => {
     vi.restoreAllMocks();
   });
 
+  it("refreshes empty and provisional exports, then stops once details arrive", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      for (const data of [
+        { ...MOCK_DATA, generated_at: "first", items: [], total_records: 0 },
+        { ...MOCK_DATA, generated_at: "second", pending_details: true },
+        MOCK_DATA,
+      ]) {
+        fetchSpy.mockResolvedValueOnce({ ok: true, json: async () => data } as Response);
+      }
+      await act(async () => { render(<ShowcaseApp />); });
+      expect(screen.getByText("No records yet")).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(screen.getByText("Nier Automata")).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("renders read-only walnut shelf, hides management/prices/ratings, and supports disc focus", async () => {
     const originalInnerWidth = window.innerWidth;
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });

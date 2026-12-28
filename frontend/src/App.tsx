@@ -685,6 +685,14 @@ export function App() {
         setSyncStatus(next);
         if (!next.progress.running) {
           await loadAll();
+        } else if (
+          !items.length && next.progress.job_type !== "prices" && next.progress.current > 0
+        ) {
+          const [col, st] = await Promise.all([api.getCollection(), api.getStats(10)]);
+          if (!active) return;
+          setItems(col.items);
+          setFacets(col.facets);
+          setStats(st);
         }
       } catch {
         // retry on next tick
@@ -704,7 +712,7 @@ export function App() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [syncStatus?.progress.running, loadAll]);
+  }, [syncStatus?.progress.running, items.length, loadAll]);
 
   // Poll wantlist monitor progress while active
   useEffect(() => {
