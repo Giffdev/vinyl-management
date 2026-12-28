@@ -197,6 +197,48 @@ describe("CollectionPage", () => {
     expect(within(row("Nier Automata Vinyl")).getByText("Unknown")).toBeInTheDocument();
   });
 
+  it("offers a Media filter only when the collection mixes media, and filters by it", async () => {
+    const user = userEvent.setup();
+    const props = {
+      facets: FACETS,
+      stats: null,
+      inboxCount: 0,
+      loading: false,
+      onSelectRelease: vi.fn(),
+      onOpenInbox: vi.fn(),
+    };
+    const { unmount } = render(<CollectionPage items={SAMPLE_ITEMS} {...props} />);
+    expect(screen.queryByLabelText("Filter by media")).not.toBeInTheDocument();
+    unmount();
+
+    const mixed: ReleaseSummary[] = [
+      ...SAMPLE_ITEMS,
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 3,
+        release_id: 303,
+        title: "Born To Die CD",
+        formats: [{ name: "CD", qty: "1", text: "", descriptions: ["Album"] }],
+      },
+    ];
+    render(<CollectionPage items={mixed} {...props} />);
+    const media = screen.getByLabelText("Filter by media");
+    expect(within(media).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "All Media",
+      "Vinyl (2)",
+      "CD (1)",
+    ]);
+
+    await user.selectOptions(media, "CD");
+    expect(screen.getByText("Born To Die CD")).toBeInTheDocument();
+    expect(screen.queryByText("The Odyssey OST")).not.toBeInTheDocument();
+
+    await user.selectOptions(media, "Vinyl");
+    expect(screen.queryByText("Born To Die CD")).not.toBeInTheDocument();
+    expect(screen.getByText("The Odyssey OST")).toBeInTheDocument();
+    expect(screen.getByText("Nier Automata Vinyl")).toBeInTheDocument();
+  });
+
   it("filters by archived receipt and missing receipt status", async () => {
     const user = userEvent.setup();
     const withReceipts: ReleaseSummary[] = [

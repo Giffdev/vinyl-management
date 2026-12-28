@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   computeProportionalLoadedPrice,
   convertCurrencyToUsd,
+  countMediaTypes,
   extractFormatTags,
+  extractMediaTypes,
   formatPct,
   formatUsd,
 } from "../lib/format";
@@ -38,5 +40,32 @@ describe("format utilities", () => {
     expect(tags).toContain("2×LP");
     expect(tags).toContain("Colored Vinyl");
     expect(tags).toContain("Limited Edition");
+  });
+
+  it("extracts physical media, skipping box set wrappers, and counts them vinyl first", () => {
+    expect(extractMediaTypes([{ name: "Vinyl", qty: "2", text: "", descriptions: ["LP"] }])).toEqual([
+      "Vinyl",
+    ]);
+    const box = [
+      { name: "Box Set", qty: "1", text: "", descriptions: [] },
+      { name: "CD", qty: "1", text: "", descriptions: [] },
+      { name: "Vinyl", qty: "1", text: "", descriptions: ["LP"] },
+      { name: "DVD", qty: "1", text: "", descriptions: [] },
+    ];
+    expect(extractMediaTypes(box)).toEqual(["CD", "Vinyl", "DVD"]);
+    expect(extractMediaTypes([{ name: "8-Track Cartridge", qty: "1", text: "", descriptions: [] }])).toEqual([
+      "8-Track Cartridge",
+    ]);
+    expect(extractMediaTypes([{ name: "All Media", qty: "1", text: "", descriptions: [] }])).toEqual([
+      "Other",
+    ]);
+
+    const cd = { formats: [{ name: "CDr", qty: "1", text: "", descriptions: [] }] };
+    const lp = { formats: [{ name: "Vinyl", qty: "1", text: "", descriptions: [] }] };
+    expect(countMediaTypes([cd, cd, { formats: box }, lp])).toEqual([
+      ["Vinyl", 2],
+      ["CD", 3],
+      ["DVD", 1],
+    ]);
   });
 });

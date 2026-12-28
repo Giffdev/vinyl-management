@@ -1009,6 +1009,49 @@ describe("ShowcaseApp", () => {
     }
   });
 
+  it("filters the shelf by media when the collection mixes vinyl and CDs", async () => {
+    const items = [
+      MOCK_DATA.items[0],
+      {
+        ...MOCK_DATA.items[1],
+        title: "Nier Automata CD",
+        formats: [{ name: "CD", qty: "2", text: null, descriptions: ["Album"] }],
+      },
+    ];
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...MOCK_DATA, items }),
+    } as Response);
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    await screen.findByText("Friends Vinyl Shelf");
+    const ids = () =>
+      Array.from(container.querySelectorAll("[data-release-card]"), (el) =>
+        el.getAttribute("data-release-card"),
+      );
+
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    const media = screen.getByLabelText("Filter by media");
+    expect(within(media).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "All Media",
+      "Vinyl (1)",
+      "CD (1)",
+    ]);
+    await user.selectOptions(media, "CD");
+    expect(ids()).toEqual(["302"]);
+    expect(window.location.hash).toBe("#/?media=CD");
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(ids()).toEqual(["302", "301"]);
+    expect(window.location.hash).toBe("#/");
+
+    act(() => {
+      window.location.hash = "#/?media=CD";
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    await waitFor(() => expect(ids()).toEqual(["302"]));
+    expect(media).toHaveValue("CD");
+  });
+
   it("defaults to Recently Purchased (purchase_date desc) and switches to Title sort asc/desc", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,

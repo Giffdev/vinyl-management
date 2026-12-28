@@ -368,6 +368,7 @@ export interface CollectionViewState {
   genreFilter: string;
   retailerFilter: string;
   formatFilter: string;
+  mediumFilter: string;
   seriesFilter: string;
   artistFilter: string;
   mediaTypeFilter: "ALL" | SeriesMediaType;
