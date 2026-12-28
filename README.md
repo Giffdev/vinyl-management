@@ -1,10 +1,10 @@
 # Vinyl Archive & Management
 
-A self-hosted **Discogs Vinyl Collection Dashboard & Public Static Showcase** built with **FastAPI**, **SQLite**, **React + TypeScript + Tailwind CSS**, and **Recharts** — designed around a **Warm Analog Listening Room** aesthetic with physical walnut shelves, procedural multi-LP vinyl rendering, interactive disc inspection, financial bookkeeping, and a zero-API static showcase mode for sharing your collection publicly.
+A self-hosted **Discogs Vinyl Collection Dashboard & Public Static Showcase** built with **FastAPI**, **SQLite**, **React + TypeScript + Tailwind CSS**, and **Recharts** — designed around a **Warm Analog Listening Room** aesthetic with physical walnut shelves, procedural multi-LP vinyl rendering, interactive disc inspection, **Collector DNA** (interactive Color Spectrum Wheel & 2D Physics Pressing Crate), **Apple Music track previews** with a draggable mini-player, financial bookkeeping, and a zero-API static showcase mode for sharing your collection publicly.
 
 Packaged as a single multi-stage Docker container published to GHCR, with zero hardcoded secrets, usernames, or private host paths.
 
-![Walnut Record Shelf with Proportional 7-inch and 12-inch Sleeves](docs/screenshots/shelf.webp)
+![Walnut Record Shelf with Proportional Sleeves and Artist Captions](docs/screenshots/shelf.webp)
 
 ---
 
@@ -13,14 +13,26 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
 <table>
   <tr>
     <td width="50%" valign="top">
-      <strong>Gatefold Detail &amp; Multi-LP Box Sets</strong><br />
-      Cover-extracted album-world gradients, cover-matched 3D box thickness, fanned spinning vinyls across 13 pressing finishes, and per-disc tracklist switching.<br /><br />
-      <img src="docs/screenshots/gatefold-detail.webp" alt="Gatefold detail view of a 6LP Galaxy Box Set" />
+      <strong>Live Liquid-Filled Vinyl &amp; 3D Disc Flip</strong><br />
+      Pull any disc onto center stage and drag to slosh live gravity-reactive liquid inside the grooves, then flip in 3D between sides while the liquid responds in real time.<br /><br />
+      <img src="docs/screenshots/liquid-vinyl.webp" alt="Animated demo of a blue liquid-filled magenta transparent LP sloshing and flipping in 3D to Side B" />
     </td>
     <td width="50%" valign="top">
-      <strong>Interactive Disc Inspection (Click or Drag)</strong><br />
-      Pull any LP out to the foreground by clicking or dragging; focus switches directly to that disc's sides and tracks while neighboring discs stay layered behind.<br /><br />
-      <img src="docs/screenshots/disc-focus.webp" alt="Disc-focused inspection of an 8LP splatter box set" />
+      <strong>Collector DNA — Interactive Physics Pressing Crate</strong><br />
+      Drag and fling discs across the 2D physics pile to trigger explosion shockwaves, bounce physics, sibling-album highlight links, and floating record cards.<br /><br />
+      <img src="docs/screenshots/physics-crate.webp" alt="Animated demo of flinging discs in the Collector DNA 2D Physics Pressing Crate with sibling links glowing" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Collector DNA — Color Spectrum Wheel</strong><br />
+      Explore your collection along a 360° interactive hue wheel switching between filled color swatches, cover art wedges, and vibrant vs. dominant hue modes.<br /><br />
+      <img src="docs/screenshots/dna-wheel.webp" alt="Collector DNA Color Spectrum Wheel with an album wedge selected" />
+    </td>
+    <td width="50%" valign="top">
+      <strong>Multi-LP Gatefold &amp; Floating Audio Mini-Player</strong><br />
+      Fanned multi-LP metallic marble rendering paired with Apple Music track previews, a draggable spinning vinyl mini-player, and an animated vertical volume fader.<br /><br />
+      <img src="docs/screenshots/gatefold-player.webp" alt="3LP gold metallic marble gatefold with active track preview, expanded FloatingVinylPuck mini-player, and vertical volume fader" />
     </td>
   </tr>
 </table>
@@ -32,24 +44,32 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
 ### Collection & Walnut Record Shelves (`#/`)
 - **Shelf sorting:** Use **Sort by** on the dashboard or showcase toolbar. Title and Artist start A–Z; toggle to Z–A to reverse. Artist order ignores leading “The”, “A”, and “An” without changing displayed names. Each shelf remembers its own order in this browser, even when you clear filters.
 - **By Artist:** Groups start in name order (A–Z). Use **Sort artists by** to reverse names or choose **Record count** (most or fewest matching records first, ties A–Z). **Sort records by** controls the albums inside each group independently.
-- **Warm Analog Listening Room UI:** Tactile walnut planks with overhead jacket lighting, proportional sleeve sizing (**12"**, **10"**, and **7"** singles resting flush on the shelf while mixed `2LP + bonus 7"` sets stay full 12" size), and a compact sortable table toggle.
-- **Coupled-Carousel Grouping:** Switch smoothly between **All**, **By Franchise** (AI-assisted or manual Anime / Game / Movie / TV / Other grouping), and **By Artist** with animated shelf sweeps and synchronized walnut plank motion.
-- **Instant Navigation:** Sticky search & filter bar (`/` or `⌘K` / `Ctrl+K` across title, artist, label, catalog #, tracklist, and notes), multi-facet filters (Style, Franchise, Artist, Genre, Format, Retailer, Purchase / Receipt status, Rating), and a floating **↑ Top** button.
+- **Warm Analog Listening Room UI:** Tactile walnut planks with overhead jacket lighting, proportional sleeve sizing (**12"**, **10"**, and **7"** singles resting flush on the shelf while mixed `2LP + bonus 7"` sets stay full 12" size), sleeve **artist captions** underneath each jacket, **numbered edition** badge stamps, and a compact sortable table toggle displaying cleaned Discogs artist names.
+- **Coupled-Carousel Grouping:** Switch smoothly between **All**, **By Franchise** (AI-assisted or manual Anime / Game / Movie / TV / Other grouping with a single-record franchise toggle and Franchise Manager batch **Save all**), and **By Artist** with animated shelf sweeps and synchronized walnut plank motion.
+- **Instant Navigation:** Sticky search & filter bar (`/` or `⌘K` / `Ctrl+K` across title, artist, label, catalog #, tracklist, and notes), multi-facet filters (Style, Franchise, Artist, Genre, Format, Edition, Retailer, Purchase / Receipt status, Rating), and a floating **↑ Top** button.
+- **Progressive First-Sync Shelves:** On an empty collection, shelves populate from the Discogs overview before per-release details and prices finish streaming in.
 - **High-Resolution Cover Upgrades:** Built-in cover picker with MusicBrainz/Cover Art Archive & custom URL search, local cover caching, automatic aspect/resolution audit, and color palette extraction.
 - **Exact pressing photos:** In **Change Cover**, browse the Discogs photos for your specific release and select a front, back, or alternate sleeve to cache as the cover. Under **Vinyl Pressing Appearance**, choose each LP side and select a center label (or a full-face photo for Picture Disc). Save the override to show it on the dashboard and showcase. Side images load from Discogs; unassigned or unavailable sides use the original rendering. Nothing is written back to Discogs.
 
-### Interactive Gatefold Album Detail (`#/release/<id>`)
+### Interactive Gatefold Album Detail (`#/release/<id>`) & Audio Previews
 - **13 Procedural Vinyl Pressing Finishes** rendered off the main thread in a priority **Web Worker** pool:
   - *Classic Black*, *Solid*, *Translucent / Clear*, *Glow in the Dark*, *Splatter*, *Swirl / Marble*, *Striped*, *Smoke / Haze*, *Split (Half/Half)*, *Metallic*, *Galaxy*, *Liquid / Oil Fill* (with live gravity & drag slosh physics), and *Picture Disc* (full-bleed cover art under pressed grooves).
   - Discogs formats marked `Glow In The Dark`, `Glow-in-the-Dark`, or `GITD` use the stated color or default to pale green. Adjust the body and glow tints under **Manage & Ledger → Vinyl Pressing Appearance**.
+- **Audio Previews & Floating Vinyl Mini-Player:** Play Apple Music **30s/90s track previews** with continuous side/disc auto-advance and automatic 3D flip/swap across discs. Playback stays active in a draggable 4-corner spinning vinyl mini-player (`FloatingVinylPuck`) with a corner-aware animated vertical volume fader and mute toggle (`M` shortcut, `localStorage`-persisted volume/mute, automatic mute-only fallback on iOS/iPadOS), plus per-release preview curation and live detail refresh during active first sync.
 - **Physical Packaging & Motion:** Weight-ordered FLIP open/close animations (`1LP` → `2LP` → `3LP` → `Box Set`), cover-matched 3D box thickness, 4-beat sibling album switching (`←` / `→`), click-or-drag disc pull-out & return, and manual per-disc pressing visual overrides.
 - **Integrated Collector Management (`Manage & Ledger` tab):**
   - Local purchase ledger with retailer autocomplete and built-in **FX & proportional shipping split calculator**.
   - Live **Discogs** editing (5-star rating, Media & Sleeve condition, Folder move, Notes, and Remove with confirmation).
   - Per-release **Price History** chart with paid reference line, archived receipts viewer, tracklist, and video links.
 
+### Collector DNA (`#/stats/dna` & Showcase `#/dna`)
+- **Color Spectrum Wheel:** Interactive 360° hue wheel mapping extracted cover palettes (automatically warming missing palettes) with filled-color or cover-art wedge views, vibrant vs. dominant hue modes, and a center inspection card linking straight to the album gatefold.
+- **2D Physics Pressing Crate:** Toss, drag, and fling your discs across a live physics pile to trigger explosion shockwaves and glowing sibling-album highlight links. Includes a configurable **Max Visible Discs** cap and **Shuffle** control for large collections, plus `localStorage`-persisted tuning sliders (explosion power, fling threshold, bounciness, backdrop brightness, and link contrast).
+- **Pressing Breakdown:** Price-free finish distribution and rarity breakdown across your shelf, shared identically between the private dashboard and the public static showcase.
+
 ### Zero-API Public Static Showcase (`SHOWCASE_EXPORT_DIR`)
 Share your collection publicly without exposing FastAPI, SQLite, Discogs tokens, or financial data:
+- **Shelf & Collector DNA:** Exports both the interactive walnut **Shelf** (`#/`) and price-free **Collector DNA** (`#/dna`) views, along with static resized cover thumbnails (`160px` / `512px`), per-side disc artwork, Apple Music track previews with persisted volume, and independent shelf sort persistence.
 - **Strict Allowlist Exporter:** Exports only public catalog metadata (title, artists, year, genres, styles, labels, formats, cached HD covers, extracted palettes, franchises, pressing overrides, tracklist, videos). All prices, valuations, receipts, notes, conditions, ratings, `date_added`, wantlist, and preorders are stripped at export time.
 - **Standalone Static Bundle (`dist-showcase/`):** Built as a separate Vite entry (`~350 kB` JS, CI-verified **0 `/api/` references**) that fetches a single static `./data/collection.json` and `./covers/*`.
 - **Automatic Refresh:** Debounced atomic exports run on startup and whenever your collection, covers, franchises, or pressing overrides change — plus an on-demand **Rebuild Now** button in Settings.
@@ -58,9 +78,9 @@ Share your collection publicly without exposing FastAPI, SQLite, Discogs tokens,
 ### Portfolio, Purchases, Wantlist & Settings
 - **Portfolio (`#/stats`):** Total Cost, 4-tier fallback valuation (ignoring junk placeholder listings), Discogs official Min/Median/Max, Net Gain/Loss, interactive **Portfolio Value Over Time** chart (`30D` / `90D` / `1Y` / `ALL`), Top Winners & Losers, and breakdowns by Style, Retailer, Release Year, Format, Genre, and Monthly Spend.
 - **Purchases (`#/purchases`):**
-  - **Inbox & Receipt Intake:** Persistent background AI intake queue supporting multi-file screenshots and PDFs (OpenRouter vision/PDF), structured order extraction, inline item editing, multi-record bundle splitting, and local receipt archiving.
-  - **Preorders & Unassigned Purchases:** Full CRUD with *Arrived → Link Release* and *Match to Release*.
-- **Wantlist (`#/wantlist`):** Tiered lowest-price monitoring (`High` 5 min, `Normal` 30 min, `Paused` daily sync), in-app deal alerts (`target_hit`, `back_in_stock`, `price_drop`, `new_low`) with cooldown deduplication, and change-only price history charts.
+  - **Inbox & Receipt Intake:** Persistent background AI intake queue supporting multi-file screenshots and PDF batch intake (OpenRouter vision/PDF), direct **mobile camera receipt capture**, structured order extraction, inline item editing, multi-record bundle splitting, and local receipt archiving.
+  - **Orders & Pre-orders:** Unified view with an `order` / `preorder` type toggle, full CRUD, *Arrived → Link Release*, and *Match to Release* workflows.
+- **Wantlist (`#/wantlist`):** Tiered lowest-price monitoring (`High` 5 min, `Normal` 30 min, `Paused` daily sync), a fast **`Sync Wantlist`** button alongside 15-minute background Discogs membership sync, in-app deal alerts (`target_hit`, `back_in_stock`, `price_drop`, `new_low`) with cooldown deduplication, and change-only price history charts.
 - **Settings (`#/settings`):** Manual Light Sync, Refresh All Prices, Full Sync, configurable Price Refresh Cadence (`daily` / `weekly` / `rolling`), editable FX rates, Static Showcase Export status/rebuild, and one-click JSON/CSV backups.
 
 ---
@@ -220,7 +240,7 @@ All secrets and paths are supplied at runtime via environment variables or optio
 ```bash
 uv venv backend/.venv
 uv pip install --python backend/.venv/bin/python -e "backend[dev]"
-backend/.venv/bin/ruff check backend/app backend/tests tests/integration
+(cd backend && .venv/bin/ruff check app tests ../tests/integration)
 backend/.venv/bin/pytest -v backend/tests
 DATA_DIR=./data STATIC_DIR=./frontend/dist DISCOGS_ENV_FILE=/path/to/discogs.env \
   backend/.venv/bin/uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 7577
