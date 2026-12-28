@@ -83,6 +83,7 @@ import {
 import {
   type DiscFace,
   getDiscSideLabels,
+  partitionOtherMediaTracks,
   partitionTracksByDisc,
   PKG_PHYSICS,
   resolveTrackDiscAndSide,
@@ -444,7 +445,13 @@ export function ReleaseDetailPage({
     () => partitionTracksByDisc(activeDetail?.tracklist ?? [], pressing.discs.length),
     [activeDetail?.tracklist, pressing.discs.length],
   );
-  const allSides = useMemo(() => discSides.flat(), [discSides]);
+  const allSides = useMemo(
+    () =>
+      discSides.length > 0
+        ? [...discSides.flat(), ...partitionOtherMediaTracks(activeDetail?.tracklist ?? [])]
+        : [],
+    [discSides, activeDetail?.tracklist],
+  );
 
   useEffect(() => {
     if (!globalPreview && localPreviewAudio.playingKey === null) {
