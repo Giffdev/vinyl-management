@@ -735,7 +735,9 @@ export const CollectionPage = memo(function CollectionPage({
     const hasMultiGroup = allGroups.some((g) => g.items.length >= 2);
     const hasFocusFilter =
       query.trim() !== "" || seriesFilter !== "ALL" || artistFilter !== "ALL";
-    const applyMultiFilter = onlyMultiGroups && !hasFocusFilter && hasMultiGroup;
+    // Every franchise keeps its own shelf; only artist grouping can hide 1-record groups.
+    const applyMultiFilter =
+      groupBy === "artist" && onlyMultiGroups && !hasFocusFilter && hasMultiGroup;
     const visibleGroups = applyMultiFilter
       ? allGroups.filter((g) => g.items.length >= 2)
       : allGroups;
@@ -751,20 +753,7 @@ export const CollectionPage = memo(function CollectionPage({
   }, [filtered, groupBy, onlyMultiGroups, query, seriesFilter, artistFilter, artistSort]);
 
   const totalSingletonGroups = useMemo(() => {
-    if (groupBy === "none") return 0;
-    if (groupBy === "series") {
-      const counts = new Map<string, number>();
-      for (const item of filtered) {
-        if (item.series?.name) {
-          counts.set(item.series.name, (counts.get(item.series.name) ?? 0) + 1);
-        }
-      }
-      let singletons = 0;
-      for (const c of counts.values()) {
-        if (c === 1) singletons += 1;
-      }
-      return singletons;
-    }
+    if (groupBy !== "artist") return 0;
     const artistBuckets = new Map<string, { key: string; title: string; items: ReleaseSummary[] }>();
     for (const item of filtered) {
       const nonVarious = extractCleanArtists(item.artists).filter(
@@ -1843,8 +1832,7 @@ export const CollectionPage = memo(function CollectionPage({
             {groupedSections.hiddenSingletons > 0 && (
               <div className="shelf-footer-block text-center font-mono text-[10.5px] text-[#a39686]">
                 <span>
-                  {groupedSections.hiddenSingletons} single-record{" "}
-                  {groupBy === "series" ? "franchise" : "artist"}
+                  {groupedSections.hiddenSingletons} single-record artist
                   {groupedSections.hiddenSingletons === 1 ? "" : "s"} hidden.{" "}
                 </span>
                 <button

@@ -335,23 +335,24 @@ describe("CollectionPage", () => {
 
     await user.selectOptions(seriesSelect, "ALL");
 
-    // Group by Franchise defaults to 2+ groups, hides 1-record Celeste until toggled, collapses untagged
+    // Group by Franchise shows every franchise, including 1-record Celeste, and collapses untagged
     await user.click(screen.getByRole("button", { name: "By Franchise" }));
     expect(screen.getByRole("heading", { name: "Demon Slayer" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Celeste" })).not.toBeInTheDocument();
-    expect(screen.getByText("Standalone / Untagged (2)")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: /Include 1-Record/i }));
     expect(screen.getByRole("heading", { name: "Celeste" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Include 1-Record/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/single-record/)).not.toBeInTheDocument();
+    expect(screen.getByText("Standalone / Untagged (2)")).toBeInTheDocument();
 
     // Expand Standalone / Untagged bucket
     await user.click(screen.getByRole("button", { name: /Standalone \/ Untagged \(2\)/i }));
     expect(screen.getByText("Compilation LP")).toBeInTheDocument();
 
-    // Group by Artist clusters Lisa (2) and puts Various in collapsed bucket
+    // Group by Artist still defaults to 2+ records: clusters Lisa (2), hides 1-record artists,
+    // and puts Various in collapsed bucket
     await user.click(screen.getByRole("button", { name: "By Artist" }));
-    await user.click(screen.getByRole("button", { name: "2+ Records Only" }));
     expect(screen.getByRole("heading", { name: "Lisa" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Lena Raine" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Include 1-Record/i })).toBeInTheDocument();
     expect(screen.getByText("Various Artists (1)")).toBeInTheDocument();
 
     // Open Franchise Manager modal
