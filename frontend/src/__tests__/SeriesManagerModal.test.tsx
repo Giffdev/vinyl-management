@@ -153,3 +153,64 @@ describe("SeriesManagerModal refresh after saving", () => {
     expect(screen.getByRole("button", { name: /Rename \/ Merge/ })).toBeInTheDocument();
   });
 });
+
+describe("SeriesManagerModal Save all", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function editBothRows() {
+    vi.spyOn(api, "getSeriesStatus").mockResolvedValue(makeStatus());
+    render(<Harness />);
+    await waitFor(() => expect(api.getSeriesStatus).toHaveBeenCalled());
+    await userEvent.click(screen.getByRole("button", { name: /All Releases/ }));
+    expect(screen.getByRole("button", { name: "Save all" })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("Franchise for Alpha OST"), {
+      target: { value: "Star Wars" },
+    });
+    fireEvent.change(screen.getByLabelText("Media type for Alpha OST"), {
+      target: { value: "movie" },
+    });
+    fireEvent.change(screen.getByLabelText("Franchise for Beta OST"), {
+      target: { value: "Cuphead" },
+    });
+    fireEvent.change(screen.getByLabelText("Media type for Beta OST"), {
+      target: { value: "game" },
+    });
+  }
+
+  it("saves every edited row", async () => {
+    const setReleaseSeries = vi
+      .spyOn(api, "setReleaseSeries")
+      .mockImplementation(
+        async (releaseId): Promise<ReleaseSeriesResponse> => ({ release_id: releaseId, series: null }),
+      );
+    await editBothRows();
+    await userEvent.click(screen.getByRole("button", { name: "Save all (2)" }));
+
+    await waitFor(() => expect(setReleaseSeries).toHaveBeenCalledTimes(2));
+    expect(setReleaseSeries).toHaveBeenCalledWith(1, { series_name: "Star Wars", media_type: "movie" });
+    expect(setReleaseSeries).toHaveBeenCalledWith(2, { series_name: "Cuphead", media_type: "game" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save all" })).toBeDisabled());
+    expect(api.getSeriesStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps failed rows pending and reports how many saved", async () => {
+    vi.spyOn(api, "setReleaseSeries").mockImplementation(
+      async (releaseId): Promise<ReleaseSeriesResponse> => {
+        if (releaseId === 2) throw new Error("Release 2 not found in collection");
+        return { release_id: releaseId, series: null };
+      },
+    );
+    await editBothRows();
+    await userEvent.click(screen.getByRole("button", { name: "Save all (2)" }));
+
+    expect(
+      await screen.findByText("Saved 1 of 2. Release 2 not found in collection"),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Franchise for Alpha OST")).toHaveValue("");
+    expect(screen.getByLabelText("Franchise for Beta OST")).toHaveValue("Cuphead");
+    expect(screen.getByRole("button", { name: "Save all (1)" })).toBeEnabled();
+  });
+});

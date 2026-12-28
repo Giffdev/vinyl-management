@@ -58,6 +58,7 @@ export function SeriesManagerModal({
   const [draftNames, setDraftNames] = useState<Record<number, string>>({});
   const [draftMedia, setDraftMedia] = useState<Record<number, SeriesMediaType>>({});
   const [savingReleaseId, setSavingReleaseId] = useState<number | null>(null);
+  const [savingAll, setSavingAll] = useState(false);
 
   useBodyScrollLock(open);
   const { mounted, exiting } = useAnimatedMount(open, 150);
@@ -137,6 +138,33 @@ export function SeriesManagerModal({
 
   if (!mounted) return null;
 
+  const releaseDraft = (item: ReleaseSummary) => {
+    const rid = item.release_id;
+    const name = rid in draftNames ? draftNames[rid] : (item.series?.name ?? "");
+    const mediaType = rid in draftMedia ? draftMedia[rid] : (item.series?.media_type ?? "other");
+    const dirty =
+      name.trim() !== (item.series?.name ?? "") ||
+      (name.trim() !== "" && mediaType !== (item.series?.media_type ?? "other"));
+    return { name, mediaType, dirty };
+  };
+
+  const seenPending = new Set<number>();
+  const pendingReleases = items.filter((item) => {
+    if (seenPending.has(item.release_id)) return false;
+    seenPending.add(item.release_id);
+    return releaseDraft(item).dirty;
+  });
+
+  const clearReleaseDrafts = (releaseIds: number[]) => {
+    const drop = <T,>(prev: Record<number, T>) => {
+      const next = { ...prev };
+      for (const rid of releaseIds) delete next[rid];
+      return next;
+    };
+    setDraftNames(drop);
+    setDraftMedia(drop);
+  };
+
   const handleAutoTag = async (mode: "untagged" | "retag_ai") => {
     setAutoTagging(true);
     setError(null);
@@ -184,22 +212,48 @@ export function SeriesManagerModal({
         series_name: seriesName && seriesName.trim() ? seriesName.trim() : null,
         media_type: mediaType,
       });
-      setDraftNames((prev) => {
-        const next = { ...prev };
-        delete next[releaseId];
-        return next;
-      });
-      setDraftMedia((prev) => {
-        const next = { ...prev };
-        delete next[releaseId];
-        return next;
-      });
+      clearReleaseDrafts([releaseId]);
       await loadStatus();
       onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save franchise tag");
     } finally {
       setSavingReleaseId(null);
+    }
+  };
+
+  const handleSaveAllReleaseTags = async () => {
+    const pending = pendingReleases.map((item) => ({
+      releaseId: item.release_id,
+      ...releaseDraft(item),
+    }));
+    if (pending.length === 0) return;
+    setSavingAll(true);
+    setError(null);
+    const saved: number[] = [];
+    let firstError: string | null = null;
+    try {
+      for (const { releaseId, name, mediaType } of pending) {
+        try {
+          await api.setReleaseSeries(releaseId, {
+            series_name: name.trim() || null,
+            media_type: mediaType,
+          });
+          saved.push(releaseId);
+        } catch (err) {
+          firstError ??= err instanceof Error ? err.message : "Failed to save franchise tag";
+        }
+      }
+      clearReleaseDrafts(saved);
+      if (saved.length > 0) {
+        await loadStatus();
+        onRefresh();
+      }
+      if (firstError) {
+        setError(`Saved ${saved.length} of ${pending.length}. ${firstError}`);
+      }
+    } finally {
+      setSavingAll(false);
     }
   };
 
@@ -485,15 +539,29 @@ export function SeriesManagerModal({
             )
           ) : (
             <div className="space-y-3">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
-                <input
-                  type="text"
-                  value={releaseQuery}
-                  onChange={(e) => setReleaseQuery(e.target.value)}
-                  placeholder="Filter releases by title, artist, or franchise..."
-                  className="w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep py-2 pl-9 pr-3 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
-                />
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
+                  <input
+                    type="text"
+                    value={releaseQuery}
+                    onChange={(e) => setReleaseQuery(e.target.value)}
+                    placeholder="Filter releases by title, artist, or franchise..."
+                    className="w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep py-2 pl-9 pr-3 text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={savingAll || savingReleaseId !== null || pendingReleases.length === 0}
+                  onClick={handleSaveAllReleaseTags}
+                  className="shrink-0 rounded-[2px] bg-accent px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-40"
+                >
+                  {savingAll
+                    ? "Saving..."
+                    : pendingReleases.length > 0
+                      ? `Save all (${pendingReleases.length})`
+                      : "Save all"}
+                </button>
               </div>
               <datalist id="franchise-release-options">
                 {franchiseOptions.map((name) => (
@@ -503,15 +571,12 @@ export function SeriesManagerModal({
               <div className="divide-y divide-ink/[0.08]">
                 {filteredReleases.map((item) => {
                   const rid = item.release_id;
-                  const draftName =
-                    rid in draftNames ? draftNames[rid] : (item.series?.name ?? "");
-                  const draftType =
-                    rid in draftMedia ? draftMedia[rid] : (item.series?.media_type ?? "other");
-                  const isDirty =
-                    draftName.trim() !== (item.series?.name ?? "") ||
-                    (draftName.trim() !== "" &&
-                      draftType !== (item.series?.media_type ?? "other"));
-                  const busy = savingReleaseId === rid;
+                  const {
+                    name: draftName,
+                    mediaType: draftType,
+                    dirty: isDirty,
+                  } = releaseDraft(item);
+                  const busy = savingAll || savingReleaseId === rid;
                   return (
                     <div
                       key={rid}
