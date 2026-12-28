@@ -1,4 +1,5 @@
 import type { FormatInfo } from "../types";
+import { mediumOfFormat } from "./media";
 
 export function formatUsd(value: number | null | undefined, showSign = false): string {
   if (value === null || value === undefined || Number.isNaN(value)) {
@@ -105,17 +106,6 @@ export function extractFormatTags(formats: FormatInfo[]): string[] {
   return Array.from(tags).sort();
 }
 
-const MEDIA_TYPE_NAMES: Array<[RegExp, string]> = [
-  [/^(vinyl|lathe cut|flexi-disc)$/i, "Vinyl"],
-  [/^(cd|cdr|cdv|hybrid)$/i, "CD"],
-  [/^sacd$/i, "SACD"],
-  [/^(dvd|dvdr|hd dvd)$/i, "DVD"],
-  [/^blu-?ray(-r)?$/i, "Blu-ray"],
-  [/^(cassette|microcassette)$/i, "Cassette"],
-  [/^minidisc$/i, "MiniDisc"],
-  [/^file$/i, "Digital"],
-];
-
 // Discogs packaging entries that hold other media rather than being a medium themselves.
 const MEDIA_WRAPPER_NAMES = new Set(["box set", "all media"]);
 
@@ -125,7 +115,7 @@ export function extractMediaTypes(formats: FormatInfo[]): string[] {
   for (const fmt of formats || []) {
     const name = (fmt.name || "").trim();
     if (!name || MEDIA_WRAPPER_NAMES.has(name.toLowerCase())) continue;
-    media.add(MEDIA_TYPE_NAMES.find(([re]) => re.test(name))?.[1] ?? name);
+    media.add(mediumOfFormat(name)?.type ?? name);
   }
   if (media.size === 0) media.add("Other");
   return Array.from(media);
