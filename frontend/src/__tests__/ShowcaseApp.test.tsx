@@ -1345,6 +1345,36 @@ describe("ShowcaseApp", () => {
     expect(window.location.hash).toBe("#/?view=list&artist=Lorien+Testard");
   });
 
+  it("shows a cassette as its sleeve and tracklist, with no disc to pull out", async () => {
+    const tape = {
+      ...MOCK_DATA.items[0],
+      formats: [{ name: "Cassette", qty: "2", text: "", descriptions: ["Album"] }],
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...MOCK_DATA, items: [tape, MOCK_DATA.items[1]] }),
+    } as Response);
+    window.location.hash = "#/release/301";
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Clair Obscur OST" }),
+    ).toBeInTheDocument();
+
+    expect(container.querySelector("[data-disc-idx]")).toBeNull();
+    expect(container.querySelector("[data-swatch-idx]")).toBeNull();
+    expect(screen.queryByText(/Click or drag/i)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Preview Lumiere" }).length).toBeGreaterThan(0);
+
+    const switcher = screen.getByRole("group", { name: "Filter tracklist by disc" });
+    await user.click(within(switcher).getByRole("button", { name: "Cassette 2" }));
+    expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("mobile-disc-tracklist-sheet")).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: "Preview Lumiere" })).toHaveLength(0);
+    expect(screen.getByText("Canvas")).toBeInTheDocument();
+    expect(screen.queryByText(/^Cassette 2 ·/)).not.toBeInTheDocument();
+  });
+
   it("ignores stale sort options and still sorts when storage is full", async () => {
     window.localStorage.setItem("vinyl-archive:showcase-sort:v1", '{"sortBy":"old","sortDir":"asc"}');
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {

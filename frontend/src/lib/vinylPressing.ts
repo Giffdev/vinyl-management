@@ -224,6 +224,8 @@ export interface VinylPressingSpec {
   discs: VinylDiscSpec[];
   /** False for releases with no vinyl (CD, cassette, …), which have no A/B sides. */
   isVinyl: boolean;
+  /** False for cassettes, digital files and other media with no disc to pull out of the sleeve. */
+  hasDisc: boolean;
   /** What one disc/item is called: "LP", "CD", "Cassette", … */
   unit: string;
 }
@@ -814,7 +816,18 @@ function buildPressingSpec(
       : discCount === 1
         ? media.name
         : `${discCount}×${unit} Set`;
-    return { packaging, size, shortPkg, label, discCount, isBoxSet, discs, isVinyl: false, unit };
+    return {
+      packaging,
+      size,
+      shortPkg,
+      label,
+      discCount,
+      isBoxSet,
+      discs,
+      isVinyl: false,
+      hasDisc: media.optical,
+      unit,
+    };
   }
   let shortPkg: string;
   let label: string;
@@ -855,7 +868,18 @@ function buildPressingSpec(
             ? "2LP Gatefold"
             : "Single LP";
   }
-  return { packaging, size, shortPkg, label, discCount, isBoxSet, discs, isVinyl: true, unit: "LP" };
+  return {
+    packaging,
+    size,
+    shortPkg,
+    label,
+    discCount,
+    isBoxSet,
+    discs,
+    isVinyl: true,
+    hasDisc: true,
+    unit: "LP",
+  };
 }
 
 /** "1 Vinyl", "2 Vinyls", "1 CD", "3 Cassettes". */

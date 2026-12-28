@@ -43,6 +43,7 @@ describe("vinylPressing", () => {
     ]);
     expect(cd).toMatchObject({
       isVinyl: false,
+      hasDisc: true,
       unit: "CD",
       shortPkg: "CD",
       label: "Compact Disc",
@@ -62,7 +63,12 @@ describe("vinylPressing", () => {
     expect(cdBox).toMatchObject({ shortPkg: "5×CD BOX", label: "5×CD Box Set", isBoxSet: true });
 
     const tape = parseVinylPressing([{ name: "Cassette", qty: "1", text: "", descriptions: [] }]);
-    expect(tape).toMatchObject({ unit: "Cassette", shortPkg: "Cassette", isVinyl: false });
+    expect(tape).toMatchObject({
+      unit: "Cassette",
+      shortPkg: "Cassette",
+      isVinyl: false,
+      hasDisc: false,
+    });
     expect(tape.discs[0].finish).toBe("black");
 
     const mixed = parseVinylPressing([
@@ -70,7 +76,7 @@ describe("vinylPressing", () => {
       { name: "CD", qty: "1", text: "", descriptions: [] },
       { name: "Vinyl", qty: "1", text: "White", descriptions: ["LP"] },
     ]);
-    expect(mixed).toMatchObject({ isVinyl: true, unit: "LP", discCount: 1 });
+    expect(mixed).toMatchObject({ isVinyl: true, hasDisc: true, unit: "LP", discCount: 1 });
     expect(formatDiscCount(mixed)).toBe("1 Vinyl");
 
     const overridden = resolveVinylPressing([{ name: "CD", qty: "1", text: "", descriptions: [] }], {
@@ -94,7 +100,12 @@ describe("vinylPressing", () => {
     const download: FormatInfo[] = [{ name: "File", qty: "1", text: "", descriptions: ["FLAC"] }];
     expect(extractMediaTypes(download)).toEqual(["Digital"]);
     const digital = parseVinylPressing(download);
-    expect(digital).toMatchObject({ isVinyl: false, shortPkg: "Digital", label: "Digital" });
+    expect(digital).toMatchObject({
+      isVinyl: false,
+      hasDisc: false,
+      shortPkg: "Digital",
+      label: "Digital",
+    });
     expect(formatDiscCount(digital)).toBe("1 File");
   });
 

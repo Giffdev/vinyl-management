@@ -2223,11 +2223,13 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
 
   const isCompact = pressing.discs.length >= 4;
   const readout =
-    activeDiscIdx === -1
-      ? pressing.discs.length === 1
-        ? `${pressing.unit} 1 · ${pressing.discs[0].label} · Click or drag to inspect`
-        : `${pressing.discs.length} Discs · Click or drag any disc out to inspect`
-      : `${pressing.unit} ${activeDiscIdx + 1} · ${pressing.discs[activeDiscIdx]?.label ?? ""} · Drag right to tuck back`;
+    pressing.discs.length === 0
+      ? ""
+      : activeDiscIdx === -1
+        ? pressing.discs.length === 1
+          ? `${pressing.unit} 1 · ${pressing.discs[0].label} · Click or drag to inspect`
+          : `${pressing.discs.length} Discs · Click or drag any disc out to inspect`
+        : `${pressing.unit} ${activeDiscIdx + 1} · ${pressing.discs[activeDiscIdx]?.label ?? ""} · Drag right to tuck back`;
 
   return (
     <div
@@ -2249,7 +2251,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       >
         <div
           ref={stageRef}
-          className={`sleeve-stage pkg-${pressing.packaging}`}
+          className={`sleeve-stage pkg-${pressing.packaging}${
+            pressing.discs.length === 0 ? " no-discs" : ""
+          }`}
           style={{ isolation: "isolate" }}
         >
           {Array.from({ length: pressing.discs.length }, (_, k) => {

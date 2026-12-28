@@ -13,6 +13,7 @@ const PRESSING_3LP: VinylPressingSpec = {
   discCount: 3,
   isBoxSet: false,
   isVinyl: true,
+  hasDisc: true,
   unit: "LP",
   discs: [
     {
@@ -99,6 +100,7 @@ const PRESSING_LIQUID_1LP: VinylPressingSpec = {
   discCount: 1,
   isBoxSet: false,
   isVinyl: true,
+  hasDisc: true,
   unit: "LP",
   discs: [
     {
