@@ -10,6 +10,7 @@ import {
   computeDiscLayout,
   formatDiscCount,
   getDiscSideLabels,
+  inferShelfSize,
   inferVinylSize,
   parseVinylPressing,
   partitionOtherMediaTracks,
@@ -902,6 +903,33 @@ describe("vinylPressing", () => {
     const btn12 = rendered12.container.querySelector("button[data-release-card='30044794']");
     expect(btn12?.getAttribute("data-vinyl-size")).toBe("12in");
     expect(btn12?.className).toContain("sleeve-size-12in");
+  });
+
+  it("stands CDs on the shelf in a jewel case or digipak instead of an LP jacket", () => {
+    const cd: FormatInfo = { name: "CD", qty: "1", text: "", descriptions: ["Album"] };
+    const lp: FormatInfo = { name: "Vinyl", qty: "1", text: null, descriptions: ["LP"] };
+    const card = (releaseId: number, formats: FormatInfo[]) =>
+      render(
+        createElement(ReleaseCard, {
+          item: { release_id: releaseId, title: "x", cover_image: null, thumb: null, formats },
+          onSelect: () => {},
+        }),
+      ).container.querySelector(`button[data-release-card='${releaseId}']`);
+
+    const jewel = card(1, [cd]);
+    expect(jewel?.className).toContain("sleeve-size-cd");
+    expect(jewel?.getAttribute("data-cd-case")).toBe("jewel");
+    expect(jewel?.hasAttribute("data-vinyl-size")).toBe(false);
+
+    expect(card(2, [{ ...cd, text: "Digipak" }])?.getAttribute("data-cd-case")).toBe("digipak");
+    expect(card(3, [{ name: "SACD", qty: "1", text: "Cardboard Sleeve", descriptions: [] }])
+      ?.getAttribute("data-cd-case")).toBe("digipak");
+
+    // Vinyl with a bonus CD keeps its LP jacket; DVDs aren't jewel cases
+    const mixed = card(4, [lp, cd]);
+    expect(mixed?.className).toContain("sleeve-size-12in");
+    expect(mixed?.hasAttribute("data-cd-case")).toBe(false);
+    expect(inferShelfSize([{ name: "DVD", qty: "1", text: null, descriptions: [] }])).toBe("12in");
   });
 
   it("derives front/back side labels from discSides with A/B/C/D/E/F fallbacks", () => {

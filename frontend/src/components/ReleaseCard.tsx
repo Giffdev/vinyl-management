@@ -1,6 +1,6 @@
 import { memo, type MouseEvent } from "react";
 import { revealAndSelectRelease } from "../lib/transitionOrigin";
-import { inferVinylSize } from "../lib/vinylPressing";
+import { inferCdCase, inferShelfSize } from "../lib/vinylPressing";
 import { prefetchReleaseVinylTextures } from "../lib/vinylTexture";
 import type {
   FormatInfo,
@@ -41,7 +41,8 @@ export const ReleaseCard = memo(function ReleaseCard({
     revealAndSelectRelease(e.currentTarget, item.release_id, onPrepareTransition, onSelect);
   };
 
-  const vinylSize = inferVinylSize(item.formats);
+  const shelfSize = inferShelfSize(item.formats);
+  const cdCase = shelfSize === "cd" ? inferCdCase(item.formats) : undefined;
   const rawCoverSrc = item.cover_image || item.thumb;
   const coverSrc = formatCoverSrc ? formatCoverSrc(rawCoverSrc) : rawCoverSrc;
 
@@ -49,7 +50,8 @@ export const ReleaseCard = memo(function ReleaseCard({
     <button
       type="button"
       data-release-card={item.release_id}
-      data-vinyl-size={vinylSize}
+      data-vinyl-size={cdCase ? undefined : shelfSize}
+      data-cd-case={cdCase}
       aria-label={item.title}
       aria-disabled={disabled || undefined}
       tabIndex={disabled ? -1 : undefined}
@@ -59,7 +61,7 @@ export const ReleaseCard = memo(function ReleaseCard({
         }
       }}
       onClick={handleClick}
-      className={`release-card sleeve-card sleeve-size-${vinylSize} group`}
+      className={`release-card sleeve-card sleeve-size-${shelfSize} group`}
     >
       <div data-transition-cover className="sleeve-frame">
         <div className="sleeve-art-clip">

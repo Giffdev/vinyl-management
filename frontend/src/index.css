@@ -122,6 +122,11 @@
   width: 64%;
 }
 
+/* A CD's 120mm booklet next to a 12" jacket, with the same small uplift 7" sleeves get */
+.sleeve-card.sleeve-size-cd .sleeve-frame {
+  width: 42%;
+}
+
 .sleeve-art-clip {
   position: relative;
   z-index: 2;
@@ -194,6 +199,76 @@
   .sleeve-card:hover .sleeve-art-clip::before {
     opacity: 1;
     transform: translate3d(8%, 6%, 0);
+  }
+}
+
+/*
+ * Jewel case around a CD booklet: black tray behind a clear lid, hinge on the left.
+ * The case is drawn outside the square cover so the shelf-to-detail transition still
+ * measures the artwork itself. The frame shifts right to centre the case under its caption,
+ * and up so the case rests on the plank.
+ */
+.sleeve-card[data-cd-case="jewel"] .sleeve-frame {
+  margin-left: 4.9%;
+  margin-bottom: 0.9%;
+  background: transparent;
+  box-shadow: none;
+}
+
+.sleeve-card[data-cd-case="jewel"] .sleeve-frame::before,
+.sleeve-card[data-cd-case="jewel"] .sleeve-frame::after {
+  content: "";
+  position: absolute;
+  inset: -2.1% -3.3% -2.1% -15%;
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.sleeve-card[data-cd-case="jewel"] .sleeve-frame::before {
+  z-index: 1;
+  background:
+    linear-gradient(
+      90deg,
+      rgba(236, 240, 245, 0.1) 0 7%,
+      rgba(236, 240, 245, 0.3) 7% 7.7%,
+      transparent 7.7%
+    ),
+    linear-gradient(
+      125deg,
+      rgba(236, 240, 245, 0.14),
+      rgba(236, 240, 245, 0.03) 45%,
+      rgba(236, 240, 245, 0.09)
+    ),
+    #111113;
+  box-shadow:
+    inset 0 0 0 1px rgba(236, 240, 245, 0.24),
+    0 2px 3px rgba(0, 0, 0, 0.85),
+    0 14px 20px -4px rgba(0, 0, 0, 0.72),
+    0 3px 6px rgba(0, 0, 0, 0.56);
+  transition: box-shadow 240ms ease;
+}
+
+.sleeve-card[data-cd-case="jewel"] .sleeve-frame::after {
+  z-index: 3;
+  background: linear-gradient(
+    118deg,
+    rgba(255, 255, 255, 0) 30%,
+    rgba(255, 255, 255, 0.07) 41%,
+    rgba(255, 255, 255, 0) 52%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sleeve-card[data-cd-case="jewel"]:hover .sleeve-frame {
+    box-shadow: none;
+  }
+  .sleeve-card[data-cd-case="jewel"]:hover .sleeve-frame::before {
+    box-shadow:
+      inset 0 0 0 1px rgba(236, 240, 245, 0.24),
+      0 2px 3px rgba(0, 0, 0, 0.85),
+      0 22px 28px -6px rgba(0, 0, 0, 0.8),
+      0 0 0 1px rgba(214, 160, 84, 0.3);
   }
 }
 
