@@ -57,6 +57,7 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
   - *Classic Black*, *Solid*, *Translucent / Clear*, *Glow in the Dark*, *Splatter*, *Swirl / Marble*, *Striped*, *Smoke / Haze*, *Split (Half/Half)*, *Metallic*, *Galaxy*, *Liquid / Oil Fill* (with live gravity & drag slosh physics), and *Picture Disc* (full-bleed cover art under pressed grooves).
   - Discogs formats marked `Glow In The Dark`, `Glow-in-the-Dark`, or `GITD` use the stated color or default to pale green. Adjust the body and glow tints under **Manage & Ledger → Vinyl Pressing Appearance**.
 - **Audio Previews & Floating Vinyl Mini-Player:** Play Apple Music **30s/90s track previews** with continuous side/disc auto-advance and automatic 3D flip/swap across discs. Playback stays active in a draggable 4-corner spinning vinyl mini-player (`FloatingVinylPuck`) with a corner-aware animated vertical volume fader and mute toggle (`M` shortcut, `localStorage`-persisted volume/mute, automatic mute-only fallback on iOS/iPadOS), plus per-release preview curation and live detail refresh during active first sync.
+- **Play on Plex (optional):** When Plex is connected, records that match an album on your Plex server get a **Play on Plex ↗** link that opens the full album in Plex (the Plex app on iOS/iPadOS, Plex Web elsewhere).
 - **Physical Packaging & Motion:** Weight-ordered FLIP open/close animations (`1LP` → `2LP` → `3LP` → `Box Set`), cover-matched 3D box thickness, 4-beat sibling album switching (`←` / `→`), click-or-drag disc pull-out & return, and manual per-disc pressing visual overrides.
 - **Integrated Collector Management (`Manage & Ledger` tab):**
   - Local purchase ledger with retailer autocomplete and built-in **FX & proportional shipping split calculator**.
@@ -251,6 +252,16 @@ Get rich cover-art photo cards (with automatic text fallback) and a direct **Buy
    - **Private group / topic:** Copy a message link from that topic (`https://t.me/c/<GROUP_DIGITS>/<TOPIC_ID>/<MSG_ID>`) — use `-100<GROUP_DIGITS>` as **Chat ID** and `<TOPIC_ID>` as **Topic / Thread ID**.
 4. Open **Settings → Telegram Push Alerts**, enter your **Chat ID** (if not set via env), click **Save Settings**, and click **Send Test Alert**.
 
+### Optional: Play on Plex Links
+
+Link records to the same albums on your Plex Media Server, so a record's page can open the full digital album in Plex:
+
+1. Open **Settings → Integrations → Plex** and click **Sign in with Plex**, then approve access in the Plex window.
+2. Pick your server (skipped when there is only one). Records are matched to Plex albums by artist and title, and re-matched after every sync.
+3. Optionally tick **Show "Play on Plex" on the public showcase**. Those links only open for friends your Plex server is shared with.
+
+The integration is read-only: it only reads your Plex music library and never changes anything on your Plex server. Plex albums are never added to the collection; only records you own get links.
+
 ---
 
 ## Local Development
@@ -287,6 +298,7 @@ backend/.venv/bin/python -m app.services.importer \
 ## Security Notes
 
 - `DISCOGS_TOKEN`, `TELEGRAM_BOT_TOKEN`, and LLM API keys are loaded strictly server-side from environment variables or read-only mounted `.env` files and are never stored in SQLite, returned in API responses, or logged.
+- The optional Plex sign-in token is stored in SQLite (outside the settings table), is left out of JSON/CSV backups and the static showcase, and is never returned in API responses.
 - Cross-origin CSRF protection (`Sec-Fetch-Site`, `Origin`, and `Referer` checks) is **always enabled** on state-mutating (`POST`/`PUT`/`PATCH`/`DELETE`) routes, plus double-submit `X-CSRF-Token` validation for cookie sessions.
 - Authentication is **opt-in** via `VINYL_AUTH_PASSWORD_HASH`, `VINYL_AUTH_TOKEN`, or `VINYL_AUTH_TRUSTED_HEADER`; set `VINYL_READ_ONLY=true` to disable writes.
 - The **private dashboard** is designed for **LAN / VPN** access; use the **zero-API static showcase** (`SHOWCASE_EXPORT_DIR` + `:ro` static server) for public sharing so no database, secrets, or API endpoints are internet-facing.

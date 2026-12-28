@@ -52,6 +52,8 @@ const MOCK_DATA: ShowcaseCollectionData = {
       disc_count: 2,
       external_listen_url: "https://open.spotify.com/album/demo123",
       external_listen_label: "Spotify",
+      plex_url: "https://app.plex.tv/desktop/#!/server/abc/details?key=%2Flibrary%2Fmetadata%2F7",
+      plex_app_url: "plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F7&server=abc",
       purchase_date: "2026-02-10",
     },
     {
@@ -170,6 +172,12 @@ describe("ShowcaseApp", () => {
       const listenLink = screen.getByRole("link", { name: /Listen on Spotify/i });
       expect(listenLink).toHaveAttribute("href", "https://open.spotify.com/album/demo123");
       expect(listenLink).toHaveAttribute("rel", "noopener noreferrer");
+      const plexLink = screen.getByRole("link", { name: /Play on Plex/i });
+      expect(plexLink).toHaveAttribute(
+        "href",
+        "https://app.plex.tv/desktop/#!/server/abc/details?key=%2Flibrary%2Fmetadata%2F7",
+      );
+      expect(plexLink).toHaveAttribute("target", "_blank");
 
       // Desktop (>= 640px) keeps top chrome visible when disc is focused
       const playSpy = vi.fn(() => Promise.resolve());

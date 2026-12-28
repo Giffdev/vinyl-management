@@ -38,6 +38,7 @@ from app.services.discogs_client import DiscogsError
 from app.services.llm_client import LLMError, LLMNotConfiguredError
 from app.services.media import shelf_releases
 from app.services.note_parser import extract_edition_hint
+from app.services.plex_service import plex_release_urls
 from app.services.preview_service import (
     attach_previews_to_tracklist,
     infer_external_listen_label,
@@ -56,6 +57,15 @@ from app.services.valuation import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/collection", tags=["collection"])
+
+
+def _plex_urls(store, release_id: int) -> dict[str, str]:
+    """The owner always gets Plex links for a matched release."""
+    link = store.list_plex_links().get(int(release_id))
+    if not link:
+        return {}
+    server_id = store.get_plex_connection().get("server_id")
+    return plex_release_urls(server_id, link["rating_key"]) or {}
 
 
 def _series_tag_from_row(row: dict | None) -> SeriesTag | None:
@@ -620,6 +630,7 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         cover_palette=cover_palette,
         external_listen_url=ext_url,
         external_listen_label=ext_label,
+        **_plex_urls(store, release_id),
         edition_hint=EditionHint(**edition_hint) if edition_hint else None,
     )
 

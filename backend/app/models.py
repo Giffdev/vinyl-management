@@ -381,6 +381,8 @@ class ReleaseDetail(ReleaseSummary):
     cover_palette: CoverPaletteInfo | None = None
     external_listen_url: str | None = None
     external_listen_label: str | None = None
+    plex_url: str | None = None
+    plex_app_url: str | None = None
     edition_hint: EditionHint | None = None
 
 
@@ -1469,6 +1471,46 @@ class PreviewUpgradeExtendedResponse(BaseModel):
     upgraded: int = 0
     unchanged: int = 0
     albums_fetched: int = 0
+
+
+class PlexStatusResponse(BaseModel):
+    signed_in: bool = False
+    server_id: str | None = None
+    server_name: str | None = None
+    public_links: bool = False
+    matched_at: str | None = None
+    linked_count: int = 0
+    release_count: int = 0
+    album_count: int | None = None
+    matching: bool = False
+    last_error: str | None = None
+
+
+class PlexPinResponse(BaseModel):
+    pin_id: int
+    auth_url: str
+
+
+class PlexPinCheckResponse(BaseModel):
+    signed_in: bool
+
+
+class PlexServer(BaseModel):
+    id: str
+    name: str
+    owned: bool
+
+
+class PlexServersResponse(BaseModel):
+    servers: list[PlexServer]
+
+
+class PlexServerInput(BaseModel):
+    server_id: str = Field(min_length=1, max_length=128)
+
+
+class PlexSettingsInput(BaseModel):
+    public_links: bool
 
 
 class ResolvePreviewResponse(BaseModel):

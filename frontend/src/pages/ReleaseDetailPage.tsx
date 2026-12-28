@@ -36,6 +36,7 @@ import { CoverPickerModal } from "../components/CoverPickerModal";
 import { DiscogsLinksMenu } from "../components/DiscogsLinksMenu";
 import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
+import { PlexListenLink } from "../components/PlexListenLink";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
 import { TracklistView } from "../components/TracklistView";
 import { mediaTypeLabel } from "../lib/mediaType";
@@ -3223,6 +3224,10 @@ export function ReleaseDetailPage({
                               <ExternalLink className="h-2.5 w-2.5" />
                             </a>
                           )}
+                          <PlexListenLink
+                            webUrl={activeDetail.plex_url}
+                            appUrl={activeDetail.plex_app_url}
+                          />
                           {pressing.hasDisc && discSides.length > 0 && showAllTracks && pressing.discs.length === 1 && (
                             <button
                               type="button"

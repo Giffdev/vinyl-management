@@ -1,9 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
 import { SettingsPage } from "../pages/SettingsPage";
-import type { AppSettings, SyncRunRecord, SyncStatus } from "../types";
+import type { AppSettings, PlexStatus, SyncRunRecord, SyncStatus } from "../types";
 
 const BASE_SETTINGS: AppSettings = {
   archive_title: "Vinyl Archive",
@@ -95,7 +95,21 @@ function stubAuxApis() {
     last_status: null,
     last_error: null,
   });
+  return vi.spyOn(api, "getPlexStatus").mockResolvedValue(PLEX_SIGNED_OUT);
 }
+
+const PLEX_SIGNED_OUT: PlexStatus = {
+  signed_in: false,
+  server_id: null,
+  server_name: null,
+  public_links: false,
+  matched_at: null,
+  linked_count: 0,
+  release_count: 40,
+  album_count: null,
+  matching: false,
+  last_error: null,
+};
 
 function makeRuns(count: number): SyncRunRecord[] {
   return Array.from({ length: count }, (_, idx) => ({
@@ -149,6 +163,60 @@ describe("SettingsPage navigation and sticky save bar", () => {
     await userEvent.click(screen.getByRole("tab", { name: /integrations/i }));
     expect(screen.getByRole("tabpanel", { name: "Integrations" })).toBeInTheDocument();
     expect(screen.getByTestId("keyless-vs-ai-panel")).toBeInTheDocument();
+  });
+
+  it("signs in with Plex in a popup and links records on the only server", async () => {
+    const statusSpy = stubAuxApis();
+    const popup = { location: { href: "" }, close: vi.fn() };
+    vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+    vi.spyOn(api, "startPlexSignIn").mockResolvedValue({
+      pin_id: 7,
+      auth_url: "https://app.plex.tv/auth#?code=abc",
+    });
+    vi.spyOn(api, "checkPlexSignIn").mockResolvedValue({ signed_in: true });
+    vi.spyOn(api, "listPlexServers").mockResolvedValue({
+      servers: [{ id: "s1", name: "Home Plex", owned: true }],
+    });
+    const selectSpy = vi.spyOn(api, "selectPlexServer").mockResolvedValue({
+      ...PLEX_SIGNED_OUT,
+      signed_in: true,
+      server_id: "s1",
+      server_name: "Home Plex",
+      matched_at: "2026-05-01T00:00:00Z",
+      linked_count: 25,
+    });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      render(
+        <SettingsPage
+          syncStatus={BASE_SYNC_STATUS}
+          runs={[]}
+          onTriggerSync={vi.fn()}
+          onRefreshWantlistBaseline={vi.fn()}
+          onSettingsSaved={vi.fn()}
+          activeSubTab="integrations"
+        />,
+      );
+      await userEvent.click(await screen.findByRole("button", { name: "Sign in with Plex" }));
+      await waitFor(() => expect(popup.location.href).toBe("https://app.plex.tv/auth#?code=abc"));
+      expect(screen.getByRole("link", { name: "Open Plex sign-in" })).toBeInTheDocument();
+
+      statusSpy.mockResolvedValue({ ...PLEX_SIGNED_OUT, signed_in: true });
+      await act(async () => {
+        vi.advanceTimersByTime(2000);
+      });
+
+      await waitFor(() => expect(selectSpy).toHaveBeenCalledWith("s1"));
+      expect(popup.close).toHaveBeenCalled();
+      expect(await screen.findByTestId("plex-link-summary")).toHaveTextContent(
+        "25 of 40 records link to a Plex album",
+      );
+      expect(
+        screen.getByRole("checkbox", { name: /Show "Play on Plex" on the public showcase/ }),
+      ).not.toBeChecked();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("defaults to Integrations when Discogs is unconfigured", async () => {

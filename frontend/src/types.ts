@@ -335,7 +335,28 @@ export interface ReleaseDetail extends ReleaseSummary {
   cover_palette?: CoverPaletteInfo | null;
   external_listen_url?: string | null;
   external_listen_label?: string | null;
+  plex_url?: string | null;
+  plex_app_url?: string | null;
   edition_hint?: EditionHint | null;
+}
+
+export interface PlexStatus {
+  signed_in: boolean;
+  server_id: string | null;
+  server_name: string | null;
+  public_links: boolean;
+  matched_at: string | null;
+  linked_count: number;
+  release_count: number;
+  album_count: number | null;
+  matching: boolean;
+  last_error: string | null;
+}
+
+export interface PlexServer {
+  id: string;
+  name: string;
+  owned: boolean;
 }
 
 export type CollectionSortKey =

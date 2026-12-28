@@ -66,6 +66,7 @@ import {
 } from "../lib/vinylPressing";
 import type { ShowcaseRelease } from "../showcaseTypes";
 import type { ReleaseTransitionOrigin, TrackItem } from "../types";
+import { PlexListenLink } from "./PlexListenLink";
 import { TracklistView } from "./TracklistView";
 import { VinylDiscSvg } from "./VinylDiscSvg";
 import { getStageScale, VinylStage, type VinylStageHandle } from "./VinylStage";
@@ -2101,6 +2102,7 @@ export function ShowcaseReleaseDetail({
                           <ExternalLink className="h-2.5 w-2.5" />
                         </a>
                       )}
+                      <PlexListenLink webUrl={release.plex_url} appUrl={release.plex_app_url} />
                       {pressing.hasDisc && discSides.length > 0 && showAllTracks && pressing.discs.length === 1 && (
                         <button
                           type="button"
