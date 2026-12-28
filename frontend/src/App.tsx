@@ -928,6 +928,7 @@ export function App() {
       <ReleaseDetailPage
         releaseId={selectedReleaseId}
         initialSummary={selectedSummary}
+        syncRunning={Boolean(syncStatus?.progress.running)}
         transitionOrigin={transitionOrigin}
         isClosing={overlayState === "closing"}
         baseScrollRef={scrollContainerRef}

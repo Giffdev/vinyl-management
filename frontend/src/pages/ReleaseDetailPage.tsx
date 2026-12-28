@@ -211,6 +211,7 @@ interface AttachedReceiptPrompt {
 interface ReleaseDetailPageProps {
   releaseId: number;
   initialSummary?: ReleaseSummary | null;
+  syncRunning?: boolean;
   transitionOrigin?: ReleaseTransitionOrigin | null;
   backLabel: string;
   navReleaseIds?: number[];
@@ -251,6 +252,7 @@ const DEFAULT_SLEEVE_OPTS = ["Generic", "No Cover", ...DEFAULT_MEDIA_OPTS];
 export function ReleaseDetailPage({
   releaseId,
   initialSummary = null,
+  syncRunning = false,
   transitionOrigin = null,
   backLabel,
   navReleaseIds = [],
@@ -919,6 +921,67 @@ export function ReleaseDetailPage({
       cancelled = true;
     };
   }, [releaseId]);
+
+  const prevSyncRunningRef = useRef(syncRunning);
+  const needsDetailRefresh = Boolean(activeDetail && !activeDetail.details_fetched_at);
+  const hasDetailTracks = Boolean(activeDetail && activeDetail.tracklist.length > 0);
+  const summaryHasNewTracks = Boolean(
+    initialSummary &&
+      initialSummary.release_id === releaseId &&
+      initialSummary.track_titles.length > 0 &&
+      activeDetail &&
+      activeDetail.tracklist.length === 0,
+  );
+
+  useEffect(() => {
+    const syncEnded = prevSyncRunningRef.current && !syncRunning;
+    prevSyncRunningRef.current = syncRunning;
+    if (!needsDetailRefresh) return undefined;
+
+    let cancelled = false;
+    let inFlight = false;
+    let timer: number | null = null;
+
+    const stopPolling = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+
+    const refresh = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const fresh = await api.getRelease(releaseId);
+        if (cancelled) return;
+        if (fresh.details_fetched_at || fresh.tracklist.length > 0) {
+          stopPolling();
+          setDetail(fresh);
+          setPalette((prev) => prev ?? fresh.cover_palette ?? null);
+        }
+      } catch {
+        // retry on next poll tick while sync is active
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    if (syncEnded || summaryHasNewTracks) {
+      void refresh();
+    }
+
+    if (syncRunning && !hasDetailTracks) {
+      timer = window.setInterval(() => {
+        void refresh();
+      }, 1500);
+    }
+
+    return () => {
+      cancelled = true;
+      stopPolling();
+    };
+  }, [releaseId, syncRunning, needsDetailRefresh, hasDetailTracks, summaryHasNewTracks]);
 
   useEffect(() => {
     if (isClosing) {

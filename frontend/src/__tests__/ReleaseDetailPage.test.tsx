@@ -3433,4 +3433,96 @@ describe("ReleaseDetailPage", () => {
     expect(screen.queryByTestId("release-edition-badge")).not.toBeInTheDocument();
     expect(onChanged).toHaveBeenCalledTimes(2);
   });
+
+  it("refreshes provisional release details during active sync without resetting edited drafts", async () => {
+    let releaseCalls = 0;
+    const provisional: ReleaseDetail = {
+      ...DETAIL,
+      cover_image: null,
+      thumb: null,
+      notes_text: "Initial note",
+      track_titles: [],
+      tracklist: [],
+      details_fetched_at: null,
+      cover_palette: null,
+    };
+    const enriched: ReleaseDetail = {
+      ...DETAIL,
+      cover_image: null,
+      thumb: null,
+      notes_text: "Server note",
+      cover_palette: {
+        primary: "#1e4b6b",
+        secondary: "#192842",
+        accent: "#60b8e6",
+        is_monochrome: false,
+      },
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/collection/500") {
+        releaseCalls += 1;
+        return new Response(JSON.stringify(releaseCalls === 1 ? provisional : enriched), {
+          status: 200,
+        });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <ReleaseDetailPage
+        releaseId={500}
+        syncRunning
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+    expect(screen.queryByText("Undine")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+    const notesInput = screen.getByLabelText("Discogs Notes (Field 3)");
+    expect(notesInput).toHaveValue("Initial note");
+    await user.clear(notesInput);
+    await user.type(notesInput, "My draft note");
+
+    await user.click(screen.getByRole("button", { name: /^Overview$/i }));
+    expect(
+      await screen.findByText("Undine", undefined, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(releaseCalls).toBe(2);
+    expect(screen.getByTestId("release-hero-gradient").style.backgroundImage).toContain("#1e4b6b");
+
+    rerender(
+      <ReleaseDetailPage
+        releaseId={500}
+        syncRunning={false}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    await act(async () => {
+      await new Promise((r) => window.setTimeout(r, 50));
+    });
+    expect(releaseCalls).toBe(2);
+
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+    expect(screen.getByLabelText("Discogs Notes (Field 3)")).toHaveValue("My draft note");
+  });
 });

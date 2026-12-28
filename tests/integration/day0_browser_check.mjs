@@ -505,7 +505,7 @@ async function runConfigured(cdp, opts, jsErrors, screenshots) {
       const body = document.body.innerText || "";
       return text.includes(${JSON.stringify(clickedCardTitle)}) && /A1\\b/.test(body);
     })()`,
-    15000,
+    25000,
     200,
   );
   await sleep(700);
@@ -515,6 +515,16 @@ async function runConfigured(cdp, opts, jsErrors, screenshots) {
     title: clickedCardTitle,
   };
   await saveScreenshot(cdp, opts.screenshotsDir, "day0-gatefold.png", screenshots);
+
+  // Wait for progressive first sync to finish before verifying finalized showcase export
+  await waitForHttp(
+    `${opts.dashboardUrl}/api/sync/status`,
+    opts.syncTimeoutMs,
+    async (res) => {
+      const status = await res.json();
+      return status?.progress?.running === false;
+    },
+  );
 
   // Wait for async static showcase export to complete and serve collection.json
   await waitForHttp(
@@ -537,7 +547,7 @@ async function runConfigured(cdp, opts, jsErrors, screenshots) {
     25000,
     async (res) => {
       const payload = await res.json();
-      return payload.total_records === opts.expectedRecords;
+      return payload.total_records === opts.expectedRecords && !payload.pending_details;
     },
   );
 
