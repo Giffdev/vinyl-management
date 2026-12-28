@@ -836,7 +836,7 @@ export function FloatingVinylPuck({
   const trackTitle = activeMeta.title || preview.playingTitle || activeMeta.disc.label;
   const trackLine = pos ? `${pos} · ${trackTitle}` : trackTitle;
   const metaLabel =
-    activeMeta.discCount > 1
+    activeMeta.discCount > 1 && !activeMeta.disc.optical
       ? `LP ${activeMeta.discIdx + 1} · ${activeMeta.sideLabel}`
       : activeMeta.sideLabel || activeMeta.releaseTitle;
   const animClass = exiting ? "floating-puck-slide-out" : "floating-puck-pop-in";

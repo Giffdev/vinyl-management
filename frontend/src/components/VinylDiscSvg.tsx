@@ -12,6 +12,7 @@ import {
 } from "../lib/liquidSim";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import type { VinylDiscSpec } from "../lib/vinylPressing";
+import { OpticalDiscSvg } from "./OpticalDiscSvg";
 import {
   buildDiscTextureKey,
   buildGroovesOverlayKey,
@@ -681,7 +682,7 @@ function buildGlobule(
   };
 }
 
-export const VinylDiscSvg = memo(function VinylDiscSvg({
+const GroovedDiscSvg = memo(function GroovedDiscSvg({
   disc,
   uid,
   mini = false,
@@ -2549,4 +2550,9 @@ export const VinylDiscSvg = memo(function VinylDiscSvg({
       </svg>
     </div>
   );
+});
+
+/** Vinyl gets grooves and a paper label; CDs, DVDs and Blu-rays get an optical disc. */
+export const VinylDiscSvg = memo(function VinylDiscSvg(props: VinylDiscSvgProps) {
+  return props.disc.optical ? <OpticalDiscSvg {...props} /> : <GroovedDiscSvg {...props} />;
 });
