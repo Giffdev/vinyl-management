@@ -58,8 +58,8 @@ async def login(payload: LoginRequest, request: Request, response: Response) -> 
         )
 
     username_ok = hmac.compare_digest(
-        payload.username.strip().encode("utf-8"),
-        settings.auth_username.encode("utf-8"),
+        payload.username.strip().casefold().encode("utf-8"),
+        settings.auth_username.casefold().encode("utf-8"),
     )
     password_ok = verify_password(
         payload.password,
