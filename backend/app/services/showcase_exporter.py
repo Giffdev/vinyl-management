@@ -33,6 +33,42 @@ from app.services.valuation import extract_clean_artists, extract_format_tags
 logger = logging.getLogger(__name__)
 
 
+_NON_VINYL_FORMAT_NAMES = frozenset(
+    {
+        "cd",
+        "cdr",
+        "cdv",
+        "hybrid",
+        "sacd",
+        "dvd",
+        "dvdr",
+        "hd dvd",
+        "blu-ray",
+        "blu-ray-r",
+        "minidisc",
+        "cassette",
+        "microcassette",
+        "vhs",
+        "file",
+    }
+)
+
+
+def _is_vinyl_format(fmt: dict[str, Any]) -> bool:
+    name = str(fmt.get("name") or "").lower()
+    descs = [str(d).lower() for d in (fmt.get("descriptions") or [])]
+    return "vinyl" in name or "lp" in descs or '12"' in descs or '7"' in descs or '10"' in descs
+
+
+def _is_non_vinyl_release(formats: list[dict[str, Any]]) -> bool:
+    """True for releases like a CD-only album: no vinyl and a recognized other medium."""
+    if any(_is_vinyl_format(fmt) for fmt in formats):
+        return False
+    return any(
+        str(fmt.get("name") or "").strip().lower() in _NON_VINYL_FORMAT_NAMES for fmt in formats
+    )
+
+
 def _count_release_discs(
     formats: list[dict[str, Any]],
     pressing_override: dict[str, Any] | None,
@@ -43,16 +79,7 @@ def _count_release_discs(
             return min(override_count, 8)
     total = 0
     for fmt in formats:
-        name = str(fmt.get("name") or "").lower()
-        descs = [str(d).lower() for d in (fmt.get("descriptions") or [])]
-        is_vinyl = (
-            "vinyl" in name
-            or "lp" in descs
-            or '12"' in descs
-            or '7"' in descs
-            or '10"' in descs
-        )
-        if not is_vinyl:
+        if not _is_vinyl_format(fmt):
             continue
         raw_qty = fmt.get("qty")
         try:
@@ -446,6 +473,7 @@ def build_showcase_payload(
     artists_by_lower: dict[str, str] = {}
     series_names: set[str] = set()
     seen_release_ids: set[int] = set()
+    non_vinyl_ids: set[int] = set()
 
     for rel in releases:
         rid = int(rel["release_id"])
@@ -465,6 +493,8 @@ def build_showcase_payload(
         pressing_override = _sanitize_pressing_override(rid, pressing_overrides.get(rid))
         edition = _sanitize_edition(editions_map.get(rid))
         disc_count = _count_release_discs(formats, pressing_override)
+        if _is_non_vinyl_release(formats):
+            non_vinyl_ids.add(rid)
 
         series_row = series_map.get(rid)
         series_tag: dict[str, str] | None = None
@@ -636,7 +666,9 @@ def build_showcase_payload(
         "pending_details": any(
             not (rel.get("details_fetched_at") or rel.get("tracklist")) for rel in releases
         ),
-        "total_discs": sum(i["disc_count"] for i in items),
+        "total_discs": sum(
+            i["disc_count"] for i in items if i["release_id"] not in non_vinyl_ids
+        ),
         "items": items,
         "facets": {
             "genres": sorted(genres, key=str.casefold),

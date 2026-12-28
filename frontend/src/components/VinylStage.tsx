@@ -347,6 +347,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   isPlayingPreviewRef.current = isPlayingPreview;
   const discSidesRef = useRef(discSides);
   discSidesRef.current = discSides;
+  const isVinylRef = useRef(pressing.isVinyl);
+  isVinylRef.current = pressing.isVinyl;
   const focusSeqRef = useRef<number>(0);
   const enterDelayMsRef = useRef(enterDelayMs);
   enterDelayMsRef.current = enterDelayMs;
@@ -1367,7 +1369,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       if (!discSpec) return;
       const isBackFace = (displayedFacesRef.current[drag.idx] ?? "front") === "back";
       const faces = getDiscSideLabels(discSidesRef.current, drag.idx);
-      const sideLabel = isBackFace ? faces.back : faces.front;
+      const sideLabel = isVinylRef.current ? (isBackFace ? faces.back : faces.front) : "";
 
       flushSync(() => {
         setDragPortal({
@@ -2223,9 +2225,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const readout =
     activeDiscIdx === -1
       ? pressing.discs.length === 1
-        ? `LP 1 · ${pressing.discs[0].label} · Click or drag to inspect`
+        ? `${pressing.unit} 1 · ${pressing.discs[0].label} · Click or drag to inspect`
         : `${pressing.discs.length} Discs · Click or drag any disc out to inspect`
-      : `LP ${activeDiscIdx + 1} · ${pressing.discs[activeDiscIdx]?.label ?? ""} · Drag right to tuck back`;
+      : `${pressing.unit} ${activeDiscIdx + 1} · ${pressing.discs[activeDiscIdx]?.label ?? ""} · Drag right to tuck back`;
 
   return (
     <div
@@ -2295,7 +2297,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                       patternSeed={`${releaseId}-${i}`}
                       discIdx={i}
                       coverSrc={coverSrc}
-                      sideLabel={isFlipped ? faces.back : faces.front}
+                      sideLabel={pressing.isVinyl ? (isFlipped ? faces.back : faces.front) : undefined}
                       isBackFace={isFlipped}
                       paused={dragPortal?.idx === i}
                       onHitClick={handleHitClick}
@@ -2392,7 +2394,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                         mini
                       />
                     </span>
-                    <span>{isCompact ? `LP ${i + 1}` : `LP ${i + 1} · ${disc.label}`}</span>
+                    <span>{isCompact ? `${pressing.unit} ${i + 1}` : `${pressing.unit} ${i + 1} · ${disc.label}`}</span>
                     {isLoadedPlaying && activeDiscIdx !== i && (
                       <span
                         className="now-playing-dot"

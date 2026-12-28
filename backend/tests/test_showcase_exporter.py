@@ -222,6 +222,48 @@ def test_showcase_payload_strict_allowlist(tmp_path: Path) -> None:
         assert canary not in raw
 
 
+def test_showcase_total_discs_counts_only_vinyl_releases(tmp_path: Path) -> None:
+    covers_dir = tmp_path / "data" / "covers"
+    covers_dir.mkdir(parents=True)
+    store = VinylStore(tmp_path / "data" / "vinyl.db")
+    base = {"folder_id": 1, "date_added": "2026-01-01T00:00:00Z", "artists": ["A"]}
+    store.upsert_releases_bulk(
+        [
+            {
+                **base,
+                "instance_id": 1,
+                "release_id": 1,
+                "title": "Double LP",
+                "formats": [{"name": "Vinyl", "qty": "2", "descriptions": ["LP"]}],
+            },
+            {
+                **base,
+                "instance_id": 2,
+                "release_id": 2,
+                "title": "CD Album",
+                "formats": [{"name": "CD", "qty": "1", "descriptions": ["Album"]}],
+            },
+            {
+                **base,
+                "instance_id": 3,
+                "release_id": 3,
+                "title": "Mixed Box",
+                "formats": [
+                    {"name": "Box Set", "qty": "1"},
+                    {"name": "CD", "qty": "1"},
+                    {"name": "Vinyl", "qty": "1", "descriptions": ["LP"]},
+                ],
+            },
+        ]
+    )
+
+    payload, _ = build_showcase_payload(store, covers_dir=covers_dir)
+
+    by_title = {it["title"]: it for it in payload["items"]}
+    assert by_title["CD Album"]["disc_count"] == 1
+    assert by_title["Mixed Box"]["disc_count"] == 1
+    assert payload["total_discs"] == 3
+
 def test_showcase_exporter_syncs_and_prunes_stale_files(tmp_path: Path) -> None:
     store, covers_dir, dist_dir, export_dir = _seed_store(tmp_path)
     (export_dir / "covers").mkdir(parents=True)

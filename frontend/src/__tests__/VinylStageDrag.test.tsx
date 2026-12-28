@@ -12,6 +12,8 @@ const PRESSING_3LP: VinylPressingSpec = {
   label: "3LP Trifold",
   discCount: 3,
   isBoxSet: false,
+  isVinyl: true,
+  unit: "LP",
   discs: [
     {
       label: "Crimson Smoke",
@@ -96,6 +98,8 @@ const PRESSING_LIQUID_1LP: VinylPressingSpec = {
   label: "1LP Jacket",
   discCount: 1,
   isBoxSet: false,
+  isVinyl: true,
+  unit: "LP",
   discs: [
     {
       label: "Clear w/ Blue Liquid",
