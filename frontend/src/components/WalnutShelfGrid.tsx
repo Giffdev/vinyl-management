@@ -1,5 +1,11 @@
 import { memo, type CSSProperties } from "react";
-import { type EditionStampLike, formatEditionStamp, formatPct, formatUsd } from "../lib/format";
+import {
+  type EditionStampLike,
+  extractCleanArtists,
+  formatEditionStamp,
+  formatPct,
+  formatUsd,
+} from "../lib/format";
 import { revealAndSelectRelease } from "../lib/transitionOrigin";
 import { parseVinylPressing } from "../lib/vinylPressing";
 import type {
@@ -14,6 +20,7 @@ export interface WalnutShelfItem {
   release_id: number;
   instance_id?: number;
   title: string;
+  artists?: string[];
   year?: number | null;
   cover_image: string | null;
   thumb: string | null;
@@ -113,6 +120,14 @@ export const WalnutShelfGrid = memo(function WalnutShelfGrid({
                   <div className="truncate font-serif text-[14.5px] font-medium leading-snug text-[#f2ece1] sm:text-[15.5px]">
                     {item.title}
                   </div>
+                  {item.artists ? (
+                    <div
+                      data-shelf-artist
+                      className="mt-0.5 truncate font-mono text-[9.2px] tracking-[0.04em] text-ink/70 sm:text-[9.8px]"
+                    >
+                      {extractCleanArtists(item.artists).join(", ") || "Unknown"}
+                    </div>
+                  ) : null}
                   {captionMode === "showcase" ? (
                     <div className="mt-0.5 flex items-baseline justify-between gap-2 font-mono text-[9.2px] tracking-[0.04em] text-[#a39686] tabular-nums sm:text-[9.8px]">
                       <span className="truncate">
