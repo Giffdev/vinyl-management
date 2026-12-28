@@ -126,6 +126,7 @@ const SORT_FIELDS: Record<CollectionSortKey, string> = {
   date_added: "Recently Added",
   title: "Title",
   artist: "Artist",
+  artist_last_name: "Artist Last Name",
   year: "Release Year",
   paid: "Price Paid",
   value: "Market Value",
@@ -604,6 +605,7 @@ export const CollectionPage = memo(function CollectionPage({
       switch (sortBy) {
         case "title":
         case "artist":
+        case "artist_last_name":
           return compareAlphabetically(a, b, sortBy) * dir;
         case "year":
           return ((a.year ?? 0) - (b.year ?? 0)) * dir;

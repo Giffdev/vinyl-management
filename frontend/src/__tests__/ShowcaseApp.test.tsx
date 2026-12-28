@@ -1043,7 +1043,14 @@ describe("ShowcaseApp", () => {
       within(sortSelect)
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["Recently Purchased", "Title", "Artist", "Release Year", "Disc Count"]);
+    ).toEqual([
+      "Recently Purchased",
+      "Title",
+      "Artist",
+      "Artist Last Name",
+      "Release Year",
+      "Disc Count",
+    ]);
 
     await user.selectOptions(sortSelect, "title");
     expect(getOrderedReleaseIds()).toEqual(["301", "302"]);
@@ -1114,6 +1121,41 @@ describe("ShowcaseApp", () => {
     expect(screen.getByLabelText("Sort artists by")).toHaveValue("count");
     expect(screen.getByRole("button", { name: /Record count: Fewest first/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Sort records by Title: Z–A/ })).toBeInTheDocument();
+  });
+
+  it("sorts artist shelves and records by last name, filing person-named bands under the surname", async () => {
+    const artists = ["Dave Matthews Band", "Bob Dylan", "The Decemberists", "Billie Eilish"];
+    const items = artists.flatMap((artist, i) =>
+      [1, 2].map((n) => ({
+        ...MOCK_DATA.items[0],
+        release_id: i * 10 + n,
+        title: `${artist} ${n}`,
+        artists: [artist],
+      })),
+    );
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...MOCK_DATA, items, total_records: items.length }),
+    } as Response);
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    await screen.findByText("Friends Vinyl Shelf");
+
+    await user.selectOptions(screen.getByLabelText("Sort by"), "artist_last_name");
+    expect(
+      Array.from(container.querySelectorAll("[data-release-card]"), (el) =>
+        el.getAttribute("data-release-card"),
+      ),
+    ).toEqual(["21", "22", "11", "12", "31", "32", "1", "2"]);
+
+    await user.click(screen.getByRole("button", { name: "By Artist" }));
+    const headings = () =>
+      Array.from(container.querySelectorAll(".shelf-group-header h2"), (h) => h.textContent);
+    await waitFor(() =>
+      expect(headings()).toEqual(["Billie Eilish", "Bob Dylan", "Dave Matthews Band", "The Decemberists"]),
+    );
+    await user.selectOptions(screen.getByLabelText("Sort artists by"), "last_name");
+    expect(headings()).toEqual(["The Decemberists", "Bob Dylan", "Billie Eilish", "Dave Matthews Band"]);
   });
 
   it("gives every franchise its own shelf, while artist grouping still folds 1-record artists", async () => {

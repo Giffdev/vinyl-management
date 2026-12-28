@@ -341,6 +341,7 @@ export type CollectionSortKey =
   | "date_added"
   | "title"
   | "artist"
+  | "artist_last_name"
   | "year"
   | "paid"
   | "value"
