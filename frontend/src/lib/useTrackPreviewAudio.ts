@@ -88,6 +88,8 @@ export interface NowPlayingMeta {
   title: string;
   coverSrc: string | null;
   accentColor: string;
+  hasDisc?: boolean;
+  unit?: string;
 }
 
 export const AUTO_ADVANCE_GAP_MS = 500;
@@ -663,10 +665,14 @@ export function buildAlbumPreviewQueue(params: {
   accentColor: string;
   keyScope?: string | number;
   isVinyl?: boolean;
+  hasDisc?: boolean;
+  unit?: string;
 }): PreviewQueueItem[] {
   const { releaseId, releaseTitle, sides, tracklist, discs, coverSrc, accentColor, keyScope } =
     params;
   const isVinyl = params.isVinyl ?? true;
+  const hasDisc = params.hasDisc ?? true;
+  const unit = params.unit ?? "LP";
   const queue: PreviewQueueItem[] = [];
   const pushIfPlayable = (prefix: string, t: TrackItem, idx: number) => {
     if (t.type === "heading") return;
@@ -691,6 +697,8 @@ export function buildAlbumPreviewQueue(params: {
         title: t.title,
         coverSrc,
         accentColor,
+        hasDisc,
+        unit,
       },
     });
   };

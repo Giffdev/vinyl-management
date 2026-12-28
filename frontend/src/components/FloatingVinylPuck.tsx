@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader2,
+  Music2,
   Pause,
   Play,
   SkipForward,
@@ -215,6 +216,12 @@ export function FloatingVinylPuck({
 
   const [displayedMeta, setDisplayedMeta] = useState<NowPlayingMeta | null>(() => activeMeta);
   const [discTransitionKind, setDiscTransitionKind] = useState<"none" | "flip" | "swap">("none");
+  const [coverFailed, setCoverFailed] = useState(false);
+
+  const displayedCoverSrc = (displayedMeta ?? activeMeta)?.coverSrc ?? null;
+  useEffect(() => {
+    setCoverFailed(false);
+  }, [displayedCoverSrc]);
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const puckRef = useRef<HTMLDivElement | null>(null);
@@ -659,7 +666,7 @@ export function FloatingVinylPuck({
           ? "swap"
           : "none";
 
-    if (kind === "none") {
+    if (kind === "none" || (prev && prev.releaseId === meta.releaseId && meta.hasDisc === false)) {
       if (discAnimRef.current === null) {
         setDisplayedMeta(meta);
       }
@@ -810,7 +817,8 @@ export function FloatingVinylPuck({
   }
 
   const shownMeta = displayedMeta ?? activeMeta;
-  const isShownLiquid = shownMeta.disc.finish === "liquid";
+  const shownHasDisc = shownMeta.hasDisc !== false;
+  const isShownLiquid = shownHasDisc && shownMeta.disc.finish === "liquid";
   const shownSeed = `${shownMeta.releaseId}-${shownMeta.discIdx}`;
   isShownLiquidRef.current = isShownLiquid;
   shownSeedRef.current = shownSeed;
@@ -835,9 +843,12 @@ export function FloatingVinylPuck({
   const pos = (activeMeta.position || "").trim();
   const trackTitle = activeMeta.title || preview.playingTitle || activeMeta.disc.label;
   const trackLine = pos ? `${pos} · ${trackTitle}` : trackTitle;
+  const unitLabel = activeMeta.unit || "LP";
   const metaLabel =
     activeMeta.discCount > 1 && !activeMeta.disc.optical
-      ? `LP ${activeMeta.discIdx + 1} · ${activeMeta.sideLabel}`
+      ? activeMeta.sideLabel
+        ? `${unitLabel} ${activeMeta.discIdx + 1} · ${activeMeta.sideLabel}`
+        : `${unitLabel} ${activeMeta.discIdx + 1}`
       : activeMeta.sideLabel || activeMeta.releaseTitle;
   const animClass = exiting ? "floating-puck-slide-out" : "floating-puck-pop-in";
   const resolvedJumpLabel = jumpLabel || "Open playing album";
@@ -1104,22 +1115,46 @@ export function FloatingVinylPuck({
               data-displayed-face={shownMeta.face}
               className="block h-full w-full will-change-transform"
             >
-              <span
-                data-spin-state={preview.isPlaying ? "running" : "paused"}
-                className={`${isShownLiquid ? "" : "now-playing-mini-spin "}block h-full w-full overflow-hidden rounded-full [&_svg]:block [&_svg]:h-full [&_svg]:w-full`}
-              >
-                <VinylDiscSvg
-                  disc={shownMeta.disc}
-                  uid={`floating-puck-${shownMeta.releaseId}-${shownMeta.discIdx}`}
-                  patternSeed={shownSeed}
-                  coverSrc={shownMeta.coverSrc}
-                  sideLabel={shownMeta.sideLabel}
-                  isBackFace={shownMeta.face === "back"}
-                  mini
-                  liveLiquid
-                  miniSpinState={preview.isPlaying ? "running" : "paused"}
-                />
-              </span>
+              {shownHasDisc ? (
+                <span
+                  data-spin-state={preview.isPlaying ? "running" : "paused"}
+                  className={`${isShownLiquid ? "" : "now-playing-mini-spin "}block h-full w-full overflow-hidden rounded-full [&_svg]:block [&_svg]:h-full [&_svg]:w-full`}
+                >
+                  <VinylDiscSvg
+                    disc={shownMeta.disc}
+                    uid={`floating-puck-${shownMeta.releaseId}-${shownMeta.discIdx}`}
+                    patternSeed={shownSeed}
+                    coverSrc={shownMeta.coverSrc}
+                    sideLabel={shownMeta.sideLabel}
+                    isBackFace={shownMeta.face === "back"}
+                    mini
+                    liveLiquid
+                    miniSpinState={preview.isPlaying ? "running" : "paused"}
+                  />
+                </span>
+              ) : (
+                <span
+                  data-testid="floating-puck-cover-art"
+                  data-puck-media="cover"
+                  data-spin-state="static"
+                  className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[#201b16] ring-1 ring-inset ring-[rgba(246,241,232,0.18)]"
+                >
+                  {shownMeta.coverSrc && !coverFailed ? (
+                    <img
+                      src={shownMeta.coverSrc}
+                      alt=""
+                      draggable={false}
+                      onError={() => setCoverFailed(true)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <Music2
+                      className="h-4 w-4 text-[var(--puck-accent)]"
+                      aria-hidden="true"
+                    />
+                  )}
+                </span>
+              )}
             </span>
           </span>
 

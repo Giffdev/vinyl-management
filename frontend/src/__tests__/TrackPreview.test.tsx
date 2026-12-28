@@ -2439,4 +2439,126 @@ describe("TrackPreview", () => {
       }
     }
   });
+
+  it("renders optical disc for CDs and static cover-art medallion for non-disc media in FloatingVinylPuck", () => {
+    const preview: TrackPreviewState = {
+      playingKey: "p1",
+      playingTitle: "Track 1",
+      isPlaying: true,
+      isLoading: false,
+      currentTime: 5,
+      duration: 30,
+      progress: 0.16,
+      errorKey: null,
+      toggleTrack: vi.fn(),
+      toggleCurrent: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const cdDisc: VinylDiscSpec = {
+      label: "Compact Disc",
+      finish: "metallic",
+      base: "#b9bfc7",
+      secondary: "#e2e6ec",
+      labelColor: "#d9dde2",
+      optical: true,
+    };
+    const { container, rerender } = render(
+      <FloatingVinylPuck
+        open
+        meta={{
+          releaseId: 901,
+          releaseTitle: "Two Disc CD",
+          discIdx: 0,
+          discCount: 2,
+          disc: cdDisc,
+          face: "front",
+          sideLabel: "CD 1",
+          position: "1-1",
+          title: "Overture",
+          coverSrc: "https://example.com/cd.jpg",
+          accentColor: "#d6a054",
+          hasDisc: true,
+          unit: "CD",
+        }}
+        preview={preview}
+        onDismiss={vi.fn()}
+      />,
+    );
+
+    expect(container.querySelector('svg[data-finish="optical"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-spin-state="running"]')).toBeInTheDocument();
+    expect(screen.getByTestId("floating-puck-meta-label")).toHaveTextContent("CD 1");
+    expect(screen.getByTestId("floating-puck-meta-label")).not.toHaveTextContent("LP 1");
+
+    const cassetteDisc: VinylDiscSpec = {
+      label: "Cassette",
+      finish: "black",
+      base: "#1a1816",
+      secondary: "#3d3730",
+      labelColor: "#d8c5a1",
+    };
+    rerender(
+      <FloatingVinylPuck
+        open
+        meta={{
+          releaseId: 902,
+          releaseTitle: "Night Tape",
+          discIdx: 0,
+          discCount: 2,
+          disc: cassetteDisc,
+          face: "front",
+          sideLabel: "Side A",
+          position: "A1",
+          title: "Intro Tape",
+          coverSrc: "https://example.com/tape.jpg",
+          accentColor: "#d6a054",
+          hasDisc: false,
+          unit: "Cassette",
+        }}
+        preview={preview}
+        onDismiss={vi.fn()}
+      />,
+    );
+
+    const coverBadge = screen.getByTestId("floating-puck-cover-art");
+    expect(coverBadge).toHaveAttribute("data-puck-media", "cover");
+    expect(coverBadge).toHaveAttribute("data-spin-state", "static");
+    expect(coverBadge.className).not.toContain("now-playing-mini-spin");
+    expect(container.querySelector("svg[data-finish]")).toBeNull();
+    const img = coverBadge.querySelector("img");
+    expect(img).toHaveAttribute("src", "https://example.com/tape.jpg");
+    expect(screen.getByTestId("floating-puck-meta-label")).toHaveTextContent("Cassette 1 · Side A");
+    expect(screen.getByTestId("floating-puck-meta-label")).not.toHaveTextContent("LP 1");
+
+    // Broken cover falls back to icon without crashing
+    fireEvent.error(img!);
+    expect(coverBadge.querySelector("img")).toBeNull();
+    expect(coverBadge.querySelector("svg")).toBeInTheDocument();
+
+    // buildAlbumPreviewQueue propagates hasDisc and unit onto queued metadata
+    const queue = buildAlbumPreviewQueue({
+      releaseId: 902,
+      releaseTitle: "Night Tape",
+      sides: [],
+      tracklist: [
+        {
+          position: "A1",
+          type: "track",
+          title: "Intro Tape",
+          duration: "2:00",
+          preview_url: "https://audio-ssl.itunes.apple.com/tape.m4a",
+        },
+      ],
+      discs: [cassetteDisc],
+      coverSrc: "https://example.com/tape.jpg",
+      accentColor: "#d6a054",
+      isVinyl: false,
+      hasDisc: false,
+      unit: "Cassette",
+    });
+    expect(queue).toHaveLength(1);
+    expect(queue[0].meta.hasDisc).toBe(false);
+    expect(queue[0].meta.unit).toBe("Cassette");
+  });
 });

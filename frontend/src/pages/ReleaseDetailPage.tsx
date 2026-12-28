@@ -1312,6 +1312,8 @@ export function ReleaseDetailPage({
         accentColor: earlyAccentColor,
         keyScope: releaseId,
         isVinyl: pressing.isVinyl,
+        hasDisc: pressing.hasDisc,
+        unit: pressing.unit,
       }),
     [
       releaseId,
@@ -1320,6 +1322,8 @@ export function ReleaseDetailPage({
       activeDetail?.tracklist,
       pressing.discs,
       pressing.isVinyl,
+      pressing.hasDisc,
+      pressing.unit,
       earlyCoverSrc,
       earlyAccentColor,
     ],
@@ -1348,6 +1352,8 @@ export function ReleaseDetailPage({
         title: track.title,
         coverSrc: earlyCoverSrc,
         accentColor: earlyAccentColor,
+        hasDisc: pressing.hasDisc,
+        unit: pressing.unit,
       };
       if (globalPreview) {
         globalPreview.setQueue?.(albumPreviewQueue);
@@ -1373,6 +1379,8 @@ export function ReleaseDetailPage({
       captureMobileStackSnapshot,
       pressing.discs,
       pressing.isVinyl,
+      pressing.hasDisc,
+      pressing.unit,
       releaseId,
       heroItem?.title,
       earlyCoverSrc,

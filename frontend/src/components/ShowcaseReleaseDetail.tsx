@@ -538,6 +538,8 @@ export function ShowcaseReleaseDetail({
         accentColor: earlyAccentColor,
         keyScope: releaseId,
         isVinyl: pressing.isVinyl,
+        hasDisc: pressing.hasDisc,
+        unit: pressing.unit,
       }),
     [
       releaseId,
@@ -546,6 +548,8 @@ export function ShowcaseReleaseDetail({
       release.tracklist,
       pressing.discs,
       pressing.isVinyl,
+      pressing.hasDisc,
+      pressing.unit,
       earlyCoverSrc,
       earlyAccentColor,
     ],
@@ -574,6 +578,8 @@ export function ShowcaseReleaseDetail({
         title: track.title,
         coverSrc: earlyCoverSrc,
         accentColor: earlyAccentColor,
+        hasDisc: pressing.hasDisc,
+        unit: pressing.unit,
       };
       if (globalPreview) {
         globalPreview.setQueue?.(albumPreviewQueue);
@@ -599,6 +605,8 @@ export function ShowcaseReleaseDetail({
       captureMobileStackSnapshot,
       pressing.discs,
       pressing.isVinyl,
+      pressing.hasDisc,
+      pressing.unit,
       releaseId,
       release.title,
       earlyCoverSrc,
