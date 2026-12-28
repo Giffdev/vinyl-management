@@ -1,4 +1,4 @@
-import { Check, Download, Music2, RefreshCw, Save, Sparkles } from "lucide-react";
+import { Check, Download, Music2, RefreshCw, Save, Send, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PreviewCurationPanel } from "../components/PreviewCurationPanel";
 import { api } from "../lib/api";
@@ -10,6 +10,8 @@ import type {
   PriceRefreshMode,
   SyncRunRecord,
   SyncStatus,
+  TelegramNotificationStatus,
+  TelegramTestResponse,
   TriageStatusResponse,
 } from "../types";
 
@@ -38,6 +40,9 @@ export function SettingsPage({
             syncStatus.settings.wantlist_restock_only_alerts ?? true,
           wantlist_grail_tracked_low_alerts:
             syncStatus.settings.wantlist_grail_tracked_low_alerts ?? true,
+          telegram_enabled: syncStatus.settings.telegram_enabled ?? true,
+          telegram_chat_id: syncStatus.settings.telegram_chat_id ?? "",
+          telegram_thread_id: syncStatus.settings.telegram_thread_id ?? null,
         }
       : null,
   );
@@ -47,6 +52,10 @@ export function SettingsPage({
   const [showcaseStatus, setShowcaseStatus] = useState<ShowcaseStatusResponse | null>(null);
   const [exportingShowcase, setExportingShowcase] = useState(false);
   const [triageStatus, setTriageStatus] = useState<TriageStatusResponse | null>(null);
+  const [notifStatus, setNotifStatus] = useState<TelegramNotificationStatus | null>(null);
+  const [testingTelegram, setTestingTelegram] = useState(false);
+  const [telegramResult, setTelegramResult] = useState<TelegramTestResponse | null>(null);
+  const [telegramError, setTelegramError] = useState<string | null>(null);
   const [previewStatus, setPreviewStatus] = useState<PreviewStatusResponse | null>(null);
   const [startingPreviewScan, setStartingPreviewScan] = useState(false);
   const [previewNotice, setPreviewNotice] = useState<string | null>(null);
@@ -79,9 +88,21 @@ export function SettingsPage({
           syncStatus.settings.wantlist_restock_only_alerts ?? true,
         wantlist_grail_tracked_low_alerts:
           syncStatus.settings.wantlist_grail_tracked_low_alerts ?? true,
+        telegram_enabled: syncStatus.settings.telegram_enabled ?? true,
+        telegram_chat_id: syncStatus.settings.telegram_chat_id ?? "",
+        telegram_thread_id: syncStatus.settings.telegram_thread_id ?? null,
       });
     }
   }, [syncStatus?.settings]);
+
+  const refreshNotifStatus = useCallback(() => {
+    api
+      .getWantlistNotificationStatus()
+      .then((res) => setNotifStatus(res))
+      .catch(() => {
+        // Ignore if unavailable in older mock environments
+      });
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -105,6 +126,14 @@ export function SettingsPage({
       .getTriageStatus()
       .then((res) => {
         if (active) setTriageStatus(res);
+      })
+      .catch(() => {
+        // Ignore if unavailable in older mock environments
+      });
+    api
+      .getWantlistNotificationStatus()
+      .then((res) => {
+        if (active) setNotifStatus(res);
       })
       .catch(() => {
         // Ignore if unavailable in older mock environments
@@ -198,8 +227,17 @@ export function SettingsPage({
     setError(null);
     try {
       const updated = await api.updateSettings(form);
-      setForm(updated);
+      setForm({
+        ...updated,
+        wantlist_restock_only_alerts: updated.wantlist_restock_only_alerts ?? true,
+        wantlist_grail_tracked_low_alerts: updated.wantlist_grail_tracked_low_alerts ?? true,
+        telegram_enabled: updated.telegram_enabled ?? true,
+        telegram_chat_id: updated.telegram_chat_id ?? "",
+        telegram_thread_id: updated.telegram_thread_id ?? null,
+      });
       onSettingsSaved(updated);
+      refreshNotifStatus();
+      setTelegramError(null);
       setToast("Settings saved");
       setTimeout(() => setToast(null), 3000);
     } catch (err) {
@@ -208,6 +246,47 @@ export function SettingsPage({
       setSaving(false);
     }
   };
+
+  const handleTestTelegram = async () => {
+    setTestingTelegram(true);
+    setTelegramError(null);
+    setTelegramResult(null);
+    try {
+      const res = await api.sendTestTelegramAlert();
+      setTelegramResult(res);
+    } catch (err) {
+      setTelegramError(err instanceof Error ? err.message : "Failed to send test alert");
+    } finally {
+      setTestingTelegram(false);
+      refreshNotifStatus();
+    }
+  };
+
+  const savedTelegramChatId = (syncStatus?.settings?.telegram_chat_id ?? "").trim();
+  const savedTelegramThreadId = syncStatus?.settings?.telegram_thread_id ?? null;
+  const telegramTargetDirty =
+    (form?.telegram_chat_id ?? "").trim() !== savedTelegramChatId ||
+    (form?.telegram_thread_id ?? null) !== savedTelegramThreadId;
+
+  const telegramStatusBadge = !notifStatus?.bot_configured
+    ? {
+        label: "Bot Token Needed",
+        cls: "border-ink/[0.16] bg-canvas-deep text-muted",
+      }
+    : !notifStatus.chat_configured
+      ? {
+          label: "Chat ID Needed",
+          cls: "border-accent/40 bg-accent/10 text-accent",
+        }
+      : !notifStatus.enabled
+        ? {
+            label: "Paused",
+            cls: "border-accent/35 bg-accent/10 text-accent",
+          }
+        : {
+            label: "Ready",
+            cls: "border-gain/35 bg-gain/10 text-gain",
+          };
 
   return (
     <div className="space-y-5 pb-8 sm:space-y-8">
@@ -705,6 +784,184 @@ export function SettingsPage({
                   />
                 </label>
               </div>
+            </div>
+
+            <div className="border-t border-ink/[0.08] pt-5">
+              <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-serif text-base font-medium text-ink">
+                      Telegram Push Alerts
+                    </h3>
+                    <span
+                      className={`inline-flex items-center rounded-[2px] border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] ${telegramStatusBadge.cls}`}
+                    >
+                      {telegramStatusBadge.label}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-muted">
+                    Send cover-art wantlist deal alerts (with automatic text fallback) to a Telegram chat or forum topic.
+                  </p>
+                </div>
+                <div className="flex flex-col items-start gap-1 sm:items-end">
+                  <button
+                    type="button"
+                    disabled={
+                      !notifStatus?.bot_configured ||
+                      !notifStatus?.chat_configured ||
+                      testingTelegram ||
+                      telegramTargetDirty
+                    }
+                    onClick={handleTestTelegram}
+                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#89b4c4]/45 bg-[#89b4c4]/10 px-3 py-1.5 font-mono text-[11px] text-[#89b4c4] transition hover:bg-[#89b4c4]/20 disabled:opacity-40"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    {testingTelegram ? "Sending..." : "Send Test Alert"}
+                  </button>
+                  {telegramTargetDirty && (
+                    <span className="font-mono text-[10px] text-accent">
+                      Save settings first to test changes
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-ink/[0.1] pb-3">
+                <label className="flex items-center gap-2.5 text-xs text-ink/90">
+                  <input
+                    type="checkbox"
+                    checked={form.telegram_enabled ?? true}
+                    onChange={(e) =>
+                      setForm({ ...form, telegram_enabled: e.target.checked })
+                    }
+                    className="accent-[#d6a054]"
+                  />
+                  Enable Telegram wantlist alerts
+                </label>
+                {notifStatus?.chat_id_source === "env" && notifStatus.chat_id_masked && (
+                  <span className="font-mono text-[10px] text-dim">
+                    Env Chat ID: {notifStatus.chat_id_masked}
+                  </span>
+                )}
+                {notifStatus?.thread_id_source === "env" &&
+                  notifStatus.effective_thread_id !== null && (
+                    <span className="font-mono text-[10px] text-dim">
+                      Env Topic ID: {notifStatus.effective_thread_id}
+                    </span>
+                  )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <label className="block">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                    Chat ID
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder={
+                      notifStatus?.chat_id_source === "env" && notifStatus.chat_id_masked
+                        ? `Using env (${notifStatus.chat_id_masked})`
+                        : "-1001234567890"
+                    }
+                    value={form.telegram_chat_id ?? ""}
+                    onChange={(e) =>
+                      setForm({ ...form, telegram_chat_id: e.target.value })
+                    }
+                    className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+                  />
+                  <span className="mt-1 block text-[10px] text-dim">
+                    Overrides TELEGRAM_CHAT_ID when set; leave blank to inherit env.
+                  </span>
+                </label>
+                <label className="block">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-dim">
+                    Topic / Thread ID (optional)
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={2147483647}
+                    placeholder={
+                      notifStatus?.thread_id_source === "env" &&
+                      notifStatus.effective_thread_id !== null
+                        ? `Using env (${notifStatus.effective_thread_id})`
+                        : "Optional forum topic ID"
+                    }
+                    value={form.telegram_thread_id ?? ""}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      setForm({
+                        ...form,
+                        telegram_thread_id: raw === "" ? null : Number(raw),
+                      });
+                    }}
+                    className="mt-1 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-2.5 py-2 font-mono text-xs text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+                  />
+                  <span className="mt-1 block text-[10px] text-dim">
+                    Blank clears override (inherits TELEGRAM_THREAD_ID if set).
+                  </span>
+                </label>
+              </div>
+
+              {!notifStatus?.bot_configured && (
+                <div className="mt-4 rounded-[2px] border border-ink/[0.12] bg-surface/45 px-3.5 py-2.5 text-[11px] leading-relaxed text-muted">
+                  Bot token is env-only and never stored in SQLite. Set{" "}
+                  <code className="font-mono text-[10px] text-ink">TELEGRAM_ENV_FILE</code> or{" "}
+                  <code className="font-mono text-[10px] text-ink">TELEGRAM_BOT_TOKEN</code>{" "}
+                  (plus optional{" "}
+                  <code className="font-mono text-[10px] text-ink">TELEGRAM_CHAT_ID</code>,{" "}
+                  <code className="font-mono text-[10px] text-ink">TELEGRAM_THREAD_ID</code>,{" "}
+                  <code className="font-mono text-[10px] text-ink">APP_PUBLIC_URL</code>) and
+                  restart the container.
+                </div>
+              )}
+
+              {telegramResult && (
+                <div
+                  role="status"
+                  className="mt-3 rounded-[2px] border border-gain/35 border-l-2 border-l-gain bg-gain/10 px-3.5 py-2 text-xs text-gain"
+                >
+                  {telegramResult.detail}
+                  {telegramResult.sent_at && (
+                    <span className="ml-2 font-mono text-[10px] text-gain/80">
+                      {telegramResult.sent_at.slice(0, 19).replace("T", " ")}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {telegramError && (
+                <div
+                  role="alert"
+                  className="mt-3 rounded-[2px] border border-loss/40 border-l-2 border-l-loss bg-loss/10 px-3.5 py-2 text-xs text-[#f0b4ab]"
+                >
+                  {telegramError}
+                </div>
+              )}
+
+              {notifStatus?.last_status && (
+                <p className="mt-3 font-mono text-[10px] text-muted">
+                  Last delivery:{" "}
+                  <span
+                    className={
+                      notifStatus.last_status === "sent"
+                        ? "text-gain"
+                        : notifStatus.last_status === "failed"
+                          ? "text-loss"
+                          : "text-dim"
+                    }
+                  >
+                    {notifStatus.last_status}
+                  </span>
+                  {notifStatus.last_sent_at && (
+                    <> · {notifStatus.last_sent_at.slice(0, 19).replace("T", " ")}</>
+                  )}
+                  {notifStatus.last_error && (
+                    <span className="ml-1 text-loss">— {notifStatus.last_error}</span>
+                  )}
+                </p>
+              )}
             </div>
 
             <div className="flex justify-end pt-1">

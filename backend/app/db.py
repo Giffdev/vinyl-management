@@ -32,6 +32,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "wantlist_drop_pct_threshold": 15.0,
     "wantlist_alert_cooldown_hours": 24,
     "show_non_vinyl": False,
+    "telegram_enabled": True,
+    "telegram_chat_id": "",
+    "telegram_thread_id": None,
 }
 
 DEFAULT_FIELDS: list[tuple[int, str, str, list[str], int]] = [
@@ -204,7 +207,10 @@ CREATE TABLE IF NOT EXISTS wantlist_alerts (
     target_price REAL,
     num_for_sale INTEGER,
     acknowledged INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    notify_status TEXT,
+    notified_at TEXT,
+    notify_error TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_wantlist_alerts_created
     ON wantlist_alerts(created_at DESC);
@@ -832,6 +838,18 @@ class VinylStore:
             ):
                 if col_name not in wl_cols:
                     conn.execute(f"ALTER TABLE wantlist ADD COLUMN {col_name} {col_def}")
+            # Idempotent migration for pre-existing wantlist_alerts tables
+            wa_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(wantlist_alerts)").fetchall()
+            }
+            for col_name, col_def in (
+                ("notify_status", "TEXT"),
+                ("notified_at", "TEXT"),
+                ("notify_error", "TEXT"),
+            ):
+                if col_name not in wa_cols:
+                    conn.execute(f"ALTER TABLE wantlist_alerts ADD COLUMN {col_name} {col_def}")
             # Idempotent migrations for pre-existing triage queue tables
             tq_cols = {
                 str(r["name"])
@@ -1939,6 +1957,40 @@ class VinylStore:
                     "SELECT COUNT(*) FROM wantlist_alerts WHERE acknowledged = 0"
                 ).fetchone()[0]
             )
+
+    def update_wantlist_alert_delivery(
+        self,
+        alert_id: int,
+        *,
+        status: str,
+        notified_at: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE wantlist_alerts
+                SET notify_status = ?, notified_at = ?, notify_error = ?
+                WHERE id = ?
+                """,
+                (status, notified_at, error, int(alert_id)),
+            )
+
+    def get_last_wantlist_alert_delivery(self) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM wantlist_alerts
+                WHERE notify_status IS NOT NULL
+                ORDER BY COALESCE(notified_at, created_at) DESC, id DESC
+                LIMIT 1
+                """
+            ).fetchone()
+        if not row:
+            return None
+        item = dict(row)
+        item["acknowledged"] = bool(item["acknowledged"])
+        return item
 
     def delete_wantlist_item(self, release_id: int) -> bool:
         with self.connect() as conn:

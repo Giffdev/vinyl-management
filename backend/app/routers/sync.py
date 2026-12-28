@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -18,6 +19,8 @@ from app.models import (
 from app.services.importer import export_backup_json, export_purchases_csv
 
 router = APIRouter(tags=["sync"])
+
+_TELEGRAM_CHAT_ID_RE = re.compile(r"^-?\d{1,20}$")
 
 
 def _build_app_settings(request: Request) -> AppSettings:
@@ -88,6 +91,14 @@ async def update_settings(payload: SettingsUpdate, request: Request) -> AppSetti
             updates["archive_title"] = ""
         else:
             updates["archive_title"] = cleaned
+    if "telegram_chat_id" in updates:
+        raw_chat_id = str(updates["telegram_chat_id"] or "").strip()
+        if raw_chat_id and not _TELEGRAM_CHAT_ID_RE.match(raw_chat_id):
+            raise HTTPException(
+                status_code=422,
+                detail="telegram_chat_id must be a numeric Telegram chat ID (e.g. -1001234567890)",
+            )
+        updates["telegram_chat_id"] = raw_chat_id
     store.update_settings(updates)
     after_title = resolve_archive_title(store, env_default)
     after_non_vinyl = bool(store.get_settings().get("show_non_vinyl"))

@@ -4,6 +4,8 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import Field
 
 from app.models import (
+    TelegramNotificationStatus,
+    TelegramTestResponse,
     WantlistAlertRecord,
     WantlistItem,
     WantlistMonitorStatus,
@@ -13,6 +15,7 @@ from app.models import (
     WantlistWatchUpdate,
 )
 from app.services.discogs_client import DiscogsError
+from app.services.notifier import NotifierConfigError, NotifierDeliveryError
 
 router = APIRouter(prefix="/wantlist", tags=["wantlist"])
 
@@ -222,6 +225,21 @@ async def list_wantlist_alerts(
         limit=limit,
     )
     return [WantlistAlertRecord(**r) for r in rows]
+
+
+@router.get("/notifications/status", response_model=TelegramNotificationStatus)
+async def get_wantlist_notification_status(request: Request) -> TelegramNotificationStatus:
+    return request.app.state.notifier_service.get_telegram_status()
+
+
+@router.post("/notifications/test", response_model=TelegramTestResponse)
+async def send_test_wantlist_notification(request: Request) -> TelegramTestResponse:
+    try:
+        return await request.app.state.notifier_service.send_test_alert()
+    except NotifierConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except NotifierDeliveryError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/alerts/ack-all")

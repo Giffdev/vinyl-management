@@ -36,6 +36,7 @@ from app.services.cover_service import CoverService
 from app.services.discogs_client import DiscogsClient
 from app.services.importer import import_legacy_json_dir
 from app.services.llm_client import LLMClient
+from app.services.notifier import NotifierService
 from app.services.preview_service import PreviewService
 from app.services.showcase_exporter import ShowcaseExporter
 from app.services.sync_service import SyncService
@@ -52,6 +53,7 @@ def create_app(
     discogs_client: DiscogsClient | None = None,
     llm_client: LLMClient | None = None,
     triage_queue: TriageQueueService | None = None,
+    notifier_service: NotifierService | None = None,
 ) -> FastAPI:
     resolved_settings = settings or load_settings()
     resolved_store = store or VinylStore(resolved_settings.db_path)
@@ -88,11 +90,17 @@ def create_app(
         enable_scheduler=resolved_settings.enable_scheduler,
         on_collection_changed=resolved_showcase.schedule_export,
     )
+    resolved_notifier = notifier_service or NotifierService(
+        resolved_store,
+        resolved_settings,
+        covers_dir=resolved_settings.data_dir / "covers",
+    )
     resolved_monitor = WantlistMonitorService(
         resolved_store,
         resolved_client,
         resolved_sync,
         enable_scheduler=resolved_settings.enable_scheduler,
+        notifier_service=resolved_notifier,
     )
     resolved_sync.wantlist_monitor = resolved_monitor
     resolved_covers = CoverService(
@@ -133,6 +141,7 @@ def create_app(
             await resolved_showcase.stop()
             await resolved_triage_queue.stop()
             await resolved_monitor.stop()
+            await resolved_notifier.stop()
             await resolved_sync.stop_scheduler()
 
     app = FastAPI(
@@ -149,6 +158,7 @@ def create_app(
     app.state.discogs_client = resolved_client
     app.state.sync_service = resolved_sync
     app.state.wantlist_monitor = resolved_monitor
+    app.state.notifier_service = resolved_notifier
     app.state.cover_service = resolved_covers
     app.state.llm_client = resolved_llm
     app.state.triage_queue = resolved_triage_queue

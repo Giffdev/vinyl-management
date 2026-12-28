@@ -52,6 +52,16 @@ def _parse_positive_int(raw: str | None, default: int) -> int:
     return value if value > 0 else default
 
 
+def _parse_optional_positive_int(raw: str | None) -> int | None:
+    if raw is None or not raw.strip():
+        return None
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
 def _parse_positive_float(raw: str | None, default: float) -> float:
     if raw is None or not raw.strip():
         return default
@@ -142,6 +152,17 @@ class Settings:
     showcase_title: str = "Vinyl Archive"
     showcase_github_url: str | None = None
     showcase_public_url: str | None = None
+    telegram_env_file: Path | None = None
+    telegram_bot_token: str | None = None
+    telegram_chat_id: str | None = None
+    telegram_thread_id: int | None = None
+    telegram_api_base: str = "https://api.telegram.org"
+    telegram_timeout_seconds: float = 10.0
+    app_public_url: str | None = None
+
+    @property
+    def telegram_bot_configured(self) -> bool:
+        return bool(self.telegram_bot_token)
 
     @property
     def llm_configured(self) -> bool:
@@ -252,6 +273,32 @@ def load_settings() -> Settings:
     raw_showcase_public_url = _sanitize_http_url(os.environ.get("SHOWCASE_PUBLIC_URL"))
     showcase_public_url = raw_showcase_public_url.rstrip("/") if raw_showcase_public_url else None
 
+    telegram_env_raw = os.environ.get("TELEGRAM_ENV_FILE", "").strip()
+    telegram_env_file = Path(telegram_env_raw) if telegram_env_raw else None
+    telegram_file_values = (
+        _read_env_file(telegram_env_file) if telegram_env_file is not None else {}
+    )
+
+    telegram_bot_token = _clean_secret(_first_val("TELEGRAM_BOT_TOKEN", telegram_file_values))
+    telegram_chat_id = _first_val("TELEGRAM_CHAT_ID", telegram_file_values)
+    telegram_thread_id = _parse_optional_positive_int(
+        _first_val("TELEGRAM_THREAD_ID", telegram_file_values)
+    )
+    raw_telegram_api_base = _sanitize_http_url(
+        _first_val("TELEGRAM_API_BASE", telegram_file_values)
+    )
+    telegram_api_base = (
+        raw_telegram_api_base.rstrip("/")
+        if raw_telegram_api_base
+        else "https://api.telegram.org"
+    )
+    telegram_timeout_seconds = _parse_positive_float(
+        _first_val("TELEGRAM_TIMEOUT_SECONDS", telegram_file_values),
+        10.0,
+    )
+    raw_app_public_url = _sanitize_http_url(_first_val("APP_PUBLIC_URL", telegram_file_values))
+    app_public_url = raw_app_public_url.rstrip("/") if raw_app_public_url else None
+
     return Settings(
         data_dir=data_dir,
         db_path=db_path,
@@ -284,4 +331,11 @@ def load_settings() -> Settings:
         showcase_title=showcase_title,
         showcase_github_url=showcase_github_url,
         showcase_public_url=showcase_public_url,
+        telegram_env_file=telegram_env_file,
+        telegram_bot_token=telegram_bot_token,
+        telegram_chat_id=telegram_chat_id,
+        telegram_thread_id=telegram_thread_id,
+        telegram_api_base=telegram_api_base,
+        telegram_timeout_seconds=telegram_timeout_seconds,
+        app_public_url=app_public_url,
     )

@@ -207,6 +207,11 @@ All secrets and paths are supplied at runtime via environment variables or optio
 | `LLM_BASE_URL` | Optional OpenAI-compatible API base URL (e.g. `http://host.docker.internal:11434/v1` for Ollama) | `https://openrouter.ai/api/v1` |
 | `LLM_MODEL` | Optional model ID for AI receipt intake, franchise tagging & preview fallback | `google/gemini-2.5-flash-lite` |
 | `LLM_TIMEOUT_SECONDS` | Request timeout in seconds for LLM API calls | `45` |
+| `TELEGRAM_ENV_FILE` | Optional read-only `.env` file supplying `TELEGRAM_*` / `APP_PUBLIC_URL` values | — |
+| `TELEGRAM_BOT_TOKEN` | Optional Telegram Bot API token for wantlist deal alerts (env-only) | — |
+| `TELEGRAM_CHAT_ID` | Optional default Telegram chat/group ID (overridable in Settings UI) | — |
+| `TELEGRAM_THREAD_ID` | Optional default Telegram forum topic / thread ID (overridable in Settings UI) | — |
+| `APP_PUBLIC_URL` | Optional dashboard URL added as a second inline button in Telegram alerts | — |
 
 ---
 

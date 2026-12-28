@@ -729,6 +729,30 @@ class WantlistAlertRecord(BaseModel):
     num_for_sale: int | None = None
     acknowledged: bool = False
     created_at: str
+    notify_status: str | None = None
+    notified_at: str | None = None
+    notify_error: str | None = None
+
+
+class TelegramNotificationStatus(BaseModel):
+    bot_configured: bool
+    chat_configured: bool
+    ready: bool
+    enabled: bool
+    chat_id_source: Literal["env", "settings", "none"]
+    chat_id_masked: str | None = None
+    thread_id_source: Literal["env", "settings", "none"]
+    effective_thread_id: int | None = None
+    last_sent_at: str | None = None
+    last_status: str | None = None
+    last_error: str | None = None
+
+
+class TelegramTestResponse(BaseModel):
+    ok: bool
+    used_photo: bool = False
+    detail: str
+    sent_at: str | None = None
 
 
 class WantlistDetail(WantlistItem):
@@ -813,6 +837,9 @@ class AppSettings(BaseModel):
     wantlist_drop_pct_threshold: float = Field(default=15.0, ge=1.0, le=95.0)
     wantlist_alert_cooldown_hours: int = Field(default=24, ge=1, le=720)
     show_non_vinyl: bool = False
+    telegram_enabled: bool = True
+    telegram_chat_id: str = ""
+    telegram_thread_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
 
 
 class SettingsUpdate(BaseModel):
@@ -833,6 +860,9 @@ class SettingsUpdate(BaseModel):
     wantlist_drop_pct_threshold: float | None = Field(default=None, ge=1.0, le=95.0)
     wantlist_alert_cooldown_hours: int | None = Field(default=None, ge=1, le=720)
     show_non_vinyl: bool | None = None
+    telegram_enabled: bool | None = None
+    telegram_chat_id: str | None = None
+    telegram_thread_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
 
 
 class SyncStatus(BaseModel):

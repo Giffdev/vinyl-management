@@ -658,6 +658,30 @@ export interface WantlistAlertRecord {
   num_for_sale: number | null;
   acknowledged: boolean;
   created_at: string;
+  notify_status?: string | null;
+  notified_at?: string | null;
+  notify_error?: string | null;
+}
+
+export interface TelegramNotificationStatus {
+  bot_configured: boolean;
+  chat_configured: boolean;
+  ready: boolean;
+  enabled: boolean;
+  chat_id_source: "env" | "settings" | "none";
+  chat_id_masked: string | null;
+  thread_id_source: "env" | "settings" | "none";
+  effective_thread_id: number | null;
+  last_sent_at: string | null;
+  last_status: string | null;
+  last_error: string | null;
+}
+
+export interface TelegramTestResponse {
+  ok: boolean;
+  used_photo: boolean;
+  detail: string;
+  sent_at: string | null;
 }
 
 export interface WantlistDetail extends WantlistItem {
@@ -737,6 +761,9 @@ export interface AppSettings {
   wantlist_drop_pct_threshold: number;
   wantlist_alert_cooldown_hours: number;
   show_non_vinyl?: boolean;
+  telegram_enabled?: boolean;
+  telegram_chat_id?: string;
+  telegram_thread_id?: number | null;
 }
 
 export interface SyncStatus {

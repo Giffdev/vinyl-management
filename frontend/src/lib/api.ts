@@ -43,6 +43,8 @@ import type {
   SetTrackPreviewInput,
   SyncRunRecord,
   SyncStatus,
+  TelegramNotificationStatus,
+  TelegramTestResponse,
   TriagePreorderApplyItem,
   TriagePreorderDraftUpdateInput,
   TriageQueueStateResponse,
@@ -460,6 +462,12 @@ export const api = {
     }),
   ackAllWantlistAlerts: () =>
     request<{ acknowledged: number }>("/api/wantlist/alerts/ack-all", {
+      method: "POST",
+    }),
+  getWantlistNotificationStatus: () =>
+    request<TelegramNotificationStatus>("/api/wantlist/notifications/status"),
+  sendTestTelegramAlert: () =>
+    request<TelegramTestResponse>("/api/wantlist/notifications/test", {
       method: "POST",
     }),
   deleteWantlistItem: (releaseId: number) =>
