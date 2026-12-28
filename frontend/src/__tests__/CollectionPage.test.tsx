@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CollectionPage, DEFAULT_COLLECTION_VIEW_STATE } from "../pages/CollectionPage";
@@ -172,6 +172,29 @@ describe("CollectionPage", () => {
     await user.click(screen.getByLabelText("Table view"));
     await user.click(screen.getByText("The Odyssey OST"));
     expect(onSelect).toHaveBeenCalledWith(101);
+  });
+
+  it("shows cleaned artist names in table view", async () => {
+    const user = userEvent.setup();
+    render(
+      <CollectionPage
+        items={[
+          { ...SAMPLE_ITEMS[0], artists: ["John Williams (4)", "LSD (53)"] },
+          { ...SAMPLE_ITEMS[1], artists: [] },
+        ]}
+        facets={FACETS}
+        stats={null}
+        inboxCount={0}
+        loading={false}
+        onSelectRelease={vi.fn()}
+        onOpenInbox={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByLabelText("Table view"));
+    const row = (title: string) => screen.getByText(title).closest("tr") as HTMLElement;
+    expect(within(row("The Odyssey OST")).getByText("John Williams, LSD")).toBeInTheDocument();
+    expect(within(row("Nier Automata Vinyl")).getByText("Unknown")).toBeInTheDocument();
   });
 
   it("filters by archived receipt and missing receipt status", async () => {
