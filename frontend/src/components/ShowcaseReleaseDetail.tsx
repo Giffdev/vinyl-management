@@ -51,6 +51,7 @@ import {
 import {
   type DiscFace,
   getDiscSideLabels,
+  partitionOtherMediaTracks,
   partitionTracksByDisc,
   PKG_PHYSICS,
   resolveTrackDiscAndSide,
@@ -272,7 +273,13 @@ export function ShowcaseReleaseDetail({
     () => partitionTracksByDisc(release.tracklist, pressing.discs.length),
     [release.tracklist, pressing.discs.length],
   );
-  const allSides = useMemo(() => discSides.flat(), [discSides]);
+  const allSides = useMemo(
+    () =>
+      discSides.length > 0
+        ? [...discSides.flat(), ...partitionOtherMediaTracks(release.tracklist)]
+        : [],
+    [discSides, release.tracklist],
+  );
 
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== "undefined" ? window.innerWidth : 1024,

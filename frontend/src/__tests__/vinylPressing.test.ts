@@ -10,6 +10,7 @@ import {
   getDiscSideLabels,
   inferVinylSize,
   parseVinylPressing,
+  partitionOtherMediaTracks,
   partitionTracksByDisc,
   PKG_PHYSICS,
   PRESSING_COLOR_PRESETS,
@@ -243,6 +244,58 @@ describe("vinylPressing", () => {
       1,
     );
     expect(numeric).toEqual([]);
+  });
+
+  it("groups medium-prefixed box set positions by medium instead of misreading them as sides", () => {
+    const mk = (position: string) => ({
+      position,
+      title: `Track ${position}`,
+      duration: "3:00",
+      type: "track",
+    });
+    const tracklist = [
+      mk("CD-1"),
+      mk("CD-2"),
+      mk("LP-A1"),
+      mk("LP-B1"),
+      mk("LP2-C1"),
+      mk("DVD-1"),
+      mk("CD2-1"),
+      mk("Blu-ray-1"),
+    ];
+
+    const byDisc = partitionTracksByDisc(tracklist, 2);
+    expect(byDisc.map((sides) => sides.map((s) => s.side))).toEqual([
+      ["Side A", "Side B"],
+      ["Side C"],
+    ]);
+    expect(byDisc[1][0].tracks.map((t) => t.position)).toEqual(["LP2-C1"]);
+
+    expect(
+      partitionOtherMediaTracks(tracklist).map((g) => [g.side, g.tracks.map((t) => t.position)]),
+    ).toEqual([
+      ["CD", ["CD-1", "CD-2"]],
+      ["DVD", ["DVD-1"]],
+      ["CD 2", ["CD2-1"]],
+      ["Blu-ray", ["Blu-ray-1"]],
+    ]);
+    expect(partitionOtherMediaTracks([mk("A1"), mk("1")])).toEqual([]);
+
+    expect(resolveTrackDiscAndSide(mk("CD-3"), 2)).toEqual({
+      discIdx: 0,
+      face: "front",
+      sideLabel: "CD",
+    });
+    expect(resolveTrackDiscAndSide(mk("LP-B2"), 2)).toEqual({
+      discIdx: 0,
+      face: "back",
+      sideLabel: "Side B",
+    });
+    expect(resolveTrackDiscAndSide(mk("A-2"), 2)).toEqual({
+      discIdx: 0,
+      face: "front",
+      sideLabel: "Side A",
+    });
   });
 
   it("provides weight-ordered timings and layouts for 1..8 discs", () => {

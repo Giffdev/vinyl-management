@@ -873,6 +873,51 @@ export function resolveVinylPressing(
   return buildPressingSpec(packaging, discs, inferVinylSize(formats));
 }
 
+const VINYL_MEDIUM_PREFIXES = new Set(["LP", "EP", "VINYL"]);
+const OTHER_MEDIUM_PREFIXES = new Set([
+  "CD",
+  "CDR",
+  "SACD",
+  "HDCD",
+  "DVD",
+  "BD",
+  "BLURAY",
+  "VHS",
+  "MC",
+  "CS",
+  "CASS",
+  "CASSETTE",
+  "MD",
+  "DAT",
+  "FILE",
+  "DL",
+  "DIGITAL",
+]);
+
+type TrackPositionKind =
+  | { kind: "side"; letter: string }
+  | { kind: "medium"; medium: string };
+
+// Box sets on Discogs prefix positions with their medium ("LP-A1", "CD-3",
+// "CD2-1", "DVD-1"), so a bare first-letter match would misread "CD-3" as Side C.
+function classifyTrackPosition(position: string | undefined): TrackPositionKind | null {
+  const pos = (position || "").trim().toUpperCase();
+  const prefixed = pos.match(/^(BLU-?RAY|[A-Z]+)\s*(\d*)\s*[-–.:]\s*(.+)$/);
+  if (prefixed && prefixed[1].length > 1) {
+    const prefix = prefixed[1].replace("-", "");
+    if (OTHER_MEDIUM_PREFIXES.has(prefix)) {
+      const medium = prefix === "BLURAY" ? "Blu-ray" : prefix;
+      return { kind: "medium", medium: prefixed[2] ? `${medium} ${prefixed[2]}` : medium };
+    }
+    if (VINYL_MEDIUM_PREFIXES.has(prefix)) {
+      const side = prefixed[3].match(/^([A-P])\d*/);
+      return side ? { kind: "side", letter: side[1] } : null;
+    }
+  }
+  const m = pos.match(/^([A-P])\d*/);
+  return m ? { kind: "side", letter: m[1] } : null;
+}
+
 export function partitionTracksByDisc(
   tracklist: TrackItem[],
   discCount: number,
@@ -886,12 +931,11 @@ export function partitionTracksByDisc(
 
   for (const t of tracklist) {
     if (t.type === "heading") continue;
-    const pos = (t.position || "").trim().toUpperCase();
-    const m = pos.match(/^([A-P])\d*/);
-    if (!m) continue;
-    const letterIdx = m[1].charCodeAt(0) - 65; // A=0, B=1, C=2, ...
+    const parsed = classifyTrackPosition(t.position);
+    if (parsed?.kind !== "side") continue;
+    const letterIdx = parsed.letter.charCodeAt(0) - 65; // A=0, B=1, C=2, ...
     const discIdx = Math.min(count - 1, Math.floor(letterIdx / 2));
-    const sideKey = `Side ${m[1]}`;
+    const sideKey = `Side ${parsed.letter}`;
     const map = sideBuckets[discIdx];
     if (!map.has(sideKey)) map.set(sideKey, []);
     map.get(sideKey)!.push(t);
@@ -902,6 +946,19 @@ export function partitionTracksByDisc(
   return sideBuckets.map((map) =>
     Array.from(map.entries()).map(([side, tracks]) => ({ side, tracks })),
   );
+}
+
+/** Tracks on a non-vinyl medium in a mixed set ("CD-1", "DVD-2"), grouped by medium. */
+export function partitionOtherMediaTracks(tracklist: TrackItem[]): DiscSideGroup[] {
+  const groups = new Map<string, TrackItem[]>();
+  for (const t of tracklist) {
+    if (t.type === "heading") continue;
+    const parsed = classifyTrackPosition(t.position);
+    if (parsed?.kind !== "medium") continue;
+    if (!groups.has(parsed.medium)) groups.set(parsed.medium, []);
+    groups.get(parsed.medium)!.push(t);
+  }
+  return Array.from(groups.entries()).map(([side, tracks]) => ({ side, tracks }));
 }
 
 export function getDiscSideLabels(
@@ -921,13 +978,15 @@ export function resolveTrackDiscAndSide(
   track: TrackItem,
   discCount: number,
 ): { discIdx: number; face: DiscFace; sideLabel: string } {
-  const pos = (track.position || "").trim().toUpperCase();
-  const m = pos.match(/^([A-P])\d*/);
-  if (!m) {
+  const parsed = classifyTrackPosition(track.position);
+  if (parsed?.kind === "medium") {
+    return { discIdx: 0, face: "front", sideLabel: parsed.medium };
+  }
+  if (!parsed) {
     return { discIdx: 0, face: "front", sideLabel: "Side A" };
   }
-  const letterIdx = m[1].charCodeAt(0) - 65; // A=0, B=1, C=2, ...
+  const letterIdx = parsed.letter.charCodeAt(0) - 65; // A=0, B=1, C=2, ...
   const discIdx = Math.min(Math.max(1, discCount) - 1, Math.floor(letterIdx / 2));
   const face: DiscFace = letterIdx % 2 === 0 ? "front" : "back";
-  return { discIdx, face, sideLabel: `Side ${m[1]}` };
+  return { discIdx, face, sideLabel: `Side ${parsed.letter}` };
 }
