@@ -212,6 +212,8 @@ export interface VinylDiscSpec {
   labelColor: string;
   frontImage?: string;
   backImage?: string;
+  /** CDs, DVDs and Blu-rays: drawn as a grooveless optical disc instead of vinyl. */
+  optical?: boolean;
 }
 
 export interface VinylPressingSpec {
@@ -902,7 +904,7 @@ export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
         return sum + (Number.isFinite(n) && n > 0 ? n : 1);
       }, 0);
     const disc: VinylDiscSpec = media.optical
-      ? { label: media.name, ...OPTICAL_DISC_COLORS }
+      ? { label: media.name, ...OPTICAL_DISC_COLORS, optical: true }
       : { ...CLASSIC_BLACK_DISC, label: media.name };
     const discs = Array.from({ length: Math.min(8, Math.max(1, qty)) }, () => ({ ...disc }));
     return buildPressingSpec(inferPackaging(discs.length, isBoxSet), discs, "12in", media);
@@ -939,6 +941,7 @@ export function resolveVinylPressing(
   if (!override || !Array.isArray(override.discs) || override.discs.length === 0) {
     return parseVinylPressing(formats);
   }
+  const media = detectOtherMedia(formats);
   const discs: VinylDiscSpec[] = override.discs.slice(0, 8).map((d, idx) => ({
     label: d.label.trim() || FINISH_DEFAULT_LABELS[d.finish] || "Colored Vinyl",
     finish: d.finish,
@@ -948,9 +951,10 @@ export function resolveVinylPressing(
     labelColor: d.label_color || LABEL_COLORS[idx % LABEL_COLORS.length],
     frontImage: d.front_image || undefined,
     backImage: d.back_image || undefined,
+    ...(media?.optical ? { optical: true } : {}),
   }));
   const packaging = override.packaging ?? inferPackaging(discs.length, hasBoxSetHint(formats));
-  return buildPressingSpec(packaging, discs, inferVinylSize(formats), detectOtherMedia(formats));
+  return buildPressingSpec(packaging, discs, inferVinylSize(formats), media);
 }
 
 const VINYL_MEDIUM_PREFIXES = new Set(["LP", "EP", "VINYL"]);
@@ -1041,10 +1045,15 @@ export function partitionOtherMediaTracks(tracklist: TrackItem[]): DiscSideGroup
   return Array.from(groups.entries()).map(([side, tracks]) => ({ side, tracks }));
 }
 
+/** A CD's two faces: the printed label on top and the rainbow play side underneath. */
+export const OPTICAL_FACE_LABELS = { front: "Label Side", back: "Play Side" } as const;
+
 export function getDiscSideLabels(
   discSides: DiscSideGroup[][],
   discIdx: number,
+  isVinyl = true,
 ): { front: string; back: string } {
+  if (!isVinyl) return { ...OPTICAL_FACE_LABELS };
   const safeIdx = Math.max(0, discIdx);
   const fallbackFront = `Side ${String.fromCharCode(65 + safeIdx * 2)}`;
   const fallbackBack = `Side ${String.fromCharCode(66 + safeIdx * 2)}`;
@@ -1057,13 +1066,14 @@ export function getDiscSideLabels(
 export function resolveTrackDiscAndSide(
   track: TrackItem,
   discCount: number,
+  isVinyl = true,
 ): { discIdx: number; face: DiscFace; sideLabel: string } {
   const parsed = classifyTrackPosition(track.position);
   if (parsed?.kind === "medium") {
     return { discIdx: 0, face: "front", sideLabel: parsed.medium };
   }
   if (!parsed) {
-    return { discIdx: 0, face: "front", sideLabel: "Side A" };
+    return { discIdx: 0, face: "front", sideLabel: isVinyl ? "Side A" : "" };
   }
   const letterIdx = parsed.letter.charCodeAt(0) - 65; // A=0, B=1, C=2, ...
   const discIdx = Math.min(Math.max(1, discCount) - 1, Math.floor(letterIdx / 2));

@@ -1181,7 +1181,7 @@ export function ReleaseDetailPage({
   const shownSides = discSides.length > 0 && !showAllTracks ? discSides[shownDiscIdx] ?? [] : [];
   const shownSidesLabel =
     shownSides.length > 0 ? shownSides.map((s) => s.side.replace("Side ", "")).join(" & ") : "";
-  const activeDiscSideLabels = getDiscSideLabels(discSides, shownDiscIdx);
+  const activeDiscSideLabels = getDiscSideLabels(discSides, shownDiscIdx, pressing.isVinyl);
   const otherFace: DiscFace = discFace === "front" ? "back" : "front";
   const otherSideLabel =
     otherFace === "back" ? activeDiscSideLabels.back : activeDiscSideLabels.front;
@@ -1311,6 +1311,7 @@ export function ReleaseDetailPage({
         coverSrc: earlyCoverSrc,
         accentColor: earlyAccentColor,
         keyScope: releaseId,
+        isVinyl: pressing.isVinyl,
       }),
     [
       releaseId,
@@ -1318,6 +1319,7 @@ export function ReleaseDetailPage({
       allSides,
       activeDetail?.tracklist,
       pressing.discs,
+      pressing.isVinyl,
       earlyCoverSrc,
       earlyAccentColor,
     ],
@@ -1328,7 +1330,11 @@ export function ReleaseDetailPage({
       autoFocusDoneForReleaseRef.current = releaseId;
       setAutoFocusReleaseId(null);
       captureMobileStackSnapshot();
-      const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(track, pressing.discs.length);
+      const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(
+        track,
+        pressing.discs.length,
+        pressing.isVinyl,
+      );
       const disc = pressing.discs[discIdx] ?? pressing.discs[0];
       const nextMeta: NowPlayingMeta = {
         releaseId,
@@ -1366,6 +1372,7 @@ export function ReleaseDetailPage({
     [
       captureMobileStackSnapshot,
       pressing.discs,
+      pressing.isVinyl,
       releaseId,
       heroItem?.title,
       earlyCoverSrc,

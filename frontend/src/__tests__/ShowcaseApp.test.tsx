@@ -1058,6 +1058,43 @@ describe("ShowcaseApp", () => {
     expect(media).toHaveTextContent("CD");
   });
 
+  it("shows a CD as an optical disc that flips between its label and play sides", async () => {
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    const cd = {
+      ...MOCK_DATA.items[1],
+      title: "Nier Automata CD",
+      formats: [{ name: "CD", qty: "1", text: null, descriptions: ["Album"] }],
+      tracklist: [
+        { position: "1", title: "Significance", duration: "3:12", type: "track" },
+        { position: "2", title: "Weight of the World", duration: "5:40", type: "track" },
+      ],
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...MOCK_DATA, items: [cd] }),
+    } as Response);
+    const user = userEvent.setup();
+    try {
+      const { container } = render(<ShowcaseApp />);
+      await user.click(await screen.findByRole("button", { name: "Nier Automata CD" }));
+      expect(await screen.findByRole("heading", { name: "Nier Automata CD" })).toBeInTheDocument();
+      expect(container.querySelector('[data-optical-face="label"]')).not.toBeNull();
+      expect(container.querySelector('svg[data-finish="metallic"]')).toBeNull();
+
+      await user.click(container.querySelector<HTMLButtonElement>('[data-swatch-idx="0"]')!);
+      const panel = await screen.findByTestId("disc-focus-panel");
+      expect(panel).not.toHaveTextContent(/Side [AB]/);
+      await user.click(within(panel).getByRole("button", { name: "Flip to Play Side" }));
+      expect(within(panel).getByRole("button", { name: "Flip to Label Side" })).toBeInTheDocument();
+      await waitFor(() =>
+        expect(container.querySelector('[data-optical-face="play"]')).not.toBeNull(),
+      );
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+    }
+  });
+
   it("defaults to Recently Purchased (purchase_date desc) and switches to Title sort asc/desc", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,

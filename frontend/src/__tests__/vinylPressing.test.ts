@@ -49,7 +49,7 @@ describe("vinylPressing", () => {
       label: "Compact Disc",
       discCount: 1,
     });
-    expect(cd.discs[0]).toMatchObject({ finish: "metallic", label: "Compact Disc" });
+    expect(cd.discs[0]).toMatchObject({ finish: "metallic", label: "Compact Disc", optical: true });
     expect(formatDiscCount(cd)).toBe("1 CD");
 
     const doubleCd = parseVinylPressing([{ name: "CD", qty: "2", text: "", descriptions: [] }]);
@@ -70,6 +70,7 @@ describe("vinylPressing", () => {
       hasDisc: false,
     });
     expect(tape.discs[0].finish).toBe("black");
+    expect(tape.discs[0].optical).toBeUndefined();
 
     const mixed = parseVinylPressing([
       { name: "Box Set", qty: "1", text: "", descriptions: [] },
@@ -77,6 +78,7 @@ describe("vinylPressing", () => {
       { name: "Vinyl", qty: "1", text: "White", descriptions: ["LP"] },
     ]);
     expect(mixed).toMatchObject({ isVinyl: true, hasDisc: true, unit: "LP", discCount: 1 });
+    expect(mixed.discs[0].optical).toBeUndefined();
     expect(formatDiscCount(mixed)).toBe("1 Vinyl");
 
     const overridden = resolveVinylPressing([{ name: "CD", qty: "1", text: "", descriptions: [] }], {
@@ -86,6 +88,7 @@ describe("vinylPressing", () => {
       updated_at: "",
     });
     expect(overridden).toMatchObject({ isVinyl: false, unit: "CD", label: "Compact Disc" });
+    expect(overridden.discs[0].optical).toBe(true);
   });
 
   it("agrees with the Media filter on lathe cuts, flexi-discs and digital files", () => {
@@ -919,6 +922,18 @@ describe("vinylPressing", () => {
     expect(getDiscSideLabels(realSides, 0)).toEqual({ front: "Side I", back: "Side II" });
     expect(getDiscSideLabels(realSides, 1)).toEqual({ front: "Side III", back: "Side D" });
     expect(getDiscSideLabels(realSides, 2)).toEqual({ front: "Side E", back: "Side F" });
+  });
+
+  it("names a CD's faces instead of vinyl sides", () => {
+    expect(getDiscSideLabels([], 0, false)).toEqual({ front: "Label Side", back: "Play Side" });
+    const track = (position: string) => ({ position, title: "T", duration: "", type: "track" });
+    expect(resolveTrackDiscAndSide(track("3"), 1, false)).toEqual({
+      discIdx: 0,
+      face: "front",
+      sideLabel: "",
+    });
+    expect(resolveTrackDiscAndSide(track("3"), 1)).toMatchObject({ sideLabel: "Side A" });
+    expect(resolveTrackDiscAndSide(track("B2"), 1, false)).toMatchObject({ sideLabel: "Side B" });
   });
 
   it("resolves track positions to disc index, face, and side label", () => {

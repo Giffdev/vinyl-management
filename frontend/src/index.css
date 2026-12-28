@@ -789,6 +789,47 @@
   display: block;
 }
 
+/* CD play side: diffraction rainbow over the mirrored layer (hub radius 35/132, edge 126/132).
+   It sits outside the spinning layer so it stays put while the disc turns. */
+.optical-disc-rainbow {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: 50%;
+  pointer-events: none;
+  background: conic-gradient(
+    from 205deg,
+    rgba(255, 255, 255, 0) 0deg,
+    rgba(255, 92, 168, 0.42) 18deg,
+    rgba(255, 214, 102, 0.46) 34deg,
+    rgba(118, 236, 166, 0.42) 50deg,
+    rgba(92, 174, 255, 0.46) 66deg,
+    rgba(176, 118, 255, 0.4) 82deg,
+    rgba(255, 255, 255, 0) 102deg,
+    rgba(255, 255, 255, 0) 180deg,
+    rgba(255, 92, 168, 0.32) 198deg,
+    rgba(255, 214, 102, 0.36) 214deg,
+    rgba(118, 236, 166, 0.32) 230deg,
+    rgba(92, 174, 255, 0.36) 246deg,
+    rgba(176, 118, 255, 0.3) 262deg,
+    rgba(255, 255, 255, 0) 282deg
+  );
+  -webkit-mask-image: radial-gradient(
+    circle closest-side,
+    transparent 26.5%,
+    #000 27.5%,
+    #000 94.9%,
+    transparent 95.5%
+  );
+  mask-image: radial-gradient(
+    circle closest-side,
+    transparent 26.5%,
+    #000 27.5%,
+    #000 94.9%,
+    transparent 95.5%
+  );
+}
+
 .vinyl-liquid-canvas {
   position: absolute;
   inset: 1.136%;

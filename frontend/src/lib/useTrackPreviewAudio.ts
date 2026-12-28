@@ -662,15 +662,17 @@ export function buildAlbumPreviewQueue(params: {
   coverSrc: string | null;
   accentColor: string;
   keyScope?: string | number;
+  isVinyl?: boolean;
 }): PreviewQueueItem[] {
   const { releaseId, releaseTitle, sides, tracklist, discs, coverSrc, accentColor, keyScope } =
     params;
+  const isVinyl = params.isVinyl ?? true;
   const queue: PreviewQueueItem[] = [];
   const pushIfPlayable = (prefix: string, t: TrackItem, idx: number) => {
     if (t.type === "heading") return;
     const cleanUrl = (t.preview_url || "").trim();
     if (!cleanUrl.startsWith("https://")) return;
-    const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(t, discs.length);
+    const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(t, discs.length, isVinyl);
     const disc = discs[discIdx] ?? discs[0];
     if (!disc) return;
     queue.push({
