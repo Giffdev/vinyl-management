@@ -244,6 +244,8 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The stage is the fixed 100dvh room (Layout / ShowcaseApp) and the collection scrolls inside
+   it, so these percentages stay relative to the viewport however long the collection is. */
 .listening-stage {
   background:
     radial-gradient(
