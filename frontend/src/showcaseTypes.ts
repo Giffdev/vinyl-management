@@ -8,7 +8,13 @@ import type {
   VideoItem,
 } from "./types";
 
-export type ShowcaseSortKey = "purchase_date" | "title" | "artist" | "year" | "disc_count";
+export type ShowcaseSortKey =
+  | "purchase_date"
+  | "title"
+  | "artist"
+  | "artist_last_name"
+  | "year"
+  | "disc_count";
 
 export interface ShowcaseSeriesTag {
   name: string;

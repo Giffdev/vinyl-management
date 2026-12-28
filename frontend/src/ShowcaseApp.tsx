@@ -91,6 +91,7 @@ const SORT_FIELDS: Record<ShowcaseSortKey, string> = {
   purchase_date: "Recently Purchased",
   title: "Title",
   artist: "Artist",
+  artist_last_name: "Artist Last Name",
   year: "Release Year",
   disc_count: "Disc Count",
 };
@@ -764,6 +765,7 @@ export function ShowcaseApp() {
           return cmp !== 0 ? cmp : a.title.localeCompare(b.title);
         }
         case "artist":
+        case "artist_last_name":
         case "title":
           return compareAlphabetically(a, b, sortBy) * dir;
         case "year":
