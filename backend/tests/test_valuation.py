@@ -251,6 +251,24 @@ def test_series_handles_partial_and_portfolio_only_days():
     assert by_day["2026-12-25"]["fallback_value"] == 115.0
 
 
+def test_glow_pressing_breakdown_from_formats_and_overrides():
+    breakdown = compute_pressing_breakdown(
+        [
+            {"release_id": 1, "formats": [{"name": "Vinyl", "text": "Glow In The Dark"}]},
+            {"release_id": 2, "formats": [{"name": "Vinyl", "text": "Blue Glow-in-the-Dark"}]},
+            {"release_id": 3, "formats": [{"name": "Vinyl", "descriptions": ["LP", "GITD"]}]},
+            {"release_id": 4, "formats": [{"name": "Vinyl", "text": "Black"}]},
+            {"release_id": 5, "formats": [{"name": "Vinyl", "text": "Day Glow Orange"}]},
+        ],
+        pressing_overrides={4: {"discs": [{"finish": "glow"}]}},
+    )
+    assert breakdown["colored_count"] == 5
+    assert [(b["label"], b["count"]) for b in breakdown["by_finish"]] == [
+        ("Glow in the Dark", 4),
+        ("Solid Colored", 1),
+    ]
+
+
 def test_compute_pressing_breakdown_all_finishes_configs_traits_and_overrides():
     releases = [
         # 1. Liquid-Filled via format text, Box Set + Vinyl qty 4 -> 4 discs (not 5)

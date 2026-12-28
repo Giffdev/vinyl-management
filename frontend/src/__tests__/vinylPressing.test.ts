@@ -1,6 +1,7 @@
-import { render } from "@testing-library/react";
+import { fireEvent, render } from "@testing-library/react";
 import { createElement } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
 import { ReleaseCard } from "../components/ReleaseCard";
 import { VinylDiscSvg } from "../components/VinylDiscSvg";
 import { buildPackagingThemeVars } from "../lib/releaseGradient";
@@ -30,6 +31,60 @@ describe("vinylPressing", () => {
     expect(res.discCount).toBe(1);
     expect(res.discs[0].finish).toBe("black");
     expect(res.discs[0].label).toBe("Classic Black");
+  });
+
+  it("renders a luminous SVG fallback for Discogs 20016766 without an explicit tint", () => {
+    const [disc] = parseVinylPressing([
+      { name: "Vinyl", qty: "1", text: "Glow In The Dark", descriptions: ["LP", "Album"] },
+    ]).discs;
+    expect(disc).toMatchObject({ finish: "glow", label: "Glow In The Dark" });
+
+    const { container } = render(
+      createElement(VinylDiscSvg, { disc, uid: "20016766-0", sideLabel: "Side A" }),
+    );
+    expect(container.querySelector('circle[fill$="-halo)"]')).toHaveAttribute("pointer-events", "none");
+    expect(container.querySelector('circle[fill$="-b)"]')).not.toBeNull();
+    expect(container.textContent).toContain("SIDE A");
+    expect(container.innerHTML).not.toMatch(/feGaussianBlur|backdrop-filter|blur\(/i);
+  });
+
+  it("recognizes tinted glow variants per disc without matching ordinary colors or replacing artwork", () => {
+    const { discs } = parseVinylPressing([
+      { name: "Vinyl", qty: "2", text: "(giTd) / Black", descriptions: ["LP"] },
+      { name: "Vinyl", qty: "1", text: "Clear Blue Glow-in-the-Dark", descriptions: ["LP"] },
+      { name: "Vinyl", qty: "1", text: "Pink", descriptions: ["LP", "GITD"] },
+      { name: "Vinyl", qty: "1", text: "Dark Green", descriptions: ["LP"] },
+      { name: "Vinyl", qty: "1", text: "Day Glow Orange", descriptions: ["LP"] },
+      { name: "Vinyl", qty: "1", text: "GITD", descriptions: ["Picture Disc"] },
+      { name: "Vinyl", qty: "1", text: "Blue GITD Liquid Filled", descriptions: ["LP"] },
+    ]);
+    expect(discs.map((d) => d.finish)).toEqual([
+      "glow", "black", "glow", "glow", "solid", "solid", "picture", "liquid",
+    ]);
+    expect(discs[2].base).toBe("#2d5f94");
+    expect(discs[3].base).toBe("#c96288");
+  });
+
+  it("previews a glow override on a black LP without retaining the black tint or label", () => {
+    const formats = [{ name: "Vinyl", qty: "1", text: "", descriptions: ["LP"] }];
+    const editor = render(
+      createElement(PressingOverrideEditor, {
+        releaseId: 42,
+        formats,
+        draftOverride: null,
+        savedOverride: null,
+        onDraftChange: vi.fn(),
+        onSaved: vi.fn(),
+        onReset: vi.fn(),
+        onError: vi.fn(),
+      }),
+    );
+    fireEvent.change(editor.getByLabelText("LP 1 finish"), { target: { value: "glow" } });
+    const [automatic] = parseVinylPressing([{ ...formats[0], text: "Glow In The Dark" }]).discs;
+    expect(editor.getByLabelText("LP 1 primary color")).toHaveValue(automatic.base);
+    expect(editor.getByLabelText("LP 1 secondary color")).toHaveValue(automatic.secondary);
+    expect(editor.getByLabelText("LP 1 variant label")).not.toHaveValue("Classic Black");
+    expect(editor.container.querySelector('svg[data-finish="glow"]')).not.toBeNull();
   });
 
   it("parses multi-entry per-disc colors for 2LP releases", () => {
@@ -446,14 +501,15 @@ describe("vinylPressing", () => {
     expect(stFull.container.querySelectorAll("path").length).toBeGreaterThanOrEqual(10);
   });
 
-  it("exposes all 12 pressing finish options and curated color presets", () => {
-    expect(PRESSING_FINISH_OPTIONS).toHaveLength(12);
+  it("exposes all pressing finish options and curated color presets", () => {
+    expect(PRESSING_FINISH_OPTIONS).toHaveLength(13);
     const values = PRESSING_FINISH_OPTIONS.map((o) => o.value);
     expect(values).toEqual(
       expect.arrayContaining([
         "black",
         "solid",
         "translucent",
+        "glow",
         "splatter",
         "swirl",
         "striped",

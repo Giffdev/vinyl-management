@@ -1,4 +1,5 @@
-import type { FormatInfo, PressingOverrideRecord } from "../types";
+import type { FormatInfo, PressingOverrideRecord, VinylFinishType } from "../types";
+import { GLOW_RE, pressingFinishText } from "./vinylPressing";
 
 export interface PublicPressingBucket {
   label: string;
@@ -29,6 +30,7 @@ export interface PressingBreakdownItem {
 export const PRESSING_FINISH_ORDER = [
   "Liquid-Filled",
   "Picture Disc",
+  "Glow in the Dark",
   "Splatter",
   "Marble / Swirl / Galaxy",
   "Translucent / Clear",
@@ -36,19 +38,26 @@ export const PRESSING_FINISH_ORDER = [
   "Classic Black",
 ] as const;
 
+export type FinishBucket = (typeof PRESSING_FINISH_ORDER)[number];
+
 export const PRESSING_FINISH_COLORS: Record<string, string> = {
   "Liquid-Filled": "#6eb5c0",
   "Picture Disc": "#c49cd8",
+  "Glow in the Dark": "#99dd85",
   Splatter: "#d98276",
   "Marble / Swirl / Galaxy": "#9b89c4",
   "Translucent / Clear": "#89b4c4",
   "Solid Colored": "#d6a054",
   "Classic Black": "#4a423a",
-};
+} satisfies Record<FinishBucket, string>;
 
 const FINISH_PRIORITY = new Map<string, number>(
   PRESSING_FINISH_ORDER.map((label, idx) => [label, idx]),
 );
+
+export function pressingFinishPriority(label: string): number {
+  return FINISH_PRIORITY.get(label) ?? PRESSING_FINISH_ORDER.length;
+}
 
 const DISC_CONFIG_ORDER = [
   "Box Set",
@@ -59,9 +68,10 @@ const DISC_CONFIG_ORDER = [
   '7" / 10"',
 ] as const;
 
-const OVERRIDE_FINISH_MAP: Record<string, string> = {
+export const FINISH_TO_BUCKET: Record<string, FinishBucket> = {
   liquid: "Liquid-Filled",
   picture: "Picture Disc",
+  glow: "Glow in the Dark",
   splatter: "Splatter",
   swirl: "Marble / Swirl / Galaxy",
   galaxy: "Marble / Swirl / Galaxy",
@@ -72,7 +82,7 @@ const OVERRIDE_FINISH_MAP: Record<string, string> = {
   split: "Solid Colored",
   metallic: "Solid Colored",
   black: "Classic Black",
-};
+} satisfies Record<VinylFinishType, FinishBucket>;
 
 const VINYL_FORMAT_NAME_RE = /vinyl|\blp\b|12"|10"|7"/i;
 const NON_COLOR_NOISE_RE =
@@ -122,6 +132,7 @@ function hasEditionStamp(edition: PressingBreakdownEditionLike | null | undefine
 function classifyFinishFromText(text: string, isPictureDesc = false): string {
   if (LIQUID_RE.test(text)) return "Liquid-Filled";
   if (isPictureDesc || PICTURE_RE.test(text)) return "Picture Disc";
+  if (GLOW_RE.test(text)) return "Glow in the Dark";
   if (SPLATTER_RE.test(text)) return "Splatter";
   if (SWIRL_RE.test(text)) return "Marble / Swirl / Galaxy";
   if (TRANSLUCENT_RE.test(text)) return "Translucent / Clear";
@@ -190,7 +201,7 @@ function classifyReleasePressing(item: PressingBreakdownItem): {
   if (overrideDiscs) {
     for (const disc of overrideDiscs) {
       const rawFinish = String(disc?.finish ?? "").trim().toLowerCase();
-      candidateFinishes.push(OVERRIDE_FINISH_MAP[rawFinish] ?? "Classic Black");
+      candidateFinishes.push(FINISH_TO_BUCKET[rawFinish] ?? "Classic Black");
     }
   } else {
     const isPictureDesc = descsLower.has("picture disc");
@@ -201,9 +212,11 @@ function classifyReleasePressing(item: PressingBreakdownItem): {
           .map((d) => String(d).trim().toLowerCase())
           .filter(Boolean),
       );
-      const fmtText = String(fmt?.text ?? "").trim();
       candidateFinishes.push(
-        classifyFinishFromText(fmtText, isPictureDesc || fmtDescs.has("picture disc")),
+        classifyFinishFromText(
+          pressingFinishText(fmt),
+          isPictureDesc || fmtDescs.has("picture disc"),
+        ),
       );
     }
   }
@@ -212,7 +225,7 @@ function classifyReleasePressing(item: PressingBreakdownItem): {
   if (candidateFinishes.length > 0) {
     let bestPrio: number = PRESSING_FINISH_ORDER.length;
     for (const label of candidateFinishes) {
-      const prio = FINISH_PRIORITY.get(label) ?? PRESSING_FINISH_ORDER.length;
+      const prio = pressingFinishPriority(label);
       if (prio < bestPrio) {
         bestPrio = prio;
         finish = label;

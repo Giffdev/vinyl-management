@@ -14,7 +14,7 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
   <tr>
     <td width="50%" valign="top">
       <strong>Gatefold Detail &amp; Multi-LP Box Sets</strong><br />
-      Cover-extracted album-world gradients, cover-matched 3D box thickness, fanned spinning vinyls across 12 pressing finishes, and per-disc tracklist switching.<br /><br />
+      Cover-extracted album-world gradients, cover-matched 3D box thickness, fanned spinning vinyls across 13 pressing finishes, and per-disc tracklist switching.<br /><br />
       <img src="docs/screenshots/gatefold-detail.webp" alt="Gatefold detail view of a 6LP Galaxy Box Set" />
     </td>
     <td width="50%" valign="top">
@@ -36,8 +36,9 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
 - **High-Resolution Cover Upgrades:** Built-in cover picker with MusicBrainz/Cover Art Archive & custom URL search, local cover caching, automatic aspect/resolution audit, and color palette extraction.
 
 ### Interactive Gatefold Album Detail (`#/release/<id>`)
-- **12 Procedural Vinyl Pressing Finishes** rendered off the main thread in a priority **Web Worker** pool:
-  - *Classic Black*, *Solid*, *Translucent / Clear*, *Splatter*, *Swirl / Marble*, *Striped*, *Smoke / Haze*, *Split (Half/Half)*, *Metallic*, *Galaxy*, *Liquid / Oil Fill* (with live gravity & drag slosh physics), and *Picture Disc* (full-bleed cover art under pressed grooves).
+- **13 Procedural Vinyl Pressing Finishes** rendered off the main thread in a priority **Web Worker** pool:
+  - *Classic Black*, *Solid*, *Translucent / Clear*, *Glow in the Dark*, *Splatter*, *Swirl / Marble*, *Striped*, *Smoke / Haze*, *Split (Half/Half)*, *Metallic*, *Galaxy*, *Liquid / Oil Fill* (with live gravity & drag slosh physics), and *Picture Disc* (full-bleed cover art under pressed grooves).
+  - Discogs formats marked `Glow In The Dark`, `Glow-in-the-Dark`, or `GITD` use the stated color or default to pale green. Adjust the body and glow tints under **Manage & Ledger → Vinyl Pressing Appearance**.
 - **Physical Packaging & Motion:** Weight-ordered FLIP open/close animations (`1LP` → `2LP` → `3LP` → `Box Set`), cover-matched 3D box thickness, 4-beat sibling album switching (`←` / `→`), click-or-drag disc pull-out & return, and manual per-disc pressing visual overrides.
 - **Integrated Collector Management (`Manage & Ledger` tab):**
   - Local purchase ledger with retailer autocomplete and built-in **FX & proportional shipping split calculator**.

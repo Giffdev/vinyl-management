@@ -60,6 +60,16 @@ export const PRESSING_FINISH_OPTIONS: PressingFinishOption[] = [
     hint: "See-through tinted or crystal clear pressing",
   },
   {
+    value: "glow",
+    label: "Glow in the Dark",
+    primaryLabel: "Body Tint",
+    secondaryLabel: "Glow Tint",
+    tertiaryLabel: "Accent",
+    showSecondary: true,
+    showTertiary: false,
+    hint: "Phosphorescent vinyl with a luminous rim",
+  },
+  {
     value: "splatter",
     label: "Splatter",
     primaryLabel: "Base Color",
@@ -180,6 +190,7 @@ const FINISH_DEFAULT_LABELS: Record<VinylFinish, string> = {
   black: "Classic Black",
   solid: "Colored Vinyl",
   translucent: "Translucent Vinyl",
+  glow: "Glow in the Dark",
   splatter: "Splatter Vinyl",
   swirl: "Swirl Vinyl",
   striped: "Striped Vinyl",
@@ -437,6 +448,14 @@ const CLASSIC_BLACK_DISC: VinylDiscSpec = {
   labelColor: "#c89648",
 };
 
+export const DEFAULT_GLOW_COLORS = { base: "#82dc76", secondary: "#98ff70" };
+export const GLOW_RE = /\b(?:glows?[\s-]+in[\s-]+the[\s-]+dark|gitd)\b/i;
+
+export function pressingFinishText(format: FormatInfo, text = String(format?.text ?? "")): string {
+  const glow = format?.descriptions?.find((d) => GLOW_RE.test(d));
+  return (glow && !GLOW_RE.test(text) ? `${text} ${glow}` : text).trim();
+}
+
 const NON_COLOR_NOISE_RE =
   /\b(180\s*g|180\s*gram|140\s*g|150\s*g|200\s*g|gatefold|trifold|first\s+pressing|unofficial\s+release|lenticular\s+cover|parallel\s+grooves|special\s+cut|45\s*rpm|33\s*[⅓1/3]*\s*rpm|5th\s+anniversary|gift\s+box\s+edition|colored\s+vinyl|coloured\s+vinyl|transparant\s+colored|opaque\s+vinyl|edition)\b/gi;
 
@@ -481,6 +500,7 @@ function detectFinish(text: string, colorCount: number): VinylFinish {
     return "liquid";
   }
   if (/\bpicture\s*disc\b/.test(l)) return "picture";
+  if (GLOW_RE.test(l)) return "glow";
   if (/\bgalaxy\b/.test(l)) return "galaxy";
   if (/\bsplatter\b/.test(l)) return "splatter";
   if (/\b(smok(?:e|y)|haze|fog)\b/.test(l)) return "smoke";
@@ -498,10 +518,17 @@ function buildDiscFromText(
   index: number,
   options?: { isPictureDisc?: boolean },
 ): VinylDiscSpec {
+  const labelColor = LABEL_COLORS[index % LABEL_COLORS.length];
+  if (!rawText && !options?.isPictureDisc) return { ...CLASSIC_BLACK_DISC, labelColor };
+
   const label = cleanColorLabel(rawText);
   const colors = extractMatchedColors(rawText);
   const finish = options?.isPictureDisc ? "picture" : detectFinish(rawText, colors.length);
-  const labelColor = LABEL_COLORS[index % LABEL_COLORS.length];
+
+  if (finish === "glow") {
+    const tint = colors.find((color) => color.base !== "#c4c9cf") ?? DEFAULT_GLOW_COLORS;
+    return { label: label || FINISH_DEFAULT_LABELS.glow, finish, ...tint, labelColor };
+  }
 
   if (finish === "picture") {
     const cleanPicText = rawText.replace(/\bpicture\s*disc\b/gi, " ");
@@ -669,14 +696,17 @@ function buildDiscFromText(
 
 function splitMultiDiscColorString(rawText: string, qty: number): string[] | null {
   if (qty <= 1) return null;
-  const trimmed = rawText.replace(/\([^)]*\)/g, "").trim();
+  const trimmed = rawText.replace(/\([^)]*\)/g, (part) => GLOW_RE.test(part) ? part : "").trim();
   // Avoid splitting single-disc multi-color descriptions like "Red w/ Yellow Splatter" or "Red/Black/White Striped"
   if (/\b(with|w\/)\b/i.test(trimmed)) return null;
   const parts = trimmed
     .split(/\s*(?:\/|&|\band\b)\s*/i)
     .map((p) => p.trim())
     .filter(Boolean);
-  if (parts.length < 2 || !parts.every((p) => extractMatchedColors(p).length > 0)) {
+  if (
+    parts.length < 2 ||
+    !parts.every((p) => GLOW_RE.test(p) || extractMatchedColors(p).length > 0)
+  ) {
     return null;
   }
   const finishRe = /\b(splatter|swirl|striped|marbled?|galaxy|split|smoke|liquid)\b/i;
@@ -807,34 +837,10 @@ export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
       (entry.descriptions ?? []).some((d) => /picture\s*disc/i.test(d)) ||
       /\bpicture\s*disc\b/i.test(text);
 
-    if (!text) {
-      for (let i = 0; i < qty; i++) {
-        const labelColor = LABEL_COLORS[expanded.length % LABEL_COLORS.length];
-        if (isPictureDisc) {
-          expanded.push({
-            label: "Picture Disc",
-            finish: "picture",
-            base: "#d8d4cc",
-            secondary: "#23252b",
-            labelColor,
-          });
-        } else {
-          expanded.push({ ...CLASSIC_BLACK_DISC, labelColor });
-        }
-      }
-      continue;
-    }
-
     const perDisc = splitMultiDiscColorString(text, qty);
-    if (perDisc) {
-      for (const part of perDisc) {
-        expanded.push(buildDiscFromText(part, expanded.length, { isPictureDisc }));
-      }
-      continue;
-    }
-
     for (let i = 0; i < qty; i++) {
-      expanded.push(buildDiscFromText(text, expanded.length, { isPictureDisc }));
+      const part = pressingFinishText(entry, perDisc?.[i] ?? text);
+      expanded.push(buildDiscFromText(part, expanded.length, { isPictureDisc }));
     }
   }
 
