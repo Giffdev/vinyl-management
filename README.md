@@ -70,6 +70,7 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
 ### Zero-API Public Static Showcase (`SHOWCASE_EXPORT_DIR`)
 Share your collection publicly without exposing FastAPI, SQLite, Discogs tokens, or financial data:
 - **Shelf & Collector DNA:** Exports both the interactive walnut **Shelf** (`#/`) and price-free **Collector DNA** (`#/dna`) views, along with static resized cover thumbnails (`160px` / `512px`), per-side disc artwork, Apple Music track previews with persisted volume, and independent shelf sort persistence.
+- **Shareable Views:** The shelf's search, filters, grouping, sort, and list/grid layout stay in the link (for example `#/?group=artist&sort=year&dir=asc&style=Soundtrack`), so a copied or shared URL opens the same view.
 - **Strict Allowlist Exporter:** Exports only public catalog metadata (title, artists, year, genres, styles, labels, formats, cached HD covers, extracted palettes, franchises, pressing overrides, tracklist, videos). All prices, valuations, receipts, notes, conditions, ratings, `date_added`, wantlist, and preorders are stripped at export time.
 - **Standalone Static Bundle (`dist-showcase/`):** Built as a separate Vite entry (`~350 kB` JS, CI-verified **0 `/api/` references**) that fetches a single static `./data/collection.json` and `./covers/*`.
 - **Automatic Refresh:** Debounced atomic exports run on startup and whenever your collection, covers, franchises, or pressing overrides change — plus an on-demand **Rebuild Now** button in Settings.

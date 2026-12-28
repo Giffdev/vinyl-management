@@ -803,7 +803,7 @@ describe("ShowcaseApp", () => {
     await user.type(search, "Weight of the World");
     await user.click(screen.getByRole("button", { name: "Random spin" }));
     expect(await screen.findByRole("heading", { name: "Nier Automata" })).toBeInTheDocument();
-    expect(window.location.hash).toBe("#/release/302");
+    expect(window.location.hash).toBe("#/release/302?q=Weight+of+the+World");
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     // Copy Share link builds /release/302/ and transitions label to Copied
@@ -1143,6 +1143,58 @@ describe("ShowcaseApp", () => {
     expect(screen.getByText("Single / Various Artists (2)")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Include 1-Record Groups" }));
     expect(headings()).toEqual(["Keiichi Okabe", "Lorien Testard", "Solo Act"]);
+  });
+
+  it("opens a shared link with its sort and layout without replacing the visitor's saved sort", async () => {
+    const savedSort = '{"sortBy":"title","sortDir":"asc"}';
+    window.localStorage.setItem("vinyl-archive:showcase-sort:v1", savedSort);
+    window.location.hash = "#/?sort=year&dir=asc&view=list";
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+    const { container } = render(<ShowcaseApp />);
+    await screen.findByText("Friends Vinyl Shelf");
+    expect(screen.getByLabelText("Sort by")).toHaveValue("year");
+    expect(
+      Array.from(container.querySelectorAll("tr[data-release-card]"), (el) =>
+        el.getAttribute("data-release-card"),
+      ),
+    ).toEqual(["302", "301"]);
+    expect(window.location.hash).toBe("#/?sort=year&dir=asc&view=list");
+    expect(window.localStorage.getItem("vinyl-archive:showcase-sort:v1")).toBe(savedSort);
+  });
+
+  it("keeps grouping, search and filters in the link and follows a pasted link", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    await screen.findByText("Friends Vinyl Shelf");
+    const headings = () =>
+      Array.from(container.querySelectorAll(".shelf-group-header h2"), (h) => h.textContent);
+
+    await user.click(screen.getByRole("button", { name: "By Franchise" }));
+    await user.type(screen.getByPlaceholderText(/Search title/i), "nier");
+    expect(window.location.hash).toBe("#/?group=franchise&q=nier");
+    expect(headings()).toEqual(["NieR"]);
+
+    act(() => {
+      window.location.hash = "#/?view=list&artist=Lorien+Testard";
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    await waitFor(() =>
+      expect(
+        Array.from(container.querySelectorAll("tr[data-release-card]"), (el) =>
+          el.getAttribute("data-release-card"),
+        ),
+      ).toEqual(["301"]),
+    );
+    expect(headings()).toEqual([]);
+    expect(screen.getByPlaceholderText(/Search title/i)).toHaveValue("");
+    expect(window.location.hash).toBe("#/?view=list&artist=Lorien+Testard");
   });
 
   it("ignores stale sort options and still sorts when storage is full", async () => {
@@ -1846,14 +1898,14 @@ describe("ShowcaseApp", () => {
     const tableRow301 = container.querySelector('tr[data-release-card="301"] img');
     expect(tableRow301).toHaveAttribute("src", "./covers/thumbs/301_w160.jpg?v=1");
 
-    // Switch to Collector DNA tab -> hash becomes #/dna, zero extra fetches
+    // Switch to Collector DNA tab -> hash becomes #/dna and keeps the shelf view, zero extra fetches
     const primaryNav = screen.getByRole("navigation", { name: "Primary" });
     const dnaTab = within(primaryNav).getByRole("button", { name: "Collector DNA" });
     const shelfTab = within(primaryNav).getByRole("button", { name: "Shelf" });
     expect(shelfTab).toHaveAttribute("aria-current", "page");
 
     await user.click(dnaTab);
-    expect(window.location.hash).toBe("#/dna");
+    expect(window.location.hash).toBe("#/dna?view=list");
     expect(dnaTab).toHaveAttribute("aria-current", "page");
     expect(await screen.findByRole("heading", { name: "RGB Color Wheel" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Pressing Crate" })).toBeInTheDocument();
@@ -1878,12 +1930,12 @@ describe("ShowcaseApp", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "Clair Obscur OST" }),
     ).toBeInTheDocument();
-    expect(window.location.hash).toBe("#/release/301");
+    expect(window.location.hash).toBe("#/release/301?view=list");
     await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
     await waitFor(() =>
       expect(screen.queryByTestId("layout-overlay-scroll")).not.toBeInTheDocument(),
     );
-    expect(window.location.hash).toBe("#/dna");
+    expect(window.location.hash).toBe("#/dna?view=list");
     expect(dnaTab).toHaveAttribute("aria-current", "page");
 
     // Clicking Franchise link inside release detail opened from #/dna switches back to Shelf (#/)
@@ -1892,7 +1944,7 @@ describe("ShowcaseApp", () => {
       await screen.findByRole("heading", { level: 1, name: "Clair Obscur OST" }),
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Expedition 33/i }));
-    await waitFor(() => expect(window.location.hash).toBe("#/"));
+    await waitFor(() => expect(window.location.hash).toBe("#/?view=list&franchise=Expedition+33"));
     expect(shelfTab).toHaveAttribute("aria-current", "page");
 
     // Hash deep-link alias #/stats/dna activates Collector DNA tab

@@ -41,9 +41,12 @@ import { mediaTypeLabel } from "./lib/mediaType";
 import { pickRandomReleaseId, rememberRandomPick } from "./lib/randomSpin";
 import {
   ARTIST_SORT_FIELDS,
+  type ArtistGroupSort,
   compareAlphabetically,
   compareArtistGroups,
+  isAlphabetical,
   readShelfSort,
+  type ShelfSort,
 } from "./lib/shelfSort";
 import {
   captureShelfSnapshot,
@@ -91,6 +94,26 @@ const SORT_FIELDS: Record<ShowcaseSortKey, string> = {
   year: "Release Year",
   disc_count: "Disc Count",
 };
+const DEFAULT_SORT: ShelfSort<ShowcaseSortKey> = { sortBy: "purchase_date", sortDir: "desc" };
+const DEFAULT_ARTIST_SORT: ArtistGroupSort = { sortBy: "artist", sortDir: "asc" };
+
+type EditionFilter = "ALL" | "NUMBERED" | "TRACKED";
+
+interface ShowcaseView {
+  query: string;
+  styleFilter: string;
+  genreFilter: string;
+  formatFilter: string;
+  editionFilter: EditionFilter;
+  seriesFilter: string;
+  artistFilter: string;
+  mediaTypeFilter: "ALL" | SeriesMediaType;
+  groupBy: CollectionGroupMode;
+  onlyMultiGroups: boolean;
+  sort: ShelfSort<ShowcaseSortKey>;
+  artistSort: ArtistGroupSort;
+  viewMode: "grid" | "table";
+}
 
 interface GroupedSection {
   key: string;
@@ -135,29 +158,127 @@ function parseShowcaseHash(currentTab: ShowcaseTab = "shelf"): {
   return { tab: "shelf", releaseId: null };
 }
 
+function hashPath(hash: string): string {
+  const at = hash.indexOf("?");
+  return at === -1 ? hash : hash.slice(0, at);
+}
+
+function readSortParam<K extends string>(
+  params: URLSearchParams,
+  fields: Record<K, string>,
+  sortKey: string,
+  dirKey: string,
+  fallback: ShelfSort<K>,
+): ShelfSort<K> {
+  const sortBy = params.get(sortKey);
+  if (!sortBy || !Object.prototype.hasOwnProperty.call(fields, sortBy)) return fallback;
+  const sortDir = params.get(dirKey);
+  if (sortDir === "asc" || sortDir === "desc") return { sortBy: sortBy as K, sortDir };
+  return { sortBy: sortBy as K, sortDir: isAlphabetical(sortBy) ? "asc" : "desc" };
+}
+
+// The shelf view lives after "?" in the hash, so a copied or shared link opens the same view.
+function readShowcaseView(): ShowcaseView {
+  const hash = window.location.hash;
+  const at = hash.indexOf("?");
+  const params = new URLSearchParams(at === -1 ? "" : hash.slice(at + 1));
+  // A link without view settings keeps the visitor's own saved sort.
+  const shared = at !== -1;
+  const group = params.get("group");
+  const edition = params.get("edition");
+  const mediaType = params.get("type");
+  return {
+    query: params.get("q") ?? "",
+    styleFilter: params.get("style") || "ALL",
+    genreFilter: params.get("genre") || "ALL",
+    formatFilter: params.get("format") || "ALL",
+    editionFilter: edition === "numbered" ? "NUMBERED" : edition === "tracked" ? "TRACKED" : "ALL",
+    seriesFilter: params.get("franchise") || "ALL",
+    artistFilter: params.get("artist") || "ALL",
+    mediaTypeFilter:
+      MEDIA_TYPE_PILLS.find((pill) => pill.value !== "ALL" && pill.value === mediaType)?.value ??
+      "ALL",
+    groupBy: group === "franchise" ? "series" : group === "artist" ? "artist" : "none",
+    onlyMultiGroups: params.get("singles") !== "show",
+    sort: shared
+      ? readSortParam(params, SORT_FIELDS, "sort", "dir", DEFAULT_SORT)
+      : readShelfSort(SORT_STORAGE_KEY, SORT_FIELDS, "purchase_date"),
+    artistSort: shared
+      ? readSortParam(params, ARTIST_SORT_FIELDS, "artist_sort", "artist_dir", DEFAULT_ARTIST_SORT)
+      : readShelfSort(ARTIST_SORT_KEY, ARTIST_SORT_FIELDS, "artist"),
+    viewMode: params.get("view") === "list" ? "table" : "grid",
+  };
+}
+
+function showcaseViewQuery(view: ShowcaseView): string {
+  const params = new URLSearchParams();
+  const differs = <K extends string>(a: ShelfSort<K>, b: ShelfSort<K>) =>
+    a.sortBy !== b.sortBy || a.sortDir !== b.sortDir;
+  if (view.groupBy !== "none") {
+    params.set("group", view.groupBy === "series" ? "franchise" : "artist");
+  }
+  if (differs(view.sort, DEFAULT_SORT)) {
+    params.set("sort", view.sort.sortBy);
+    params.set("dir", view.sort.sortDir);
+  }
+  if (view.groupBy === "artist") {
+    if (differs(view.artistSort, DEFAULT_ARTIST_SORT)) {
+      params.set("artist_sort", view.artistSort.sortBy);
+      params.set("artist_dir", view.artistSort.sortDir);
+    }
+    if (!view.onlyMultiGroups) params.set("singles", "show");
+  }
+  if (view.groupBy === "series" && view.mediaTypeFilter !== "ALL") {
+    params.set("type", view.mediaTypeFilter);
+  }
+  if (view.viewMode === "table") params.set("view", "list");
+  if (view.query.trim()) params.set("q", view.query.trim());
+  if (view.styleFilter !== "ALL") params.set("style", view.styleFilter);
+  if (view.genreFilter !== "ALL") params.set("genre", view.genreFilter);
+  if (view.formatFilter !== "ALL") params.set("format", view.formatFilter);
+  if (view.editionFilter !== "ALL") params.set("edition", view.editionFilter.toLowerCase());
+  if (view.seriesFilter !== "ALL") params.set("franchise", view.seriesFilter);
+  if (view.artistFilter !== "ALL") params.set("artist", view.artistFilter);
+  return params.toString();
+}
+
 export function ShowcaseApp() {
   const [data, setData] = useState<ShowcaseCollectionData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [query, setQuery] = useState("");
-  const [styleFilter, setStyleFilter] = useState("ALL");
-  const [genreFilter, setGenreFilter] = useState("ALL");
-  const [formatFilter, setFormatFilter] = useState("ALL");
-  const [editionFilter, setEditionFilter] = useState<"ALL" | "NUMBERED" | "TRACKED">("ALL");
-  const [seriesFilter, setSeriesFilter] = useState("ALL");
-  const [artistFilter, setArtistFilter] = useState("ALL");
-  const [mediaTypeFilter, setMediaTypeFilter] = useState<"ALL" | SeriesMediaType>("ALL");
-  const [groupBy, setGroupBy] = useState<CollectionGroupMode>("none");
-  const [onlyMultiGroups, setOnlyMultiGroups] = useState(true);
+  const [initialView] = useState(readShowcaseView);
+  const [query, setQuery] = useState(initialView.query);
+  const [styleFilter, setStyleFilter] = useState(initialView.styleFilter);
+  const [genreFilter, setGenreFilter] = useState(initialView.genreFilter);
+  const [formatFilter, setFormatFilter] = useState(initialView.formatFilter);
+  const [editionFilter, setEditionFilter] = useState<EditionFilter>(initialView.editionFilter);
+  const [seriesFilter, setSeriesFilter] = useState(initialView.seriesFilter);
+  const [artistFilter, setArtistFilter] = useState(initialView.artistFilter);
+  const [mediaTypeFilter, setMediaTypeFilter] = useState(initialView.mediaTypeFilter);
+  const [groupBy, setGroupBy] = useState(initialView.groupBy);
+  const [onlyMultiGroups, setOnlyMultiGroups] = useState(initialView.onlyMultiGroups);
   const [showOtherBucket, setShowOtherBucket] = useState(false);
-  const [{ sortBy, sortDir }, setSort] = useState(() =>
-    readShelfSort(SORT_STORAGE_KEY, SORT_FIELDS, "purchase_date"),
-  );
-  const [artistSort, setArtistSort] = useState(() =>
-    readShelfSort(ARTIST_SORT_KEY, ARTIST_SORT_FIELDS, "artist"),
-  );
-  const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
+  const [{ sortBy, sortDir }, setSort] = useState(initialView.sort);
+  const [artistSort, setArtistSort] = useState(initialView.artistSort);
+  const [viewMode, setViewMode] = useState(initialView.viewMode);
+  const viewQuery = showcaseViewQuery({
+    query,
+    styleFilter,
+    genreFilter,
+    formatFilter,
+    editionFilter,
+    seriesFilter,
+    artistFilter,
+    mediaTypeFilter,
+    groupBy,
+    onlyMultiGroups,
+    sort: { sortBy, sortDir },
+    artistSort,
+    viewMode,
+  });
+  const viewQueryRef = useRef(viewQuery);
+  viewQueryRef.current = viewQuery;
 
   const [shelfCols, setShelfCols] = useState<number>(() => getShelfCols());
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => getIsMobileViewport());
@@ -296,9 +417,38 @@ export function ShowcaseApp() {
   }, [overlayState, activeTab]);
 
   const setHashSilently = useCallback((path: string) => {
-    if (window.location.hash === path) return;
-    lastWrittenHashRef.current = path;
-    window.location.hash = path;
+    const next = viewQueryRef.current ? `${path}?${viewQueryRef.current}` : path;
+    if (window.location.hash === next) return;
+    lastWrittenHashRef.current = next;
+    window.location.hash = next;
+  }, []);
+
+  useEffect(() => {
+    const hash = window.location.hash;
+    const path = hashPath(hash);
+    const next = viewQuery ? `${path || "#/"}?${viewQuery}` : path;
+    if (next === hash) return;
+    window.history.replaceState(
+      window.history.state,
+      "",
+      next || `${window.location.pathname}${window.location.search}`,
+    );
+  }, [viewQuery]);
+
+  const applyView = useCallback((view: ShowcaseView) => {
+    setQuery(view.query);
+    setStyleFilter(view.styleFilter);
+    setGenreFilter(view.genreFilter);
+    setFormatFilter(view.formatFilter);
+    setEditionFilter(view.editionFilter);
+    setSeriesFilter(view.seriesFilter);
+    setArtistFilter(view.artistFilter);
+    setMediaTypeFilter(view.mediaTypeFilter);
+    setGroupBy(view.groupBy);
+    setOnlyMultiGroups(view.onlyMultiGroups);
+    setSort(view.sort);
+    setArtistSort(view.artistSort);
+    setViewMode(view.viewMode);
   }, []);
 
   const openRelease = useCallback(
@@ -353,9 +503,10 @@ export function ShowcaseApp() {
 
   useEffect(() => {
     const onHash = () => {
+      // View changes may rewrite the query before this event arrives, so compare paths only.
       if (
         lastWrittenHashRef.current !== null &&
-        window.location.hash === lastWrittenHashRef.current
+        hashPath(window.location.hash) === hashPath(lastWrittenHashRef.current)
       ) {
         lastWrittenHashRef.current = null;
         return;
@@ -363,6 +514,7 @@ export function ShowcaseApp() {
       lastWrittenHashRef.current = null;
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
+      applyView(readShowcaseView());
       const next = parseShowcaseHash(activeTabRef.current);
       if (next.releaseId !== null) {
         setOverlayState(selectedReleaseIdRef.current === null ? "opening" : "open");
@@ -379,7 +531,7 @@ export function ShowcaseApp() {
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+  }, [applyView]);
 
   const cancelActiveShelfTransition = useCallback((unlock = true) => {
     transitionSeqRef.current += 1;
