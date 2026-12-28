@@ -23,7 +23,12 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { extractCleanArtists, extractFormatTags, formatEditionStamp } from "../lib/format";
+import {
+  extractCleanArtists,
+  extractFormatTags,
+  formatEditionStamp,
+  pickArtistWebsite,
+} from "../lib/format";
 import { mediaTypeLabel } from "../lib/mediaType";
 import {
   buildShowcaseShareUrl,
@@ -178,6 +183,7 @@ interface ShowcaseReleaseDetailProps {
   onSelectRelease: (releaseId: number) => void;
   onFilterSeries?: (seriesName: string) => void;
   onFilterArtist?: (artistName: string) => void;
+  artistWebsites?: Record<string, string>;
   globalPreview?: GlobalTrackPreviewController;
   focusPlayingDiscSeq?: number;
   onPlayingDiscFocusedChange?: (focused: boolean) => void;
@@ -196,6 +202,7 @@ export function ShowcaseReleaseDetail({
   onSelectRelease,
   onFilterSeries,
   onFilterArtist,
+  artistWebsites,
   globalPreview,
   focusPlayingDiscSeq,
   onPlayingDiscFocusedChange,
@@ -1281,6 +1288,7 @@ export function ShowcaseReleaseDetail({
   useEffect(() => () => applyDocumentThemeColor(DEFAULT_ROOM_THEME_COLOR), []);
   const coverSrc = release.cover_image || release.thumb;
   const cleanArtists = extractCleanArtists(release.artists);
+  const artistWebsite = pickArtistWebsite(cleanArtists, artistWebsites);
   const formatTags = extractFormatTags(release.formats);
 
   const contentExitClass = isClosing ? "release-exit-content" : "";
@@ -1636,6 +1644,18 @@ export function ShowcaseReleaseDetail({
                 >
                   Discogs <ExternalLink className="h-3 w-3" />
                 </a>
+                {artistWebsite && (
+                  <a
+                    href={artistWebsite.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`${artistWebsite.artist} official website`}
+                    title={`${artistWebsite.artist} official website`}
+                    className="inline-flex items-center gap-1 border-b border-transparent py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.72)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+                  >
+                    Website <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
               </div>
             </div>
           </div>

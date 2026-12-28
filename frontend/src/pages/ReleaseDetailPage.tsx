@@ -59,6 +59,7 @@ import {
   formatPct,
   formatUsd,
   isDiscogsNumberedFormat,
+  pickArtistWebsite,
   valueSourceLabel,
 } from "../lib/format";
 import {
@@ -233,6 +234,7 @@ interface ReleaseDetailPageProps {
   onChanged: () => void;
   onFilterSeries?: (seriesName: string) => void;
   onFilterArtist?: (artistName: string) => void;
+  artistWebsites?: Record<string, string>;
   globalPreview?: GlobalTrackPreviewController;
   focusPlayingDiscSeq?: number;
   onPlayingDiscFocusedChange?: (focused: boolean) => void;
@@ -274,6 +276,7 @@ export function ReleaseDetailPage({
   onChanged,
   onFilterSeries,
   onFilterArtist,
+  artistWebsites,
   globalPreview,
   focusPlayingDiscSeq,
   onPlayingDiscFocusedChange,
@@ -421,6 +424,9 @@ export function ReleaseDetailPage({
   const heroItem: ReleaseSummary | null =
     activeDetail ??
     (initialSummary && initialSummary.release_id === releaseId ? initialSummary : null);
+  const heroWebsite = heroItem
+    ? pickArtistWebsite(extractCleanArtists(heroItem.artists), artistWebsites)
+    : null;
 
   const activeDraftPressing =
     draftPressingOverride && draftPressingOverride.release_id === releaseId
@@ -2402,6 +2408,18 @@ export function ReleaseDetailPage({
                   </div>
                 )}
                 {heroItem && <DiscogsLinksMenu releaseId={heroItem.release_id} variant="subtle" />}
+                {heroWebsite && (
+                  <a
+                    href={heroWebsite.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`${heroWebsite.artist} official website`}
+                    title={`${heroWebsite.artist} official website`}
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.18)] px-2 py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.82)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+                  >
+                    Website <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
               </div>
             </div>
           </div>

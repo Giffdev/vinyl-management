@@ -416,6 +416,8 @@ class CollectionResponse(BaseModel):
     price_floor_usd: float
     # Artist name -> MusicBrainz sort name ("Dylan, Bob"), for "Last name" sorting.
     artist_sort_names: dict[str, str] = Field(default_factory=dict)
+    # Artist name -> official website (http/https) listed on MusicBrainz.
+    artist_websites: dict[str, str] = Field(default_factory=dict)
 
 
 class PortfolioSeriesPoint(BaseModel):

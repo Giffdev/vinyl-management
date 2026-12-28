@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
 
 from app.db import VinylStore
-from app.services.musicbrainz_artists import MusicBrainzArtistService, pick_artist
+from app.services.musicbrainz_artists import (
+    MusicBrainzArtistService,
+    pick_artist,
+    pick_official_website,
+)
 
 MB_ARTISTS = {
     "Massive Attack": [
@@ -146,3 +151,70 @@ async def test_refresh_stops_when_musicbrainz_stays_busy_without_caching_it(tmp_
         'artist:"Bob Dylan"',
     }
     assert set(store.list_musicbrainz_artist_lookups()) == {"Massive Attack"}
+
+
+def _homepage(url: str, *, ended: bool = False) -> dict:
+    return {"type": "official homepage", "ended": ended, "url": {"resource": url}}
+
+
+def test_pick_official_website_prefers_live_https_homepages():
+    massive_attack = [
+        _homepage("https://web.archive.org/web/19970131155102/http://www.vmg.co.uk/massive/"),
+        _homepage("http://www.massiveattack.co.uk/"),
+        {"type": "bandcamp", "url": {"resource": "https://massiveattack.bandcamp.com/"}},
+    ]
+    assert pick_official_website(massive_attack) == "http://www.massiveattack.co.uk/"
+    radiohead = [_homepage("http://www.radiohead.com/"), _homepage("https://radiohead.com/")]
+    assert pick_official_website(radiohead) == "https://radiohead.com/"
+    assert pick_official_website([_homepage("https://old.example/", ended=True)]) is None
+    assert pick_official_website([_homepage("javascript:alert(1)")]) is None
+
+
+async def test_refresh_websites_checks_matched_artists_monthly(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    store.upsert_musicbrainz_artist("Big Thief", "mb-bt", "Big Thief")
+    store.upsert_musicbrainz_artist("Erika Lundahl", None, None)
+    sites = {"mb-bt": [_homepage("https://bigthief.net/")]}
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        mbid = request.url.path.rsplit("/", 1)[-1]
+        return httpx.Response(200, json={"relations": sites.get(mbid, [])})
+
+    service = MusicBrainzArtistService(
+        store, transport=httpx.MockTransport(handler), sleep=_no_sleep
+    )
+    names = ["Big Thief", "Erika Lundahl"]
+
+    assert await service.refresh_websites(names) == 1
+    assert [(r.method, r.url.path, r.url.params["inc"]) for r in requests] == [
+        ("GET", "/ws/2/artist/mb-bt", "url-rels")
+    ]
+    assert store.get_artist_websites() == {"Big Thief": "https://bigthief.net/"}
+
+    assert await service.refresh_websites(names) == 0
+    assert len(requests) == 1
+
+    old = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat()
+    with store.connect() as conn:
+        conn.execute("UPDATE musicbrainz_artists SET website_checked_at = ?", (old,))
+    sites["mb-bt"] = []
+    assert await service.refresh_websites(names) == 1
+    assert store.get_artist_websites() == {}
+
+
+def test_store_adds_website_columns_to_an_existing_musicbrainz_table(tmp_path: Path):
+    db_path = tmp_path / "vinyl.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TABLE musicbrainz_artists (name TEXT PRIMARY KEY, mbid TEXT, "
+            "sort_name TEXT, fetched_at TEXT NOT NULL)"
+        )
+        conn.execute("INSERT INTO musicbrainz_artists VALUES ('Beck', 'mb-b', 'Beck', 'x')")
+
+    store = VinylStore(db_path)
+    store.set_artist_website("Beck", "https://www.beck.com/")
+
+    assert store.get_artist_websites() == {"Beck": "https://www.beck.com/"}
+    assert store.get_artist_sort_names() == {"Beck": "Beck"}

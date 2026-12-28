@@ -231,6 +231,7 @@ export function App() {
   const [items, setItems] = useState<ReleaseSummary[]>([]);
   const [facets, setFacets] = useState<CollectionFacets>(EMPTY_FACETS);
   const [artistSortNames, setArtistSortNames] = useState<Record<string, string>>({});
+  const [artistWebsites, setArtistWebsites] = useState<Record<string, string>>({});
   const [stats, setStats] = useState<PortfolioStats | null>(null);
   const [inbox, setInbox] = useState<InboxItem[]>([]);
   const [preorders, setPreorders] = useState<PreorderRecord[]>([]);
@@ -750,6 +751,7 @@ export function App() {
       setItems(col.items);
       setFacets(col.facets);
       setArtistSortNames(col.artist_sort_names ?? {});
+      setArtistWebsites(col.artist_websites ?? {});
       setStats(st);
       setInbox(ib);
       setPreorders(po);
@@ -1096,6 +1098,7 @@ export function App() {
         onChanged={loadAll}
         onFilterSeries={handleFilterSeries}
         onFilterArtist={handleFilterArtist}
+        artistWebsites={artistWebsites}
         globalPreview={globalPreview}
         focusPlayingDiscSeq={focusPlayingDiscSeq}
         onPlayingDiscFocusedChange={setPlayingDiscFocused}

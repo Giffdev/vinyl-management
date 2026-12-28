@@ -1881,6 +1881,7 @@ export function ShowcaseApp() {
                   setSeriesFilter([]);
                   setGroupBy("none");
                 }}
+                artistWebsites={data?.artist_websites}
                 globalPreview={globalPreview}
                 focusPlayingDiscSeq={focusPlayingDiscSeq}
                 onPlayingDiscFocusedChange={setPlayingDiscFocused}

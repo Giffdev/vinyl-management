@@ -2,7 +2,8 @@
 
 Discogs only gives artist names, and a name alone can't tell a band from a person,
 so "Last name" sorting uses each artist's curated MusicBrainz sort name ("Dylan, Bob"
-but "Massive Attack"). Only GET requests are made, at MusicBrainz's rate limit.
+but "Massive Attack"), and release pages link to the artist's official website.
+Only GET requests are made, at MusicBrainz's rate limit.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import unicodedata
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -30,6 +32,8 @@ BUSY_RETRY_DELAYS = (2.0, 5.0, 10.0, 20.0)
 RETRY_MISSES_AFTER = timedelta(days=30)
 # Compilation credits, not artists: looking them up only risks matching an unrelated act.
 _VARIOUS_ARTISTS = frozenset({"various", "various artists"})
+# Official sites move or lapse, so re-check them rather than keep linking a stale domain.
+RECHECK_WEBSITES_AFTER = timedelta(days=30)
 
 
 _DASHES = re.compile(r"[\u2010-\u2015\u2212]")
@@ -70,6 +74,22 @@ def pick_artist(name: str, artists: list[dict[str, Any]]) -> tuple[str, str] | N
                 if sort_name:
                     return str(artist["id"]), sort_name
     return None
+
+
+def pick_official_website(relations: list[dict[str, Any]]) -> str | None:
+    """The artist's current official homepage, preferring https.
+
+    Skips ended links and web-archive snapshots (MusicBrainz keeps both as history).
+    """
+    urls: list[str] = []
+    for rel in relations:
+        if rel.get("type") != "official homepage" or rel.get("ended"):
+            continue
+        url = str((rel.get("url") or {}).get("resource") or "").strip()
+        host = (urlsplit(url).hostname or "").lower()
+        if url.startswith(("https://", "http://")) and host and not host.endswith("archive.org"):
+            urls.append(url)
+    return min(urls, key=lambda u: not u.startswith("https://"), default=None)
 
 
 class MusicBrainzArtistService:
@@ -127,6 +147,40 @@ class MusicBrainzArtistService:
                 self.store.upsert_musicbrainz_artist(name, mbid, sort_name)
                 found += match is not None
         return found
+
+    async def refresh_websites(self, names: Iterable[str]) -> int:
+        """Fetch official websites for matched artists not checked in the last 30 days.
+
+        Returns how many artists' websites changed. Stops at the first network or API error.
+        """
+        lookups = self.store.list_musicbrainz_artist_lookups()
+        recheck_before = datetime.now(timezone.utc) - RECHECK_WEBSITES_AFTER
+        todo: list[tuple[str, str, str | None]] = []
+        for name in dict.fromkeys(n.strip() for n in names if n and n.strip()):
+            row = lookups.get(name)
+            if not row or not row.get("mbid"):
+                continue
+            checked = row.get("website_checked_at")
+            if checked is None or _parse_iso(str(checked)) < recheck_before:
+                todo.append((name, str(row["mbid"]), row.get("website")))
+        changed = 0
+        if not todo:
+            return 0
+        async with self._client() as client:
+            for idx, (name, mbid, previous) in enumerate(todo):
+                if idx:
+                    await self._sleep(REQUEST_INTERVAL_SECONDS)
+                try:
+                    resp = await self._get(
+                        client, f"artist/{quote(mbid, safe='')}", {"inc": "url-rels", "fmt": "json"}
+                    )
+                    website = pick_official_website(resp.json().get("relations") or [])
+                except (httpx.HTTPError, ValueError) as exc:
+                    logger.warning("MusicBrainz website lookup stopped at %r: %s", name, exc)
+                    break
+                self.store.set_artist_website(name, website)
+                changed += website != previous
+        return changed
 
     def _client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(

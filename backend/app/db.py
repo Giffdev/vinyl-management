@@ -288,7 +288,9 @@ CREATE TABLE IF NOT EXISTS musicbrainz_artists (
     name TEXT PRIMARY KEY,
     mbid TEXT,
     sort_name TEXT,
-    fetched_at TEXT NOT NULL
+    fetched_at TEXT NOT NULL,
+    website TEXT,
+    website_checked_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS collection_fields (
@@ -951,6 +953,14 @@ class VinylStore:
             }
             if "matched_artist" not in tp_cols:
                 conn.execute("ALTER TABLE track_previews ADD COLUMN matched_artist TEXT")
+            # Idempotent migration for musicbrainz_artists tables from before artist websites
+            mb_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(musicbrainz_artists)").fetchall()
+            }
+            for col_name in ("website", "website_checked_at"):
+                if col_name not in mb_cols:
+                    conn.execute(f"ALTER TABLE musicbrainz_artists ADD COLUMN {col_name} TEXT")
             field_count = conn.execute("SELECT COUNT(*) FROM collection_fields").fetchone()[0]
             if field_count == 0:
                 conn.executemany(
@@ -2598,6 +2608,21 @@ class VinylStore:
         with self.connect() as conn:
             rows = conn.execute("SELECT * FROM musicbrainz_artists").fetchall()
         return {str(r["name"]): dict(r) for r in rows}
+
+    def get_artist_websites(self) -> dict[str, str]:
+        """Artist name -> official website, for artists MusicBrainz lists one for."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT name, website FROM musicbrainz_artists WHERE website IS NOT NULL"
+            ).fetchall()
+        return {str(r["name"]): str(r["website"]) for r in rows}
+
+    def set_artist_website(self, name: str, website: str | None) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE musicbrainz_artists SET website = ?, website_checked_at = ? WHERE name = ?",
+                (website, utc_now_iso(), name),
+            )
 
     def upsert_musicbrainz_artist(
         self, name: str, mbid: str | None, sort_name: str | None
