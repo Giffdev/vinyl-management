@@ -23,11 +23,16 @@
 
 /* =========================================================
    TIME-OF-DAY ROOM LIGHTING (lib/roomLighting.ts)
-   Only the lamp layers change: the ceiling wash, floor and corner shade, sleeve lamp
-   highlights and plank sheen. --bg, ink and surfaces stay fixed, and every palette keeps
-   the top of the room about as bright as the original lamp (or darker), so text contrast
-   holds. Evening is the original listening-room light. Registered so palettes fade.
+   Each palette tints the room tone, recolours the ceiling wash, and glazes the sleeves and
+   walnut planks. Ink and surfaces stay fixed, and the tinted room stays about as dark as
+   the original, so text contrast holds. Evening is the original listening-room light.
+   Registered so palettes fade.
    ========================================================= */
+@property --room-tint {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: rgba(0, 0, 0, 0);
+}
 @property --room-wash {
   syntax: "<color>";
   inherits: true;
@@ -78,10 +83,15 @@
   inherits: true;
   initial-value: rgba(255, 242, 214, 0.24);
 }
-@property --sleeve-dim {
+@property --sleeve-glaze {
   syntax: "<color>";
   inherits: true;
-  initial-value: rgba(10, 8, 6, 0);
+  initial-value: rgba(0, 0, 0, 0);
+}
+@property --plank-glaze {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: rgba(0, 0, 0, 0);
 }
 @property --plank-edge {
   syntax: "<color>";
@@ -100,6 +110,7 @@
 }
 
 :root {
+  --room-tint: rgba(0, 0, 0, 0);
   --room-wash: rgba(154, 108, 60, 0.2);
   --room-wash-falloff: rgba(74, 50, 28, 0.08);
   --room-wash-w: 74%;
@@ -110,65 +121,76 @@
   --sleeve-lamp: rgba(255, 238, 206, 0.09);
   --sleeve-lamp-soft: rgba(255, 238, 206, 0.03);
   --sleeve-bevel: rgba(255, 242, 214, 0.24);
-  --sleeve-dim: rgba(10, 8, 6, 0);
+  --sleeve-glaze: rgba(0, 0, 0, 0);
+  --plank-glaze: rgba(0, 0, 0, 0);
   --plank-edge: rgba(255, 222, 186, 0.32);
   --plank-sheen: rgba(255, 220, 175, 0.34);
   --plank-sheen-soft: rgba(255, 220, 175, 0.22);
 }
 
-/* Morning: cool, neutral daylight spread across the whole room, brighter sleeves and crisp
-   walnut. */
+/* Morning: cool daylight. A slate-blue room, a broad pale ceiling wash, crisp bright sleeve
+   edges and lighter, oak-toned walnut. */
 :root[data-room-light="morning"] {
-  --room-wash: rgba(176, 186, 194, 0.1);
-  --room-wash-falloff: rgba(92, 98, 104, 0.06);
-  --room-wash-w: 110%;
-  --room-wash-h: 64%;
-  --room-bar-wash: rgba(176, 186, 194, 0.085);
-  --sleeve-lamp: rgba(248, 250, 252, 0.13);
-  --sleeve-lamp-soft: rgba(248, 250, 252, 0.05);
-  --sleeve-bevel: rgba(252, 253, 255, 0.34);
-  --plank-edge: rgba(255, 240, 222, 0.48);
-  --plank-sheen: rgba(255, 244, 228, 0.56);
-  --plank-sheen-soft: rgba(255, 244, 228, 0.32);
+  --room-tint: rgba(30, 44, 62, 0.36);
+  --room-wash: rgba(196, 212, 228, 0.05);
+  --room-wash-falloff: rgba(120, 134, 150, 0.035);
+  --room-wash-w: 120%;
+  --room-wash-h: 62%;
+  --room-bar-wash: rgba(196, 212, 228, 0.04);
+  --sleeve-lamp: rgba(244, 248, 255, 0.15);
+  --sleeve-lamp-soft: rgba(244, 248, 255, 0.05);
+  --sleeve-bevel: rgba(250, 252, 255, 0.38);
+  --sleeve-glaze: rgba(226, 236, 248, 0.04);
+  --plank-glaze: rgba(214, 204, 188, 0.16);
+  --plank-edge: rgba(255, 248, 236, 0.56);
+  --plank-sheen: rgba(255, 250, 240, 0.6);
+  --plank-sheen-soft: rgba(255, 250, 240, 0.34);
 }
 
-/* Afternoon: balanced, golden studio light. */
+/* Afternoon: golden sun. A honey-toned room and wash, a warm cast on the sleeves and
+   honey walnut. */
 :root[data-room-light="afternoon"] {
-  --room-wash: rgba(182, 146, 98, 0.145);
-  --room-wash-falloff: rgba(92, 74, 50, 0.08);
-  --room-wash-w: 92%;
-  --room-wash-h: 56%;
-  --room-bar-wash: rgba(182, 146, 98, 0.12);
-  --sleeve-lamp: rgba(255, 246, 228, 0.11);
-  --sleeve-lamp-soft: rgba(255, 246, 228, 0.04);
-  --sleeve-bevel: rgba(255, 248, 232, 0.29);
-  --plank-edge: rgba(255, 232, 204, 0.4);
-  --plank-sheen: rgba(255, 232, 198, 0.46);
-  --plank-sheen-soft: rgba(255, 232, 198, 0.28);
+  --room-tint: rgba(104, 70, 22, 0.15);
+  --room-wash: rgba(214, 168, 100, 0.07);
+  --room-wash-falloff: rgba(110, 84, 46, 0.045);
+  --room-wash-w: 100%;
+  --room-wash-h: 58%;
+  --room-bar-wash: rgba(214, 168, 100, 0.06);
+  --sleeve-lamp: rgba(255, 236, 200, 0.12);
+  --sleeve-lamp-soft: rgba(255, 236, 200, 0.045);
+  --sleeve-bevel: rgba(255, 240, 210, 0.3);
+  --sleeve-glaze: rgba(255, 186, 96, 0.075);
+  --plank-glaze: rgba(255, 176, 70, 0.12);
+  --plank-edge: rgba(255, 232, 194, 0.46);
+  --plank-sheen: rgba(255, 228, 184, 0.5);
+  --plank-sheen-soft: rgba(255, 228, 184, 0.3);
 }
 
-/* Late night: one low lamp. A tighter, deeper-orange pool, dark corners and floor, and
-   slightly dimmed covers for less glare. */
+/* Late night: one low lamp. A darker room with a tight, deep-orange pool, shadowed corners
+   and floor, dimmed sleeves for less glare and dark walnut with an ember rim. */
 :root[data-room-light="night"] {
-  --room-wash: rgba(160, 84, 30, 0.15);
-  --room-wash-falloff: rgba(64, 32, 12, 0.07);
-  --room-wash-w: 46%;
-  --room-wash-h: 32%;
-  --room-bar-wash: rgba(160, 84, 30, 0.09);
-  --room-floor: rgba(5, 3, 2, 0.55);
-  --room-edge: rgba(5, 3, 2, 0.5);
-  --sleeve-lamp: rgba(255, 214, 164, 0.06);
-  --sleeve-lamp-soft: rgba(255, 214, 164, 0.02);
-  --sleeve-bevel: rgba(255, 226, 186, 0.15);
-  --sleeve-dim: rgba(10, 8, 6, 0.14);
-  --plank-edge: rgba(255, 204, 150, 0.2);
-  --plank-sheen: rgba(255, 196, 136, 0.18);
-  --plank-sheen-soft: rgba(255, 196, 136, 0.1);
+  --room-tint: rgba(4, 2, 1, 0.4);
+  --room-wash: rgba(176, 88, 28, 0.2);
+  --room-wash-falloff: rgba(70, 34, 10, 0.08);
+  --room-wash-w: 52%;
+  --room-wash-h: 36%;
+  --room-bar-wash: rgba(176, 88, 28, 0.1);
+  --room-floor: rgba(3, 2, 1, 0.6);
+  --room-edge: rgba(3, 2, 1, 0.55);
+  --sleeve-lamp: rgba(255, 196, 130, 0.07);
+  --sleeve-lamp-soft: rgba(255, 196, 130, 0.02);
+  --sleeve-bevel: rgba(255, 214, 168, 0.16);
+  --sleeve-glaze: rgba(16, 8, 2, 0.28);
+  --plank-glaze: rgba(10, 5, 2, 0.42);
+  --plank-edge: rgba(255, 178, 108, 0.32);
+  --plank-sheen: rgba(255, 168, 96, 0.24);
+  --plank-sheen-soft: rgba(255, 168, 96, 0.12);
 }
 
 /* Enabled after first paint, so a page never fades in from the wrong palette. */
 :root.room-light-ready {
   transition:
+    --room-tint 1.6s ease,
     --room-wash 1.6s ease,
     --room-wash-falloff 1.6s ease,
     --room-wash-w 1.6s ease,
@@ -179,7 +201,8 @@
     --sleeve-lamp 1.6s ease,
     --sleeve-lamp-soft 1.6s ease,
     --sleeve-bevel 1.6s ease,
-    --sleeve-dim 1.6s ease,
+    --sleeve-glaze 1.6s ease,
+    --plank-glaze 1.6s ease,
     --plank-edge 1.6s ease,
     --plank-sheen 1.6s ease,
     --plank-sheen-soft 1.6s ease;
@@ -231,6 +254,7 @@
     ),
     linear-gradient(180deg, transparent 58%, var(--room-floor) 100%),
     radial-gradient(ellipse 120% 110% at 50% 10%, transparent 52%, var(--room-edge) 100%),
+    linear-gradient(var(--room-tint), var(--room-tint)),
     var(--bg);
 }
 
@@ -241,6 +265,7 @@
       var(--room-bar-wash) 0%,
       transparent 72%
     ),
+    linear-gradient(var(--room-tint), var(--room-tint)),
     var(--bg);
 }
 
@@ -319,7 +344,7 @@
   z-index: 3;
   border-radius: inherit;
   background:
-    linear-gradient(var(--sleeve-dim), var(--sleeve-dim)),
+    linear-gradient(var(--sleeve-glaze), var(--sleeve-glaze)),
     linear-gradient(
       90deg,
       rgba(0, 0, 0, 0.22) 0px,
@@ -471,6 +496,7 @@
   margin-top: -1px;
   border-radius: 1px;
   background:
+    linear-gradient(var(--plank-glaze), var(--plank-glaze)),
     repeating-linear-gradient(
       180deg,
       rgba(255, 214, 168, 0.03) 0px,
