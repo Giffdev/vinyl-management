@@ -9,6 +9,7 @@ from app.models import (
     WantlistMonitorStatus,
     WantlistPriceEvent,
     WantlistRefreshRequest,
+    WantlistSyncResponse,
     WantlistWatchUpdate,
 )
 from app.services.discogs_client import DiscogsError
@@ -172,6 +173,20 @@ async def get_wantlist_status(request: Request) -> WantlistMonitorStatus:
         total_count=len(items),
         last_checked_at=last_checked,
     )
+
+
+@router.post("/sync", response_model=WantlistSyncResponse)
+async def sync_wantlist_membership(request: Request) -> WantlistSyncResponse:
+    monitor = request.app.state.wantlist_monitor
+    client = request.app.state.discogs_client
+    if not client.is_configured:
+        raise HTTPException(status_code=503, detail="Discogs token is not configured")
+    try:
+        result = await monitor.sync_membership(price_new_items=True)
+    except DiscogsError as exc:
+        status = 502 if exc.status_code is None or exc.status_code >= 500 else exc.status_code
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    return WantlistSyncResponse(**result)
 
 
 @router.post("/refresh", status_code=202)

@@ -688,3 +688,224 @@ def test_patch_settings_persists_wantlist_restock_only_alerts(tmp_path: Path):
     assert reverted.status_code == 200
     assert reverted.json()["wantlist_restock_only_alerts"] is True
     assert reverted.json()["wantlist_grail_tracked_low_alerts"] is True
+
+
+class FakeWantlistClient(FakeStatsClient):
+    def __init__(
+        self,
+        wants: list[dict],
+        stats_sequence: dict[int, list[dict]] | None = None,
+        *,
+        configured: bool = True,
+    ) -> None:
+        super().__init__(stats_sequence or {})
+        self.is_configured = configured
+        self.wants = wants
+        self.wantlist_calls = 0
+
+    async def get_wantlist(self, username: str) -> list[dict]:
+        self.wantlist_calls += 1
+        return list(self.wants)
+
+
+def _raw_want(release_id: int, title: str, date_added: str = "2026-12-01T00:00:00Z") -> dict:
+    return {
+        "id": release_id,
+        "date_added": date_added,
+        "basic_information": {
+            "id": release_id,
+            "title": title,
+            "artists": [{"name": f"Artist {release_id}"}],
+            "year": 2024,
+            "genres": ["Stage & Screen"],
+            "styles": ["Soundtrack"],
+            "labels": [{"name": "Label", "catno": "CAT-01"}],
+            "formats": [{"name": "Vinyl", "qty": "1", "descriptions": ["LP"]}],
+            "cover_image": None,
+            "thumb": None,
+            "master_id": None,
+            "resource_url": f"https://api.discogs.com/releases/{release_id}",
+        },
+    }
+
+
+def test_membership_sync_due_and_mark_synced(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    monitor = WantlistMonitorService(
+        store, FakeWantlistClient([]), FakeSyncState(), enable_scheduler=False
+    )
+
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+    # Empty wantlist with no prior sync timestamp is due immediately
+    assert monitor._is_membership_sync_due(now) is True
+
+    # Seed an item synced 10 minutes ago; fresh monitor seeds from DB synced_at
+    store.replace_wantlist(
+        [
+            {
+                "want_id": 100,
+                "release_id": 100,
+                "title": "Recent LP",
+                "synced_at": (now - timedelta(minutes=10)).isoformat(),
+            }
+        ]
+    )
+    seeded_monitor = WantlistMonitorService(
+        store, FakeWantlistClient([]), FakeSyncState(), enable_scheduler=False
+    )
+    assert seeded_monitor._is_membership_sync_due(now) is False
+    assert seeded_monitor._is_membership_sync_due(now + timedelta(minutes=5)) is True
+
+    # mark_membership_synced resets the 15-minute interval
+    seeded_monitor.mark_membership_synced(now)
+    assert seeded_monitor._is_membership_sync_due(now + timedelta(minutes=14)) is False
+    assert seeded_monitor._is_membership_sync_due(now + timedelta(minutes=15)) is True
+
+
+async def test_sync_membership_triggers_silent_pricing_for_new_items_only(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    store.replace_wantlist(
+        [
+            {"want_id": 1001, "release_id": 1001, "title": "Existing Grail"},
+            {"want_id": 1002, "release_id": 1002, "title": "Deleted Item"},
+        ]
+    )
+    store.upsert_wantlist_watch(1001, {"priority": "high", "target_price_usd": 100.0})
+    store.record_wantlist_price_check(
+        1001,
+        lowest_price=125.0,
+        num_for_sale=2,
+        blocked_from_sale=False,
+        checked_at="2026-12-27T00:00:00Z",
+    )
+
+    client = FakeWantlistClient(
+        wants=[
+            _raw_want(1001, "Existing Grail (Updated)"),
+            _raw_want(1003, "Brand New Want"),
+        ],
+        stats_sequence={
+            1003: [{"lowest_price": 45.0, "num_for_sale": 1, "blocked_from_sale": False}],
+        },
+    )
+    monitor = WantlistMonitorService(store, client, FakeSyncState(), enable_scheduler=False)
+
+    async def _resolve_user() -> str:
+        return "demo_user"
+
+    monitor.sync_service.resolve_username = _resolve_user
+
+    result = await monitor.sync_membership(price_new_items=True)
+    assert result["total"] == 2
+    assert result["added"] == 1
+    assert result["removed"] == 1
+    assert result["pricing_started"] is True
+    assert result["synced_at"]
+
+    assert monitor._active_task is not None
+    await monitor._active_task
+
+    assert client.calls == [(1003, "background")]
+    assert monitor._is_membership_sync_due(datetime.now(timezone.utc)) is False
+
+    kept = store.get_wantlist_item(1001)
+    assert kept is not None
+    assert kept["title"] == "Existing Grail (Updated)"
+    assert kept["priority"] == "high"
+    assert kept["target_price_usd"] == 100.0
+    assert kept["lowest_price"] == 125.0
+    assert store.get_wantlist_item(1002) is None
+
+    added = store.get_wantlist_item(1003)
+    assert added is not None
+    assert added["lowest_price"] == 45.0
+    assert store.count_unacknowledged_wantlist_alerts() == 0
+
+    # Syncing again with no diff does not re-trigger background pricing
+    second = await monitor.sync_membership(price_new_items=True)
+    assert second["total"] == 2
+    assert second["added"] == 0
+    assert second["removed"] == 0
+    assert second["pricing_started"] is False
+    assert client.calls == [(1003, "background")]
+
+
+def test_wantlist_sync_endpoint_and_unconfigured_503(tmp_path: Path):
+    from fastapi.testclient import TestClient
+
+    from app.config import Settings
+    from app.main import create_app
+
+    store = VinylStore(tmp_path / "vinyl.db")
+    store.replace_wantlist(
+        [
+            {"want_id": 1001, "release_id": 1001, "title": "Keeper LP"},
+            {"want_id": 1002, "release_id": 1002, "title": "Removed LP"},
+        ]
+    )
+    store.upsert_wantlist_watch(1001, {"priority": "high", "target_price_usd": 80.0})
+    store.record_wantlist_price_check(
+        1001,
+        lowest_price=95.0,
+        num_for_sale=3,
+        blocked_from_sale=False,
+        checked_at="2026-12-27T00:00:00Z",
+    )
+
+    fake_client = FakeWantlistClient(
+        wants=[
+            _raw_want(1001, "Keeper LP (Reissue)"),
+            _raw_want(1003, "Fresh Want LP"),
+        ],
+        stats_sequence={
+            1003: [{"lowest_price": 55.0, "num_for_sale": 2, "blocked_from_sale": False}],
+        },
+    )
+    settings = Settings(
+        data_dir=tmp_path,
+        db_path=tmp_path / "vinyl.db",
+        static_dir=tmp_path / "nonexistent",
+        discogs_token="fake-token",
+        discogs_username="demo_user",
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+    )
+    app = create_app(settings=settings, store=store, discogs_client=fake_client)
+    with TestClient(app) as client:
+        resp = client.post("/api/wantlist/sync")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["total"] == 2
+        assert body["added"] == 1
+        assert body["removed"] == 1
+        assert body["pricing_started"] is True
+        assert body["synced_at"]
+
+        kept = store.get_wantlist_item(1001)
+        assert kept is not None
+        assert kept["title"] == "Keeper LP (Reissue)"
+        assert kept["priority"] == "high"
+        assert kept["target_price_usd"] == 80.0
+        assert kept["lowest_price"] == 95.0
+        assert store.get_wantlist_item(1002) is None
+        assert store.get_wantlist_item(1003) is not None
+
+        # Second call with identical wantlist reports zero changes and no pricing started
+        resp2 = client.post("/api/wantlist/sync")
+        assert resp2.status_code == 200
+        body2 = resp2.json()
+        assert body2["total"] == 2
+        assert body2["added"] == 0
+        assert body2["removed"] == 0
+        assert body2["pricing_started"] is False
+
+    # Unconfigured Discogs token returns 503
+    unconfigured_app = create_app(
+        settings=settings,
+        store=store,
+        discogs_client=FakeWantlistClient([], configured=False),
+    )
+    with TestClient(unconfigured_app) as unconfigured_client:
+        unconfigured = unconfigured_client.post("/api/wantlist/sync")
+        assert unconfigured.status_code == 503

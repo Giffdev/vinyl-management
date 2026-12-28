@@ -148,6 +148,7 @@ export function App() {
   const [wantlistFocusReleaseId, setWantlistFocusReleaseId] = useState<number | null>(null);
   const seenAlertIdsRef = useRef<Set<number> | null>(null);
   const wantlistAlertsRef = useRef<WantlistAlertRecord[]>([]);
+  const wantlistCountRef = useRef<number>(0);
   const lastCheckedRef = useRef<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [syncRuns, setSyncRuns] = useState<SyncRunRecord[]>([]);
@@ -623,6 +624,7 @@ export function App() {
       setUnassigned(ua);
       setRetailers(ret);
       setWantlist(wl);
+      wantlistCountRef.current = wl.length;
       wantlistAlertsRef.current = wla;
       setWantlistAlerts(wla);
       lastCheckedRef.current = wls.last_checked_at;
@@ -754,6 +756,7 @@ export function App() {
         const localUnack = wantlistAlertsRef.current.filter((a) => !a.acknowledged).length;
         const statusChanged =
           nextStatus.unacknowledged_alerts !== localUnack ||
+          nextStatus.total_count !== wantlistCountRef.current ||
           (nextStatus.unacknowledged_alerts > 0 &&
             nextStatus.last_checked_at !== lastCheckedRef.current);
         lastCheckedRef.current = nextStatus.last_checked_at;
@@ -763,6 +766,7 @@ export function App() {
             api.getWantlist(),
           ]);
           wantlistAlertsRef.current = wla;
+          wantlistCountRef.current = wl.length;
           setWantlistAlerts(wla);
           setWantlist(wl);
           processFreshWantlistAlerts(wla, wl);

@@ -724,6 +724,14 @@ class WantlistRefreshRequest(BaseModel):
     only_unpriced: bool = False
 
 
+class WantlistSyncResponse(BaseModel):
+    total: int
+    added: int
+    removed: int
+    pricing_started: bool
+    synced_at: str
+
+
 class WantlistMonitorProgress(BaseModel):
     running: bool = False
     current: int = 0

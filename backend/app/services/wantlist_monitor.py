@@ -13,6 +13,41 @@ logger = logging.getLogger(__name__)
 
 NEW_LOW_MIN_DROP_USD = 5.0
 NEW_LOW_MIN_DROP_PCT = 0.05
+MEMBERSHIP_SYNC_INTERVAL_MINUTES = 15
+
+
+def normalize_discogs_wantlist_items(
+    raw_wants: list[dict[str, Any]],
+    synced_at: str,
+) -> list[dict[str, Any]]:
+    want_items: list[dict[str, Any]] = []
+    for w in raw_wants:
+        basic = w["basic_information"]
+        want_items.append(
+            {
+                "want_id": int(w["id"]),
+                "release_id": int(basic.get("id") or w["id"]),
+                "date_added": w.get("date_added"),
+                "title": basic["title"],
+                "artists": [a["name"] for a in basic.get("artists", [])],
+                "year": basic.get("year") or None,
+                "genres": basic.get("genres", []),
+                "styles": basic.get("styles", []),
+                "labels": [
+                    {"name": lbl["name"], "catno": lbl.get("catno")}
+                    for lbl in basic.get("labels", [])
+                ],
+                "formats": basic.get("formats", []),
+                "cover_image": basic.get("cover_image") or None,
+                "thumb": basic.get("thumb") or None,
+                "master_id": basic.get("master_id") or None,
+                "resource_url": basic.get("resource_url"),
+                "lowest_price": None,
+                "num_for_sale": None,
+                "synced_at": synced_at,
+            }
+        )
+    return want_items
 
 
 @dataclass
@@ -135,6 +170,8 @@ class WantlistMonitorService:
         self.sync_service = sync_service
         self.enable_scheduler = enable_scheduler
         self._lock = asyncio.Lock()
+        self._membership_lock = asyncio.Lock()
+        self._last_membership_sync_at: datetime | None = None
         self._active_task: asyncio.Task[Any] | None = None
         self._monitor_task: asyncio.Task[None] | None = None
         self.progress: dict[str, Any] = {
@@ -179,6 +216,52 @@ class WantlistMonitorService:
             "started_at": started_at,
             "message": message,
         }
+
+    def mark_membership_synced(self, synced_at: datetime | None = None) -> None:
+        self._last_membership_sync_at = synced_at or datetime.now(timezone.utc)
+
+    def _is_membership_sync_due(self, now_dt: datetime) -> bool:
+        if self._last_membership_sync_at is None:
+            parsed = [
+                dt
+                for item in self.store.list_wantlist()
+                if (dt := _parse_iso(item.get("synced_at"))) is not None
+            ]
+            if parsed:
+                self._last_membership_sync_at = max(parsed)
+        return self._last_membership_sync_at is None or (
+            now_dt - self._last_membership_sync_at
+        ) >= timedelta(minutes=MEMBERSHIP_SYNC_INTERVAL_MINUTES)
+
+    async def sync_membership(self, *, price_new_items: bool = True) -> dict[str, Any]:
+        if not self.client.is_configured:
+            raise DiscogsError("Discogs token is not configured", status_code=503)
+
+        async with self._membership_lock:
+            before_ids = {int(i["release_id"]) for i in self.store.list_wantlist()}
+            username = await self.sync_service.resolve_username()
+            raw_wants = await self.client.get_wantlist(username)
+            now = utc_now_iso()
+            want_items = normalize_discogs_wantlist_items(raw_wants, now)
+            after_ids = {int(i["release_id"]) for i in want_items}
+            self.store.replace_wantlist(want_items)
+
+            added_ids = after_ids - before_ids
+            removed_ids = before_ids - after_ids
+            self._last_membership_sync_at = datetime.now(timezone.utc)
+
+            if price_new_items and added_ids and not self.is_running:
+                pricing_started = self.trigger_background(silent=True, only_unpriced=True)
+            else:
+                pricing_started = False
+
+            return {
+                "total": len(want_items),
+                "added": len(added_ids),
+                "removed": len(removed_ids),
+                "pricing_started": pricing_started,
+                "synced_at": now,
+            }
 
     def get_due_items(self, now_dt: datetime | None = None) -> list[dict[str, Any]]:
         now = now_dt or datetime.now(timezone.utc)
@@ -395,6 +478,18 @@ class WantlistMonitorService:
                     or self.is_running
                 ):
                     continue
+                if self._is_membership_sync_due(datetime.now(timezone.utc)):
+                    try:
+                        sync_result = await self.sync_membership(price_new_items=False)
+                        if sync_result["added"] or sync_result["removed"]:
+                            logger.info(
+                                "Background wantlist membership sync: total=%d added=%d removed=%d",
+                                sync_result["total"],
+                                sync_result["added"],
+                                sync_result["removed"],
+                            )
+                    except Exception as exc:
+                        logger.warning("Background wantlist membership sync failed: %s", exc)
                 due = self.get_due_items()
                 if not due:
                     continue

@@ -10,6 +10,7 @@ import {
   Grid3x3,
   List,
   PauseCircle,
+  RefreshCcw,
   RefreshCw,
   Search,
   ShoppingBag,
@@ -136,6 +137,9 @@ export function WantlistPage({
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [removeTarget, setRemoveTarget] = useState<WantlistItemWithTracking | null>(null);
   const [checkingId, setCheckingId] = useState<number | null>(null);
+  const [syncingList, setSyncingList] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const syncNoticeTimerRef = useRef<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const browserNotifSupported = isBrowserNotificationSupported();
@@ -145,6 +149,14 @@ export function WantlistPage({
   const [notifEnabled, setNotifEnabled] = useState<boolean>(() =>
     getBrowserNotificationsEnabled(),
   );
+
+  useEffect(() => {
+    return () => {
+      if (syncNoticeTimerRef.current !== null) {
+        window.clearTimeout(syncNoticeTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (focusReleaseId != null) {
@@ -273,6 +285,43 @@ export function WantlistPage({
     }
   };
 
+  const dismissSyncNotice = useCallback(() => {
+    setSyncNotice(null);
+    if (syncNoticeTimerRef.current !== null) {
+      window.clearTimeout(syncNoticeTimerRef.current);
+      syncNoticeTimerRef.current = null;
+    }
+  }, []);
+
+  const handleSyncWantlist = async () => {
+    setSyncingList(true);
+    setError(null);
+    dismissSyncNotice();
+    try {
+      const res = await api.syncWantlist();
+      let message: string;
+      if (res.added === 0 && res.removed === 0) {
+        message = `Wantlist up to date (${res.total} items).`;
+      } else {
+        const parts: string[] = [];
+        if (res.added > 0) parts.push(`+${res.added} added`);
+        if (res.removed > 0) parts.push(`${res.removed} removed`);
+        const suffix = res.pricing_started ? " — fetching baseline prices..." : "";
+        message = `Wantlist synced: ${parts.join(", ")}${suffix}`;
+      }
+      setSyncNotice(message);
+      syncNoticeTimerRef.current = window.setTimeout(() => {
+        setSyncNotice(null);
+        syncNoticeTimerRef.current = null;
+      }, 5000);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to sync wantlist");
+    } finally {
+      setSyncingList(false);
+    }
+  };
+
   const handleCheckOne = async (releaseId: number) => {
     setCheckingId(releaseId);
     setError(null);
@@ -330,6 +379,23 @@ export function WantlistPage({
         </div>
       )}
 
+      {syncNotice && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-[2px] border border-accent/35 border-l-2 border-l-accent bg-surface/65 px-4 py-2.5 text-xs text-ink"
+        >
+          <span className="font-mono text-[11px]">{syncNotice}</span>
+          <button
+            type="button"
+            aria-label="Dismiss sync notice"
+            onClick={dismissSyncNotice}
+            className="shrink-0 rounded-[2px] p-0.5 text-dim transition hover:text-ink"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Flat hairline KPI strip */}
       <div className="grid grid-cols-4 gap-x-2 gap-y-2.5 border-b border-ink/[0.12] pb-3 sm:grid-cols-2 sm:gap-x-6 sm:gap-y-4 sm:pb-5 lg:grid-cols-5">
         <div>
@@ -376,7 +442,7 @@ export function WantlistPage({
             Monitor {monitorStatus?.monitor_active ? "active" : "paused"}
           </div>
         </div>
-        <div className="col-span-4 flex items-center justify-between gap-2 pt-0.5 sm:col-span-2 sm:flex-col sm:items-stretch sm:justify-between sm:pt-0 lg:col-span-1">
+        <div className="col-span-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pt-0.5 sm:col-span-2 sm:flex-col sm:flex-nowrap sm:items-stretch sm:justify-between sm:pt-0 lg:col-span-1">
           <div className="min-w-0">
             <div className="hidden font-mono text-[10px] uppercase tracking-[0.1em] text-dim sm:block">
               Last Checked
@@ -386,7 +452,27 @@ export function WantlistPage({
               {formatRelativeTime(monitorStatus?.last_checked_at)}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5 sm:mt-2 sm:flex-col sm:items-stretch">
+          <div className="flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1.5 sm:mt-2 sm:flex-col sm:flex-nowrap sm:items-stretch">
+            <button
+              type="button"
+              disabled={syncingList || !discogsConfigured}
+              aria-label="Sync Wantlist"
+              onClick={handleSyncWantlist}
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-ink/[0.18] bg-transparent px-2 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.05em] text-ink/90 transition hover:border-accent/55 hover:text-ink disabled:opacity-40 sm:px-3 sm:py-1.5 sm:text-[11px]"
+            >
+              <RefreshCcw
+                className={`h-3 w-3 sm:h-3.5 sm:w-3.5 ${syncingList ? "animate-spin" : ""}`}
+              />
+              <span>
+                {syncingList ? (
+                  "Syncing..."
+                ) : (
+                  <>
+                    Sync<span className="hidden sm:inline"> Wantlist</span>
+                  </>
+                )}
+              </span>
+            </button>
             <button
               type="button"
               disabled={running || !discogsConfigured}

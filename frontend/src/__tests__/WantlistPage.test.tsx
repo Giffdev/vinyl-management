@@ -557,4 +557,77 @@ describe("WantlistPage", () => {
     expect(searchBox).toHaveClass("hidden", "sm:flex");
     expect(screen.getByRole("button", { name: "Search wantlist" })).toBeInTheDocument();
   });
+
+  it("syncs wantlist membership, displays summaries, dismisses notice, and handles errors", async () => {
+    const responses = [
+      new Response(
+        JSON.stringify({
+          total: 3,
+          added: 1,
+          removed: 1,
+          pricing_started: true,
+          synced_at: "2026-12-28T02:30:00Z",
+        }),
+        { status: 200 },
+      ),
+      new Response(
+        JSON.stringify({
+          total: 3,
+          added: 0,
+          removed: 0,
+          pricing_started: false,
+          synced_at: "2026-12-28T02:31:00Z",
+        }),
+        { status: 200 },
+      ),
+      new Response(JSON.stringify({ detail: "Discogs unavailable" }), { status: 502 }),
+    ];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/wantlist/sync" && init?.method === "POST") {
+        return responses.shift() ?? new Response("Unexpected", { status: 500 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onRefresh = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <WantlistPage
+        items={ITEMS}
+        alerts={[]}
+        monitorStatus={STATUS}
+        discogsConfigured
+        onRefresh={onRefresh}
+        onRefreshAllPrices={vi.fn()}
+      />,
+    );
+
+    const syncBtn = screen.getByRole("button", { name: "Sync Wantlist" });
+    await user.click(syncBtn);
+
+    expect(
+      await screen.findByText(
+        "Wantlist synced: +1 added, 1 removed — fetching baseline prices...",
+      ),
+    ).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/wantlist/sync",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Dismiss sync notice" }));
+    expect(
+      screen.queryByText(/Wantlist synced:/i),
+    ).not.toBeInTheDocument();
+
+    await user.click(syncBtn);
+    expect(await screen.findByText("Wantlist up to date (3 items).")).toBeInTheDocument();
+    expect(onRefresh).toHaveBeenCalledTimes(2);
+
+    await user.click(syncBtn);
+    expect(await screen.findByText("Discogs unavailable")).toBeInTheDocument();
+    expect(onRefresh).toHaveBeenCalledTimes(2);
+  });
 });

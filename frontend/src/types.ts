@@ -681,6 +681,14 @@ export interface WantlistMonitorStatus {
   last_checked_at: string | null;
 }
 
+export interface WantlistSyncResponse {
+  total: number;
+  added: number;
+  removed: number;
+  pricing_started: boolean;
+  synced_at: string;
+}
+
 export interface SyncRunRecord {
   id: number;
   job_type: string;

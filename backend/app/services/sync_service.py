@@ -10,6 +10,7 @@ from app.db import VinylStore, parse_notes_fields, utc_now_iso
 from app.models import JobType
 from app.services.discogs_client import DiscogsClient, DiscogsError
 from app.services.valuation import compute_release_valuation
+from app.services.wantlist_monitor import normalize_discogs_wantlist_items
 
 logger = logging.getLogger(__name__)
 
@@ -293,34 +294,10 @@ class SyncService:
         self.progress["phase"] = "wantlist"
         self.progress["message"] = "Syncing wantlist..."
         raw_wants = await self.client.get_wantlist(username)
-        want_items = []
-        for w in raw_wants:
-            basic = w["basic_information"]
-            want_items.append(
-                {
-                    "want_id": int(w["id"]),
-                    "release_id": int(basic.get("id") or w["id"]),
-                    "date_added": w.get("date_added"),
-                    "title": basic["title"],
-                    "artists": [a["name"] for a in basic.get("artists", [])],
-                    "year": basic.get("year") or None,
-                    "genres": basic.get("genres", []),
-                    "styles": basic.get("styles", []),
-                    "labels": [
-                        {"name": lbl["name"], "catno": lbl.get("catno")}
-                        for lbl in basic.get("labels", [])
-                    ],
-                    "formats": basic.get("formats", []),
-                    "cover_image": basic.get("cover_image") or None,
-                    "thumb": basic.get("thumb") or None,
-                    "master_id": basic.get("master_id") or None,
-                    "resource_url": basic.get("resource_url"),
-                    "lowest_price": None,
-                    "num_for_sale": None,
-                    "synced_at": now,
-                }
-            )
+        want_items = normalize_discogs_wantlist_items(raw_wants, now)
         self.store.replace_wantlist(want_items)
+        if self.wantlist_monitor is not None:
+            self.wantlist_monitor.mark_membership_synced()
 
         # Official Discogs collection value (1 API call)
         self.progress["phase"] = "value"

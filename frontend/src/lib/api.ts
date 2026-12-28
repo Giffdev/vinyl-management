@@ -53,6 +53,7 @@ import type {
   WantlistDetail,
   WantlistItem,
   WantlistMonitorStatus,
+  WantlistSyncResponse,
   WantlistWatchUpdate,
 } from "../types";
 import type { ShowcaseStatusResponse } from "../showcaseTypes";
@@ -418,6 +419,8 @@ export const api = {
 
   getWantlist: () => request<WantlistItem[]>("/api/wantlist"),
   getWantlistStatus: () => request<WantlistMonitorStatus>("/api/wantlist/status"),
+  syncWantlist: () =>
+    request<WantlistSyncResponse>("/api/wantlist/sync", { method: "POST" }),
   getWantlistDetail: (releaseId: number) =>
     request<WantlistDetail>(`/api/wantlist/${releaseId}`),
   updateWantlistWatch: (releaseId: number, payload: WantlistWatchUpdate) =>
