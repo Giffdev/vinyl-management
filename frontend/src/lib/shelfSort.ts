@@ -98,6 +98,12 @@ export function compareArtistGroups(a: ArtistGroup, b: ArtistGroup, sort: Artist
   return sort.sortBy === "count" ? name : name * dir;
 }
 
+// "A Moon Shaped Pool" files under M and "The Wall" under W, like artist names.
+export function compareTitles(a: string, b: string): number {
+  const key = (title: string) => title.trim().replace(LEADING_ARTICLE, "");
+  return alphabet.compare(key(a), key(b)) || alphabet.compare(a, b);
+}
+
 type RecordInfo = { artists: string[]; title: string; release_id: number };
 
 export function compareAlphabetically(
@@ -110,6 +116,6 @@ export function compareAlphabetically(
     b.artists[0] || "",
     field === "artist_last_name",
   );
-  const title = alphabet.compare(a.title, b.title);
+  const title = compareTitles(a.title, b.title);
   return (field === "title" ? title || artist : artist || title) || a.release_id - b.release_id;
 }

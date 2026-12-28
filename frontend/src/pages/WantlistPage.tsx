@@ -31,6 +31,7 @@ import {
   sendTestBrowserRestockNotification,
   setBrowserNotificationsEnabled,
 } from "../lib/restockNotifications";
+import { compareTitles } from "../lib/shelfSort";
 import {
   formatTrackedLowTooltip,
   type WantlistItemWithTracking,
@@ -265,7 +266,7 @@ export function WantlistPage({
         case "num_for_sale":
           return (b.num_for_sale ?? -1) - (a.num_for_sale ?? -1);
         case "title":
-          return a.title.localeCompare(b.title);
+          return compareTitles(a.title, b.title);
         case "year":
           return (b.year ?? 0) - (a.year ?? 0);
         default:

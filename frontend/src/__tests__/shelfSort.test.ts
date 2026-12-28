@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareArtistGroups, lastNameKey } from "../lib/shelfSort";
+import { compareAlphabetically, compareArtistGroups, compareTitles, lastNameKey } from "../lib/shelfSort";
 
 describe("lastNameKey", () => {
   it.each([
@@ -28,5 +28,31 @@ describe("lastNameKey", () => {
       compareArtistGroups(a, b, { sortBy: "last_name", sortDir: "asc" }),
     );
     expect(sorted.map((g) => g.title)).toEqual(["Thomas Newman", "Hans Zimmer & Benjamin Wallfisch"]);
+  });
+});
+
+describe("compareTitles", () => {
+  it("ignores a leading A, An or The when sorting album titles", () => {
+    const titles = ["The Wall", "Kid A", "A Moon Shaped Pool", "OK Computer", "An Awesome Wave", "Abbey Road"];
+    expect([...titles].sort(compareTitles)).toEqual([
+      "Abbey Road",
+      "An Awesome Wave",
+      "Kid A",
+      "A Moon Shaped Pool",
+      "OK Computer",
+      "The Wall",
+    ]);
+  });
+
+  it("keeps a title that is only an article, and sorts title shelves the same way", () => {
+    expect(compareTitles("The", "Thriller")).toBeLessThan(0);
+    const records = [
+      { artists: ["Radiohead"], title: "A Moon Shaped Pool", release_id: 1 },
+      { artists: ["Radiohead"], title: "Hail To The Thief", release_id: 2 },
+    ];
+    expect(records.sort((a, b) => compareAlphabetically(a, b, "title")).map((r) => r.title)).toEqual([
+      "Hail To The Thief",
+      "A Moon Shaped Pool",
+    ]);
   });
 });
