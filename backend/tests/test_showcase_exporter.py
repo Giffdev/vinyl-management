@@ -282,7 +282,9 @@ def test_showcase_counts_multi_cd_sets_and_lathe_cuts(tmp_path: Path) -> None:
                 "instance_id": 12,
                 "release_id": 12,
                 "title": "Lathe Single",
-                "formats": [{"name": "Lathe Cut", "qty": "2", "descriptions": ["Single", "45 RPM"]}],
+                "formats": [
+                    {"name": "Lathe Cut", "qty": "2", "descriptions": ["Single", "45 RPM"]}
+                ],
             },
             {
                 **base,
