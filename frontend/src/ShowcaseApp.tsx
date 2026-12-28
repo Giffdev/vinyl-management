@@ -696,7 +696,8 @@ export function ShowcaseApp() {
     });
     const visibleGroups: GroupedSection[] = [];
     for (const grp of allGroups) {
-      if (onlyMultiGroups && grp.items.length < 2) {
+      // Every franchise keeps its own shelf; only artist grouping can fold 1-record groups.
+      if (groupBy === "artist" && onlyMultiGroups && grp.items.length < 2) {
         otherItems.push(...grp.items);
       } else {
         visibleGroups.push(grp);
@@ -1452,13 +1453,15 @@ export function ShowcaseApp() {
                       ))}
                     </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setOnlyMultiGroups((cur) => !cur)}
-                    className="font-mono text-[10px] uppercase tracking-[0.07em] text-[#a39686] hover:text-[#f2ece1]"
-                  >
-                    {onlyMultiGroups ? "Include 1-Record Groups" : "2+ Records Only"}
-                  </button>
+                  {groupBy === "artist" && (
+                    <button
+                      type="button"
+                      onClick={() => setOnlyMultiGroups((cur) => !cur)}
+                      className="font-mono text-[10px] uppercase tracking-[0.07em] text-[#a39686] hover:text-[#f2ece1]"
+                    >
+                      {onlyMultiGroups ? "Include 1-Record Groups" : "2+ Records Only"}
+                    </button>
+                  )}
                 </div>
               )}
 

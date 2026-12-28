@@ -1116,6 +1116,35 @@ describe("ShowcaseApp", () => {
     expect(screen.getByRole("button", { name: /Sort records by Title: Z–A/ })).toBeInTheDocument();
   });
 
+  it("gives every franchise its own shelf, while artist grouping still folds 1-record artists", async () => {
+    const items = [
+      { ...MOCK_DATA.items[0], release_id: 1, title: "E33 Vol. 1", artists: ["Lorien Testard"] },
+      { ...MOCK_DATA.items[0], release_id: 2, title: "E33 Vol. 2", artists: ["Lorien Testard"] },
+      { ...MOCK_DATA.items[1], release_id: 3, title: "Nier Automata", artists: ["Keiichi Okabe"] },
+      { ...MOCK_DATA.items[1], release_id: 4, title: "Loose LP", artists: ["Solo Act"], series: null },
+    ];
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...MOCK_DATA, items, total_records: items.length }),
+    } as Response);
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    await screen.findByText("Friends Vinyl Shelf");
+    const headings = () =>
+      Array.from(container.querySelectorAll(".shelf-group-header h2"), (h) => h.textContent);
+
+    await user.click(screen.getByRole("button", { name: "By Franchise" }));
+    expect(headings()).toEqual(["Expedition 33", "NieR"]);
+    expect(screen.getByText("Standalone / Untagged (1)")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Include 1-Record Groups/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "By Artist" }));
+    expect(headings()).toEqual(["Lorien Testard"]);
+    expect(screen.getByText("Single / Various Artists (2)")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Include 1-Record Groups" }));
+    expect(headings()).toEqual(["Keiichi Okabe", "Lorien Testard", "Solo Act"]);
+  });
+
   it("ignores stale sort options and still sorts when storage is full", async () => {
     window.localStorage.setItem("vinyl-archive:showcase-sort:v1", '{"sortBy":"old","sortDir":"asc"}');
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
