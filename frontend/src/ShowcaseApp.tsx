@@ -816,6 +816,8 @@ export function ShowcaseApp() {
         visibleGroups: [] as GroupedSection[],
         otherItems: [] as ShowcaseRelease[],
         otherLabel: "",
+        foldedArtists: 0,
+        singleArtistCount: 0,
       };
     }
 
@@ -869,10 +871,12 @@ export function ShowcaseApp() {
       return b.items.length - a.items.length || a.title.localeCompare(b.title);
     });
     const visibleGroups: GroupedSection[] = [];
+    let foldedArtists = 0;
     for (const grp of allGroups) {
       // Every franchise keeps its own shelf; only artist grouping can fold 1-record groups.
       if (groupBy === "artist" && onlyMultiGroups && grp.items.length < 2) {
         otherItems.push(...grp.items);
+        foldedArtists += 1;
       } else {
         visibleGroups.push(grp);
       }
@@ -882,7 +886,15 @@ export function ShowcaseApp() {
     return {
       visibleGroups,
       otherItems: filtered.filter((it) => otherIds.delete(it.release_id)),
-      otherLabel: groupBy === "series" ? "Standalone / Untagged" : "Single / Various Artists",
+      otherLabel:
+        groupBy === "series"
+          ? "Standalone / Untagged"
+          : foldedArtists > 0
+            ? "1-Record & Various Artists"
+            : "Various Artists",
+      foldedArtists,
+      singleArtistCount:
+        groupBy === "artist" ? allGroups.filter((grp) => grp.items.length < 2).length : 0,
     };
   }, [filtered, groupBy, onlyMultiGroups, artistSort]);
 
@@ -1611,13 +1623,20 @@ export function ShowcaseApp() {
                       ))}
                     </div>
                   )}
-                  {groupBy === "artist" && (
+                  {groupBy === "artist" && groupedSections.singleArtistCount > 0 && (
                     <button
                       type="button"
+                      aria-pressed={!onlyMultiGroups}
                       onClick={() => setOnlyMultiGroups((cur) => !cur)}
-                      className="font-mono text-[10px] uppercase tracking-[0.07em] text-[#a39686] hover:text-[#f2ece1]"
+                      className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] transition ${
+                        onlyMultiGroups
+                          ? "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
+                          : "border-[#d6a054]/45 bg-[#d6a054]/12 text-[#d6a054]"
+                      }`}
                     >
-                      {onlyMultiGroups ? "Include 1-Record Groups" : "2+ Records Only"}
+                      {onlyMultiGroups
+                        ? `Include 1-Record (${groupedSections.singleArtistCount})`
+                        : "2+ Records Only"}
                     </button>
                   )}
                 </div>
@@ -1719,27 +1738,38 @@ export function ShowcaseApp() {
 
                       {groupedSections.otherItems.length > 0 && (
                         <section className="shelf-footer-block border-t border-[rgba(242,236,225,0.08)] pt-4">
-                          <button
-                            type="button"
-                            onClick={() => setShowOtherBucket((cur) => !cur)}
-                            className="flex w-full items-center justify-between py-2 text-left text-xs text-[#a39686] transition hover:text-[#f2ece1]"
-                          >
-                            <span className="flex items-center gap-2 font-serif text-[17px]">
-                              {showOtherBucket || groupedSections.visibleGroups.length === 0 ? (
-                                <ChevronDown className="h-4 w-4 text-[#796d5e]" />
-                              ) : (
-                                <ChevronRight className="h-4 w-4 text-[#796d5e]" />
-                              )}
-                              <span>
-                                {groupedSections.otherLabel} ({groupedSections.otherItems.length})
+                          <div className="flex items-center gap-4">
+                            <button
+                              type="button"
+                              onClick={() => setShowOtherBucket((cur) => !cur)}
+                              className="flex min-w-0 flex-1 items-center justify-between py-2 text-left text-xs text-[#a39686] transition hover:text-[#f2ece1]"
+                            >
+                              <span className="flex items-center gap-2 font-serif text-[17px]">
+                                {showOtherBucket || groupedSections.visibleGroups.length === 0 ? (
+                                  <ChevronDown className="h-4 w-4 text-[#796d5e]" />
+                                ) : (
+                                  <ChevronRight className="h-4 w-4 text-[#796d5e]" />
+                                )}
+                                <span>
+                                  {groupedSections.otherLabel} ({groupedSections.otherItems.length})
+                                </span>
                               </span>
-                            </span>
-                            <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#796d5e]">
-                              {showOtherBucket || groupedSections.visibleGroups.length === 0
-                                ? "Hide"
-                                : "Expand"}
-                            </span>
-                          </button>
+                              <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#796d5e]">
+                                {showOtherBucket || groupedSections.visibleGroups.length === 0
+                                  ? "Hide"
+                                  : "Expand"}
+                              </span>
+                            </button>
+                            {groupedSections.foldedArtists > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setOnlyMultiGroups(false)}
+                                className="shrink-0 font-mono text-[10px] uppercase tracking-[0.08em] text-[#d6a054] hover:text-[#f2ece1]"
+                              >
+                                Give each artist a shelf
+                              </button>
+                            )}
+                          </div>
                           {(showOtherBucket || groupedSections.visibleGroups.length === 0) && (
                             <div className="pt-4">
                               {viewMode === "grid" ? (
