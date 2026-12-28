@@ -798,6 +798,24 @@ export function inferVinylSize(formats: FormatInfo[]): VinylSize {
   return "12in";
 }
 
+export type ShelfSize = VinylSize | "cd";
+export type CdCase = "jewel" | "digipak";
+
+const CD_CASE_MEDIA = new Set(["CD", "SACD"]);
+const DIGIPAK_RE = /digi-?pac?k|card(?:board)?\s*sleeve/i;
+
+/** How big a release stands on the shelf: its vinyl sleeve, or a CD case for CD-only releases. */
+export function inferShelfSize(formats: FormatInfo[]): ShelfSize {
+  const media = detectOtherMedia(formats);
+  return media && CD_CASE_MEDIA.has(media.type) ? "cd" : inferVinylSize(formats);
+}
+
+/** A CD comes in a jewel case unless Discogs notes a card digipak or sleeve. */
+export function inferCdCase(formats: FormatInfo[]): CdCase {
+  const isCard = formats.some((f) => DIGIPAK_RE.test([f.text, ...(f.descriptions ?? [])].join(" ")));
+  return isCard ? "digipak" : "jewel";
+}
+
 function buildPressingSpec(
   packaging: VinylPackaging,
   discs: VinylDiscSpec[],
