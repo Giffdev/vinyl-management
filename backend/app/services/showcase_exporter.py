@@ -11,7 +11,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from app.db import VinylStore, utc_now_iso
+from app.db import VinylStore, resolve_archive_title, utc_now_iso
 from app.models import discogs_image_url
 from app.services.cover_service import (
     ALLOWED_THUMB_WIDTHS,
@@ -684,6 +684,9 @@ class ShowcaseExporter:
     def enabled(self) -> bool:
         return self.export_dir is not None
 
+    def effective_title(self) -> str:
+        return resolve_archive_title(self.store, self.title)
+
     def status(self) -> dict[str, Any]:
         return {
             "enabled": self.enabled,
@@ -760,7 +763,14 @@ class ShowcaseExporter:
                         pass
         return len(covers_to_sync)
 
-    def _sync_release_stubs(self, target_dir: Path, payload: dict[str, Any]) -> int:
+    def _sync_release_stubs(
+        self,
+        target_dir: Path,
+        payload: dict[str, Any],
+        *,
+        site_title: str | None = None,
+    ) -> int:
+        resolved_title = site_title if site_title is not None else self.effective_title()
         release_root = target_dir / "release"
         release_root.mkdir(parents=True, exist_ok=True)
         expected_ids: set[str] = set()
@@ -770,7 +780,7 @@ class ShowcaseExporter:
             expected_ids.add(rid_key)
             stub_bytes = _build_release_stub_html(
                 item,
-                site_title=self.title,
+                site_title=resolved_title,
                 public_url=self.public_url,
             )
             dest = release_root / rid_key / "index.html"
@@ -800,14 +810,19 @@ class ShowcaseExporter:
                 (target_dir / "covers").mkdir(parents=True, exist_ok=True)
 
                 bundle_synced = self._sync_bundle(target_dir)
+                effective_title = self.effective_title()
                 payload, covers_to_sync = build_showcase_payload(
                     self.store,
                     covers_dir=self.covers_dir,
-                    title=self.title,
+                    title=effective_title,
                     github_url=self.github_url,
                 )
                 cover_count = self._sync_covers(target_dir, covers_to_sync)
-                stub_count = self._sync_release_stubs(target_dir, payload)
+                stub_count = self._sync_release_stubs(
+                    target_dir,
+                    payload,
+                    site_title=effective_title,
+                )
                 encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(
                     "utf-8"
                 )

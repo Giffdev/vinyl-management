@@ -47,6 +47,7 @@ interface WantlistPageProps {
   alerts: WantlistAlertRecord[];
   monitorStatus: WantlistMonitorStatus | null;
   discogsConfigured: boolean;
+  archiveTitle?: string;
   focusReleaseId?: number | null;
   onConsumeFocusReleaseId?: () => void;
   onTestRestockToast?: () => void;
@@ -120,6 +121,7 @@ export function WantlistPage({
   alerts,
   monitorStatus,
   discogsConfigured,
+  archiveTitle = "Vinyl Archive",
   focusReleaseId,
   onConsumeFocusReleaseId,
   onTestRestockToast,
@@ -186,7 +188,7 @@ export function WantlistPage({
   };
 
   const handleTestBrowserAlerts = () => {
-    sendTestBrowserRestockNotification(() => onTestRestockToast?.());
+    sendTestBrowserRestockNotification(() => onTestRestockToast?.(), archiveTitle);
     onTestRestockToast?.();
   };
 

@@ -93,14 +93,15 @@ export function sendBrowserRestockNotification(
     alert_type?: WantlistAlertRecord["alert_type"];
     old_price?: number | null;
   },
-  opts?: { icon?: string | null; onClick?: () => void },
+  opts?: { icon?: string | null; onClick?: () => void; archiveTitle?: string },
 ): boolean {
   if (!getBrowserNotificationsEnabled()) return false;
   try {
+    const siteTitle = opts?.archiveTitle?.trim() || "Vinyl Archive";
     const isNewLow = alert.alert_type === "new_low";
     const title = isNewLow
-      ? "Vinyl Archive — New Tracked Low"
-      : "Vinyl Archive — Back in Stock";
+      ? `${siteTitle} — New Tracked Low`
+      : `${siteTitle} — Back in Stock`;
     const tag = isNewLow ? `vinyl-low-${alert.id}` : `vinyl-restock-${alert.id}`;
     const notification = new window.Notification(title, {
       body: formatRestockNotificationBody(alert),
@@ -122,10 +123,14 @@ export function sendBrowserRestockNotification(
   }
 }
 
-export function sendTestBrowserRestockNotification(onClick?: () => void): boolean {
+export function sendTestBrowserRestockNotification(
+  onClick?: () => void,
+  archiveTitle = "Vinyl Archive",
+): boolean {
   if (!getBrowserNotificationsEnabled()) return false;
   try {
-    const notification = new window.Notification("Vinyl Archive — Test Restock Alert", {
+    const siteTitle = archiveTitle.trim() || "Vinyl Archive";
+    const notification = new window.Notification(`${siteTitle} — Test Restock Alert`, {
       body: "Sample Grail LP — 2 listed · $48.00 (browser alerts are active)",
       tag: "vinyl-restock-test",
     });

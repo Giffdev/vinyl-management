@@ -105,6 +105,7 @@ interface CollectionPageProps {
   stats: PortfolioStats | null;
   inboxCount: number;
   loading: boolean;
+  archiveTitle?: string;
   syncStatus?: SyncStatus | null;
   readOnly?: boolean;
   onTriggerSync?: (jobType: JobType) => void;
@@ -187,6 +188,7 @@ export const CollectionPage = memo(function CollectionPage({
   facets,
   inboxCount,
   loading,
+  archiveTitle = "Vinyl Archive",
   syncStatus = null,
   readOnly = false,
   onTriggerSync,
@@ -1473,7 +1475,7 @@ export const CollectionPage = memo(function CollectionPage({
                   Day-0 Setup
                 </p>
                 <h2 className="mt-1.5 font-serif text-2xl font-medium text-ink sm:text-[28px]">
-                  Welcome to Vinyl Archive
+                  Welcome to {archiveTitle}
                 </h2>
                 <p className="mt-1.5 text-sm text-muted">
                   Four quick steps to turn your Discogs collection into an interactive listening room.

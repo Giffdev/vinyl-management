@@ -293,3 +293,155 @@ def test_full_api_lifecycle(tmp_path: Path):
     assert client.delete("/api/collection/5001?delete_purchase=false").status_code == 204
     assert mock_discogs.deleted_instances == [("demo_user", 1, 5001, 1001)]
     assert client.get("/api/collection").json()["total"] == 0
+
+
+def test_archive_title_fallback_persistence_and_showcase_export(tmp_path: Path, monkeypatch):
+    from app.auth import hash_password
+
+    data_dir = tmp_path / "data"
+    covers_dir = data_dir / "covers"
+    dist_dir = tmp_path / "showcase-dist"
+    export_dir = tmp_path / "showcase-site"
+    covers_dir.mkdir(parents=True)
+    (dist_dir / "assets").mkdir(parents=True)
+    (dist_dir / "index.html").write_text("<html><title>Showcase</title></html>", "utf-8")
+
+    store = VinylStore(data_dir / "vinyl.db")
+    store.upsert_release(
+        {
+            "instance_id": 2001,
+            "release_id": 6001,
+            "folder_id": 1,
+            "date_added": "2026-10-01T00:00:00Z",
+            "title": "Test Album",
+            "artists": ["Composer X"],
+            "year": 2025,
+            "genres": ["Soundtrack"],
+            "styles": [],
+            "labels": [],
+            "formats": [{"name": "Vinyl", "qty": "1", "descriptions": ["LP"]}],
+            "tracklist": [],
+            "videos": [],
+        }
+    )
+
+    # 1. Both DB and SHOWCASE_TITLE empty -> defaults to "Vinyl Archive"
+    default_settings = Settings(
+        data_dir=data_dir,
+        db_path=data_dir / "vinyl.db",
+        static_dir=tmp_path / "nonexistent",
+        discogs_token=None,
+        discogs_username="demo_user",
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+        showcase_title="",
+    )
+    default_app = create_app(settings=default_settings, store=store, discogs_client=MockDiscogs())
+    with TestClient(default_app) as default_client:
+        assert default_client.get("/api/settings").json()["archive_title"] == "Vinyl Archive"
+        assert default_client.get("/api/auth/status").json()["archive_title"] == "Vinyl Archive"
+        assert (
+            default_client.get("/api/sync/status").json()["settings"]["archive_title"]
+            == "Vinyl Archive"
+        )
+
+    # 2. SHOWCASE_TITLE set and DB empty -> falls back to env default
+    env_settings = Settings(
+        data_dir=data_dir,
+        db_path=data_dir / "vinyl.db",
+        static_dir=tmp_path / "nonexistent",
+        discogs_token=None,
+        discogs_username="demo_user",
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+        showcase_title="Env Shelf",
+        showcase_dist_dir=dist_dir,
+        showcase_export_dir=export_dir,
+        showcase_public_url="https://showcase.example.com",
+    )
+    app = create_app(
+        settings=env_settings,
+        store=store,
+        discogs_client=MockDiscogs(),
+    )
+    exporter = app.state.showcase_exporter
+    schedule_calls = 0
+
+    def _spy_schedule(delay_seconds: float = 2.0) -> None:
+        nonlocal schedule_calls
+        schedule_calls += 1
+
+    monkeypatch.setattr(exporter, "schedule_export", _spy_schedule)
+    with TestClient(app) as client:
+        assert store.get_settings()["archive_title"] == ""
+        assert client.get("/api/settings").json()["archive_title"] == "Env Shelf"
+        assert client.get("/api/auth/status").json()["archive_title"] == "Env Shelf"
+
+        # Unrelated setting update does NOT schedule export or shadow empty DB value
+        r = client.patch("/api/settings", json={"price_floor_usd": 4.5})
+        assert r.status_code == 200
+        assert r.json()["archive_title"] == "Env Shelf"
+        assert schedule_calls == 0
+        assert store.get_settings()["archive_title"] == ""
+
+        # Saving back the unchanged env default while DB is empty still does NOT shadow it
+        r = client.patch("/api/settings", json={"archive_title": "Env Shelf", "price_floor_usd": 5})
+        assert r.status_code == 200
+        assert r.json()["archive_title"] == "Env Shelf"
+        assert schedule_calls == 0
+        assert store.get_settings()["archive_title"] == ""
+
+        # Custom title is trimmed/collapsed, persisted, returned, triggers export, and exported
+        r = client.patch("/api/settings", json={"archive_title": "  My   Vinyl\nRoom  "})
+        assert r.status_code == 200
+        assert r.json()["archive_title"] == "My Vinyl Room"
+        assert schedule_calls == 1
+        assert store.get_settings()["archive_title"] == "My Vinyl Room"
+        assert client.get("/api/settings").json()["archive_title"] == "My Vinyl Room"
+        assert client.get("/api/auth/status").json()["archive_title"] == "My Vinyl Room"
+        assert (
+            client.get("/api/sync/status").json()["settings"]["archive_title"] == "My Vinyl Room"
+        )
+
+        exporter.export_now()
+        import json
+
+        payload = json.loads((export_dir / "data" / "collection.json").read_text("utf-8"))
+        assert payload["title"] == "My Vinyl Room"
+        stub = (export_dir / "release" / "6001" / "index.html").read_text("utf-8")
+        assert "<title>Test Album — Composer X | My Vinyl Room</title>" in stub
+        assert 'property="og:site_name" content="My Vinyl Room"' in stub
+
+        # Clearing resets back to SHOWCASE_TITLE fallback and triggers export
+        r = client.patch("/api/settings", json={"archive_title": "   "})
+        assert r.status_code == 200
+        assert r.json()["archive_title"] == "Env Shelf"
+        assert schedule_calls == 2
+        assert store.get_settings()["archive_title"] == ""
+        assert client.get("/api/auth/status").json()["archive_title"] == "Env Shelf"
+
+    # 3. Auth enabled branches (unauthenticated status + login) include resolved title
+    store.update_settings({"archive_title": "Auth Room"})
+    pw_hash = hash_password("pass-1234", iterations=10_000)
+    auth_settings = Settings(
+        data_dir=data_dir,
+        db_path=data_dir / "vinyl.db",
+        static_dir=tmp_path / "nonexistent",
+        discogs_token=None,
+        discogs_username="demo_user",
+        discogs_env_file=None,
+        legacy_vinyl_dir=None,
+        enable_scheduler=False,
+        auth_username="admin",
+        auth_password_hash=pw_hash,
+    )
+    auth_app = create_app(settings=auth_settings, store=store, discogs_client=MockDiscogs())
+    with TestClient(auth_app) as auth_client:
+        assert auth_client.get("/api/auth/status").json()["archive_title"] == "Auth Room"
+        login_res = auth_client.post(
+            "/api/auth/login", json={"username": "admin", "password": "pass-1234"}
+        )
+        assert login_res.status_code == 200
+        assert login_res.json()["archive_title"] == "Auth Room"

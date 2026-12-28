@@ -8,6 +8,7 @@ import type { NavTab, SyncStatus } from "../types";
 interface LayoutProps {
   activeTab: NavTab;
   onNavigate: (tab: NavTab) => void;
+  archiveTitle?: string;
   inboxCount: number;
   wantlistAlertCount: number;
   syncStatus: SyncStatus | null;
@@ -38,6 +39,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
 export function Layout({
   activeTab,
   onNavigate,
+  archiveTitle = "Vinyl Archive",
   inboxCount,
   wantlistAlertCount,
   syncStatus,
@@ -110,9 +112,9 @@ export function Layout({
             <button
               type="button"
               onClick={() => onNavigate("collection")}
-              className="whitespace-nowrap font-serif text-[20px] font-medium tracking-[-0.012em] text-[#f2ece1] transition hover:text-[#d6a054] sm:text-[23px] md:text-[25px]"
+              className="min-w-0 max-w-[210px] truncate font-serif text-[20px] font-medium tracking-[-0.012em] text-[#f2ece1] transition hover:text-[#d6a054] sm:max-w-[300px] sm:text-[23px] md:max-w-[360px] md:text-[25px]"
             >
-              Vinyl Archive
+              {archiveTitle}
             </button>
             <div className="flex shrink-0 items-center gap-3 md:hidden">
               {readOnly && (

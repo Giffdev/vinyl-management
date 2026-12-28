@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
+from app.db import resolve_archive_title
 from app.models import (
     AppSettings,
     SettingsUpdate,
@@ -17,6 +18,14 @@ from app.models import (
 from app.services.importer import export_backup_json, export_purchases_csv
 
 router = APIRouter(tags=["sync"])
+
+
+def _build_app_settings(request: Request) -> AppSettings:
+    store = request.app.state.store
+    env_default = request.app.state.settings.showcase_title
+    data = store.get_settings()
+    data["archive_title"] = resolve_archive_title(store, env_default)
+    return AppSettings(**data)
 
 
 @router.get("/sync/status", response_model=SyncStatus)
@@ -33,7 +42,7 @@ async def sync_status(request: Request) -> SyncStatus:
         discogs_username=settings.discogs_username or sync_service.username,
         scheduler_active=sync_service.scheduler_active,
         timezone=settings.timezone_name,
-        settings=AppSettings(**store.get_settings()),
+        settings=_build_app_settings(request),
     )
 
 
@@ -60,14 +69,28 @@ async def list_sync_runs(
 
 @router.get("/settings", response_model=AppSettings)
 async def get_settings(request: Request) -> AppSettings:
-    return AppSettings(**request.app.state.store.get_settings())
+    return _build_app_settings(request)
 
 
 @router.patch("/settings", response_model=AppSettings)
 async def update_settings(payload: SettingsUpdate, request: Request) -> AppSettings:
+    store = request.app.state.store
+    env_default = request.app.state.settings.showcase_title
+    before_title = resolve_archive_title(store, env_default)
+    stored_raw = str(store.get_settings().get("archive_title") or "").strip()
     updates = payload.model_dump(exclude_unset=True)
-    updated = request.app.state.store.update_settings(updates)
-    return AppSettings(**updated)
+    if "archive_title" in updates:
+        cleaned = " ".join(str(updates["archive_title"] or "").split())[:80]
+        default_title = (env_default or "").strip() or "Vinyl Archive"
+        if cleaned == default_title and stored_raw == "":
+            updates["archive_title"] = ""
+        else:
+            updates["archive_title"] = cleaned
+    store.update_settings(updates)
+    after_title = resolve_archive_title(store, env_default)
+    if before_title != after_title:
+        request.app.state.showcase_exporter.schedule_export()
+    return _build_app_settings(request)
 
 
 @router.get("/export/json")

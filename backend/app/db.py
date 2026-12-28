@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 DEFAULT_SETTINGS: dict[str, Any] = {
+    "archive_title": "",
     "price_floor_usd": 2.0,
     "fx_rates": {
         "USD": 1.0,
@@ -776,6 +777,14 @@ def _dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def resolve_archive_title(store: VinylStore, env_default: str = "Vinyl Archive") -> str:
+    raw = str(store.get_settings().get("archive_title") or "").strip()
+    if raw:
+        return raw
+    fallback = (env_default or "").strip()
+    return fallback or "Vinyl Archive"
+
+
 class VinylStore:
     def __init__(self, db_path: Path | str) -> None:
         self.db_path = Path(db_path)
@@ -952,7 +961,9 @@ class VinylStore:
             for key, value in updates.items():
                 if key not in DEFAULT_SETTINGS:
                     continue
-                if key == "fx_rates" and isinstance(value, dict):
+                if key == "archive_title":
+                    value = " ".join(str(value or "").split())[:80]
+                elif key == "fx_rates" and isinstance(value, dict):
                     row = conn.execute(
                         "SELECT value_json FROM settings WHERE key = 'fx_rates'"
                     ).fetchone()

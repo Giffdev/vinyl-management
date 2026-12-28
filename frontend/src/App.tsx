@@ -154,6 +154,15 @@ export function App() {
   const [syncRuns, setSyncRuns] = useState<SyncRunRecord[]>([]);
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const archiveTitle =
+    (syncStatus?.settings.archive_title || authStatus?.archive_title || "Vinyl Archive").trim() ||
+    "Vinyl Archive";
+  const archiveTitleRef = useRef(archiveTitle);
+  archiveTitleRef.current = archiveTitle;
+
+  useEffect(() => {
+    document.title = archiveTitle;
+  }, [archiveTitle]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(initialRoute.releaseId);
@@ -565,6 +574,7 @@ export function App() {
             const wlItem = byRelease.get(al.release_id);
             const sent = sendBrowserRestockNotification(al, {
               icon: wlItem?.thumb || wlItem?.cover_image || null,
+              archiveTitle: archiveTitleRef.current,
               onClick: () => {
                 dismissRestockToast(al.id);
                 navigate("wantlist");
@@ -849,11 +859,12 @@ export function App() {
     [handleRefreshWantlistAll],
   );
 
-  const handleSettingsSaved = useCallback(
-    (next: SyncStatus["settings"]) =>
-      setSyncStatus((cur) => (cur ? { ...cur, settings: next } : cur)),
-    [],
-  );
+  const handleSettingsSaved = useCallback((next: SyncStatus["settings"]) => {
+    setSyncStatus((cur) => (cur ? { ...cur, settings: next } : cur));
+    if (next.archive_title) {
+      setAuthStatus((cur) => (cur ? { ...cur, archive_title: next.archive_title } : cur));
+    }
+  }, []);
 
   const collectionSummary = useMemo(() => {
     if (!stats && items.length === 0) return null;
@@ -874,6 +885,7 @@ export function App() {
     return (
       <LoginScreen
         passwordLoginEnabled={Boolean(authStatus?.password_login_enabled)}
+        archiveTitle={archiveTitle}
         onSuccess={(next) => {
           setLoading(true);
           setError(null);
@@ -967,6 +979,7 @@ export function App() {
     <Layout
       activeTab={activeTab}
       onNavigate={navigate}
+      archiveTitle={archiveTitle}
       inboxCount={inbox.length}
       wantlistAlertCount={wantlistStatus?.unacknowledged_alerts ?? 0}
       syncStatus={syncStatus}
@@ -999,6 +1012,7 @@ export function App() {
               stats={stats}
               inboxCount={inbox.length}
               loading={loading}
+              archiveTitle={archiveTitle}
               syncStatus={syncStatus}
               readOnly={Boolean(authStatus?.read_only)}
               onTriggerSync={handleTriggerSync}
@@ -1048,6 +1062,7 @@ export function App() {
               alerts={wantlistAlerts}
               monitorStatus={wantlistStatus}
               discogsConfigured={syncStatus?.discogs_configured ?? false}
+              archiveTitle={archiveTitle}
               focusReleaseId={wantlistFocusReleaseId}
               onConsumeFocusReleaseId={handleConsumeWantlistFocus}
               onTestRestockToast={handleTestRestockToast}

@@ -717,6 +717,7 @@ export interface SyncProgress {
 }
 
 export interface AppSettings {
+  archive_title?: string;
   price_floor_usd: number;
   fx_rates: Record<string, number>;
   daily_sync_hour: number;
@@ -752,6 +753,7 @@ export interface AuthStatusResponse {
   password_login_enabled: boolean;
   read_only: boolean;
   csrf_token: string | null;
+  archive_title?: string;
 }
 
 export type TriageConfidence = "high" | "medium" | "low";

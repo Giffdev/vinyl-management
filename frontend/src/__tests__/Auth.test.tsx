@@ -60,4 +60,15 @@ describe("LoginScreen", () => {
     render(<LoginScreen passwordLoginEnabled={false} onSuccess={vi.fn()} />);
     expect(screen.getByText(/password login is not enabled/i)).toBeInTheDocument();
   });
+
+  it("renders a custom archiveTitle in the heading", () => {
+    render(
+      <LoginScreen
+        passwordLoginEnabled={false}
+        archiveTitle="My Vinyl Room"
+        onSuccess={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "My Vinyl Room" })).toBeInTheDocument();
+  });
 });

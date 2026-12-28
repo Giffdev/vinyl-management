@@ -13,6 +13,7 @@ from app.auth import (
     is_secure_request,
     verify_password,
 )
+from app.db import resolve_archive_title
 from app.models import AuthStatusResponse, LoginRequest
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -21,12 +22,14 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 @router.get("/status", response_model=AuthStatusResponse)
 async def get_auth_status(request: Request) -> AuthStatusResponse:
     settings = request.app.state.settings
+    archive_title = resolve_archive_title(request.app.state.store, settings.showcase_title)
     if not settings.auth_enabled:
         return AuthStatusResponse(
             auth_enabled=False,
             authenticated=True,
             password_login_enabled=False,
             read_only=settings.read_only,
+            archive_title=archive_title,
         )
 
     authenticated, username, auth_method, csrf_token = authenticate_request(
@@ -40,6 +43,7 @@ async def get_auth_status(request: Request) -> AuthStatusResponse:
         password_login_enabled=settings.auth_password_configured,
         read_only=settings.read_only,
         csrf_token=csrf_token if auth_method == "session" else None,
+        archive_title=archive_title,
     )
 
 
@@ -105,6 +109,7 @@ async def login(payload: LoginRequest, request: Request, response: Response) -> 
         password_login_enabled=True,
         read_only=settings.read_only,
         csrf_token=csrf_token,
+        archive_title=resolve_archive_title(request.app.state.store, settings.showcase_title),
     )
 
 

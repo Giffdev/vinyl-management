@@ -392,6 +392,28 @@ export function SettingsPage({
             )}
           </div>
           <form onSubmit={handleSave} className="space-y-6">
+            <div className="max-w-md border-b border-ink/[0.1] pb-5">
+              <label
+                htmlFor="settings-archive-title"
+                className="block font-mono text-[10px] uppercase tracking-[0.06em] text-dim"
+              >
+                Archive Title
+              </label>
+              <input
+                id="settings-archive-title"
+                type="text"
+                maxLength={80}
+                placeholder="Vinyl Archive"
+                value={form.archive_title ?? ""}
+                onChange={(e) => setForm({ ...form, archive_title: e.target.value })}
+                className="mt-1.5 w-full rounded-[2px] border border-ink/[0.16] bg-canvas-deep px-3 py-2 text-sm text-ink placeholder:text-dim focus:border-accent focus:outline-none"
+              />
+              <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+                Shared across the dashboard header, browser tab, and exported static showcase. Leave
+                blank to reset to default.
+              </p>
+            </div>
+
             <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
               <label className="order-1 col-span-2 flex items-center gap-2.5 border-b border-ink/[0.1] pb-2 text-xs text-ink/90 sm:order-none sm:col-span-1">
                 <input

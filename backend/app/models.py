@@ -796,6 +796,7 @@ class SyncProgress(BaseModel):
 
 
 class AppSettings(BaseModel):
+    archive_title: str = "Vinyl Archive"
     price_floor_usd: float = 2.0
     fx_rates: dict[str, float]
     daily_sync_hour: int = Field(ge=0, le=23)
@@ -814,6 +815,7 @@ class AppSettings(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
+    archive_title: str | None = Field(default=None, max_length=80)
     price_floor_usd: float | None = Field(default=None, ge=0)
     fx_rates: dict[str, float] | None = None
     daily_sync_hour: int | None = Field(default=None, ge=0, le=23)
@@ -878,6 +880,7 @@ class AuthStatusResponse(BaseModel):
     password_login_enabled: bool = False
     read_only: bool = False
     csrf_token: str | None = None
+    archive_title: str = "Vinyl Archive"
 
 
 TriageConfidence = Literal["high", "medium", "low"]

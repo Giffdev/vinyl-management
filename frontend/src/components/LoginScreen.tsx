@@ -5,10 +5,15 @@ import type { AuthStatusResponse } from "../types";
 
 interface LoginScreenProps {
   passwordLoginEnabled: boolean;
+  archiveTitle?: string;
   onSuccess: (status: AuthStatusResponse) => void;
 }
 
-export function LoginScreen({ passwordLoginEnabled, onSuccess }: LoginScreenProps) {
+export function LoginScreen({
+  passwordLoginEnabled,
+  archiveTitle = "Vinyl Archive",
+  onSuccess,
+}: LoginScreenProps) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -41,7 +46,7 @@ export function LoginScreen({ passwordLoginEnabled, onSuccess }: LoginScreenProp
           </div>
           <div>
             <h1 className="font-serif text-xl font-medium tracking-tight text-ink">
-              Vinyl Archive
+              {archiveTitle}
             </h1>
             <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-dim">
               Authentication required
