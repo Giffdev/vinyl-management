@@ -188,6 +188,25 @@ def test_password_login_csrf_logout_and_rate_limit(tmp_path: Path) -> None:
     assert limited.status_code == 429
 
 
+def test_password_login_username_is_case_insensitive(tmp_path: Path) -> None:
+    pw_hash = hash_password("correct-horse-battery-staple", iterations=10_000)
+    client = _build_client(tmp_path, auth_username="Collector", auth_password_hash=pw_hash)
+
+    for typed in ("collector", " COLLECTOR "):
+        resp = client.post(
+            "/api/auth/login",
+            json={"username": typed, "password": "correct-horse-battery-staple"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["username"] == "Collector"
+
+    wrong = client.post(
+        "/api/auth/login",
+        json={"username": "collectors", "password": "correct-horse-battery-staple"},
+    )
+    assert wrong.status_code == 401
+
+
 def test_bearer_token_and_trusted_header_auth(tmp_path: Path) -> None:
     client = _build_client(
         tmp_path,

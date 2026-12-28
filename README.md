@@ -170,7 +170,7 @@ All secrets and paths are supplied at runtime via environment variables or optio
 | `SHOWCASE_PUBLIC_URL` | Optional canonical public `https://` URL for static showcase share cards | — |
 | `SHOWCASE_DIST_DIR` | Built static showcase template directory inside the container | `/app/showcase-dist` |
 | `VINYL_AUTH_ENV_FILE` | Optional `.env` file supplying `VINYL_AUTH_*` values | — |
-| `VINYL_AUTH_USERNAME` | Username for optional session login | `admin` |
+| `VINYL_AUTH_USERNAME` | Username for optional session login (matched case-insensitively) | `admin` |
 | `VINYL_AUTH_PASSWORD_HASH` | PBKDF2 password hash (`pbkdf2_sha256$600000$<salt>$<digest>`) | — |
 | `VINYL_AUTH_PASSWORD` | Plaintext password fallback (prefer `VINYL_AUTH_PASSWORD_HASH`) | — |
 | `VINYL_AUTH_TOKEN` | Optional Bearer API token for scripts/automation | — |
