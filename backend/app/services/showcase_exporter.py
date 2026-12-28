@@ -18,6 +18,13 @@ from app.services.cover_service import (
     effective_cover_url,
     ensure_cover_thumbnail,
 )
+from app.services.media import (
+    is_non_vinyl_release,
+    is_vinyl_format,
+    other_medium,
+    release_other_medium,
+    shelf_releases,
+)
 from app.services.palette import (
     TRUE_PALETTES_CACHE_NAME,
     extract_true_cover_colors,
@@ -31,56 +38,6 @@ from app.services.preview_service import (
 from app.services.valuation import extract_clean_artists, extract_format_tags
 
 logger = logging.getLogger(__name__)
-
-
-# Discogs format name -> (medium, what one item is called). Mirrors frontend/src/lib/media.ts.
-_OTHER_MEDIA_BY_FORMAT_NAME: dict[str, tuple[str, str]] = {
-    "cd": ("CD", "CD"),
-    "cdr": ("CD", "CD"),
-    "cdv": ("CD", "CD"),
-    "hybrid": ("CD", "CD"),
-    "sacd": ("SACD", "SACD"),
-    "dvd": ("DVD", "DVD"),
-    "dvdr": ("DVD", "DVD"),
-    "hd dvd": ("DVD", "DVD"),
-    "blu-ray": ("Blu-ray", "Blu-ray"),
-    "blu-ray-r": ("Blu-ray", "Blu-ray"),
-    "minidisc": ("MiniDisc", "MiniDisc"),
-    "cassette": ("Cassette", "Cassette"),
-    "microcassette": ("Cassette", "Cassette"),
-    "vhs": ("VHS", "VHS"),
-    "file": ("Digital", "File"),
-}
-_VINYL_FORMAT_NAMES = frozenset({"lathe cut", "flexi-disc"})
-
-
-def _is_vinyl_format(fmt: dict[str, Any]) -> bool:
-    name = str(fmt.get("name") or "").strip().lower()
-    descs = [str(d).lower() for d in (fmt.get("descriptions") or [])]
-    return (
-        "vinyl" in name
-        or name in _VINYL_FORMAT_NAMES
-        or "lp" in descs
-        or '12"' in descs
-        or '7"' in descs
-        or '10"' in descs
-    )
-
-
-def _other_medium(fmt: dict[str, Any]) -> tuple[str, str] | None:
-    return _OTHER_MEDIA_BY_FORMAT_NAME.get(str(fmt.get("name") or "").strip().lower())
-
-
-def _release_other_medium(formats: list[dict[str, Any]]) -> tuple[str, str] | None:
-    """The medium of a release with no vinyl (e.g. ("CD", "CD")), or None."""
-    if any(_is_vinyl_format(fmt) for fmt in formats):
-        return None
-    return next((m for m in map(_other_medium, formats) if m), None)
-
-
-def _is_non_vinyl_release(formats: list[dict[str, Any]]) -> bool:
-    """True for releases like a CD-only album: no vinyl and a recognized other medium."""
-    return _release_other_medium(formats) is not None
 
 
 def _format_qty(fmt: dict[str, Any]) -> int:
@@ -100,11 +57,11 @@ def _count_release_discs(
         override_count = len(pressing_override["discs"])
         if override_count > 0:
             return min(override_count, 8)
-    medium = _release_other_medium(formats)
+    medium = release_other_medium(formats)
     counted = (
-        [fmt for fmt in formats if _other_medium(fmt) == medium]
+        [fmt for fmt in formats if other_medium(fmt) == medium]
         if medium
-        else [fmt for fmt in formats if _is_vinyl_format(fmt)]
+        else [fmt for fmt in formats if is_vinyl_format(fmt)]
     )
     return max(1, sum(_format_qty(fmt) for fmt in counted))
 
@@ -330,7 +287,7 @@ def _resolve_stub_image_url(cover_url: str | None, public_url: str | None) -> st
 def _format_stub_pkg_summary(formats: list[dict[str, Any]], disc_count: int) -> str:
     tags = extract_format_tags(formats)
     is_box = "Box Set" in tags
-    medium = _release_other_medium(formats)
+    medium = release_other_medium(formats)
     if medium is None:
         base = f"{disc_count}×LP" if disc_count > 1 else "LP"
     else:
@@ -476,7 +433,10 @@ def build_showcase_payload(
     github_url: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Path]]:
     """Build a strict allowlist public showcase JSON payload and cover file mapping."""
-    releases = store.list_releases()
+    releases = shelf_releases(
+        store.list_releases(),
+        show_non_vinyl=bool(store.get_settings().get("show_non_vinyl")),
+    )
     purchases = store.list_purchases()
     cover_overrides = store.list_cover_overrides()
     pressing_overrides = store.list_pressing_overrides()
@@ -516,7 +476,7 @@ def build_showcase_payload(
         pressing_override = _sanitize_pressing_override(rid, pressing_overrides.get(rid))
         edition = _sanitize_edition(editions_map.get(rid))
         disc_count = _count_release_discs(formats, pressing_override)
-        if _is_non_vinyl_release(formats):
+        if is_non_vinyl_release(formats):
             non_vinyl_ids.add(rid)
 
         series_row = series_map.get(rid)

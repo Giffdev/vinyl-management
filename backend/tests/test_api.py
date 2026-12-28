@@ -295,6 +295,38 @@ def test_full_api_lifecycle(tmp_path: Path):
     assert client.get("/api/collection").json()["total"] == 0
 
 
+def test_non_vinyl_releases_are_opt_in_and_never_in_pressing_breakdown(tmp_path: Path):
+    client, _ = _build_client(tmp_path)
+    store = client.app.state.store
+    store.upsert_release(
+        {
+            "instance_id": 1002,
+            "release_id": 5002,
+            "folder_id": 1,
+            "date_added": "2026-10-02T00:00:00Z",
+            "title": "Nier Automata OST (CD)",
+            "artists": ["Keiichi Okabe"],
+            "formats": [{"name": "CD", "qty": "3", "descriptions": ["Album"]}],
+        }
+    )
+
+    assert client.get("/api/settings").json()["show_non_vinyl"] is False
+    col = client.get("/api/collection").json()
+    assert [it["release_id"] for it in col["items"]] == [5001]
+    assert client.get("/api/stats").json()["total_records"] == 1
+
+    r = client.patch("/api/settings", json={"show_non_vinyl": True})
+    assert r.status_code == 200
+    assert r.json()["show_non_vinyl"] is True
+    col = client.get("/api/collection").json()
+    assert sorted(it["release_id"] for it in col["items"]) == [5001, 5002]
+    stats = client.get("/api/stats").json()
+    assert stats["total_records"] == 2
+    breakdown = stats["pressing_breakdown"]
+    assert breakdown["total_discs"] == 2
+    assert [(b["label"], b["count"]) for b in breakdown["by_disc_config"]] == [("2×LP", 1)]
+
+
 def test_archive_title_fallback_persistence_and_showcase_export(tmp_path: Path, monkeypatch):
     from app.auth import hash_password
 

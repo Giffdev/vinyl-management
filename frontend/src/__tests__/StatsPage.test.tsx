@@ -550,4 +550,25 @@ describe("StatsPage Portfolio & Collector DNA sub-tabs", () => {
     expect(screen.getByText("Genres")).toBeInTheDocument();
     expect(paletteSpy).not.toHaveBeenCalled();
   });
+
+  it("keeps CDs and other non-vinyl releases out of the Pressing Crate", () => {
+    vi.spyOn(api, "getCoverPalettes").mockResolvedValue({ palettes: {} });
+    const cd = {
+      ...makeRelease(2, "Compact Edition", "Silver"),
+      formats: [{ name: "CD", qty: "2", text: "", descriptions: ["Album"] }],
+    };
+
+    render(
+      <StatsPage
+        items={[makeRelease(1, "Crimson Tide", "Red Splatter"), cd]}
+        stats={BASE_STATS}
+        activeSubTab="dna"
+        loading={false}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: /All Discs\s*1/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /All Colored\s*1/i })).toBeInTheDocument();
+  });
 });

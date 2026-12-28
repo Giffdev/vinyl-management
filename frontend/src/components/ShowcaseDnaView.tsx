@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { isNonVinylRelease } from "../lib/media";
 import { computePressingBreakdown } from "../lib/pressingBreakdown";
 import type { ShowcaseRelease } from "../showcaseTypes";
 import type { CoverPaletteMap } from "../types";
@@ -23,17 +24,26 @@ export function ShowcaseDnaView({
   onOpenRelease,
   formatCoverSrc,
 }: ShowcaseDnaViewProps) {
+  const pressingItems = useMemo(
+    () => items.filter((item) => !isNonVinylRelease(item.formats)),
+    [items],
+  );
+  const pressingRecords = totalRecords - (items.length - pressingItems.length);
+
   const palettes = useMemo<CoverPaletteMap>(() => {
     const map: CoverPaletteMap = {};
-    for (const item of items) {
+    for (const item of pressingItems) {
       if (item.cover_palette) {
         map[String(item.release_id)] = item.cover_palette;
       }
     }
     return map;
-  }, [items]);
+  }, [pressingItems]);
 
-  const pressingBreakdown = useMemo(() => computePressingBreakdown(items), [items]);
+  const pressingBreakdown = useMemo(
+    () => computePressingBreakdown(pressingItems),
+    [pressingItems],
+  );
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -47,18 +57,18 @@ export function ShowcaseDnaView({
           </p>
         </div>
         <span className="shrink-0 font-mono text-[10.5px] tracking-[0.05em] text-[#a39686] tabular-nums">
-          {totalRecords} Records · {totalDiscs} LPs
+          {pressingRecords} Records · {totalDiscs} LPs
         </span>
       </div>
 
-      {items.length === 0 ? (
+      {pressingItems.length === 0 ? (
         <div className="py-20 text-center font-serif text-base italic text-[#a39686]">
           No releases in this archive yet.
         </div>
       ) : (
         <>
           <ColorSpectrumLab
-            items={items}
+            items={pressingItems}
             palettes={palettes}
             paletteStatus="ready"
             onOpenRelease={onOpenRelease}
@@ -66,7 +76,7 @@ export function ShowcaseDnaView({
           />
 
           <PhysicsPressingCrate
-            items={items}
+            items={pressingItems}
             onOpenRelease={onOpenRelease}
             paused={overlayOpen}
             formatCoverSrc={formatCoverSrc}

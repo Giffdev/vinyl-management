@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.models import ValueSource
+from app.services.media import is_non_vinyl_release
 
 _DISCOGS_ARTIST_NUM_RE = re.compile(r"\s*\(\d+\)\s*$")
 
@@ -460,7 +461,11 @@ def compute_pressing_breakdown(
     spend_by_rid: dict[int, float] | None = None,
     value_by_rid: dict[int, float] | None = None,
 ) -> dict[str, Any]:
-    """Compute mutually exclusive finish & disc-config counts plus overlapping edition traits."""
+    """Compute mutually exclusive finish & disc-config counts plus overlapping edition traits.
+
+    Only vinyl pressings count; CDs, cassettes and other media are left out.
+    """
+    releases = [rel for rel in releases if not is_non_vinyl_release(rel.get("formats"))]
     p_overrides = pressing_overrides or {}
     editions = release_editions or {}
     spends = spend_by_rid or {}
