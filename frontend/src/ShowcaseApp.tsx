@@ -187,27 +187,32 @@ export function ShowcaseApp() {
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setError(null);
-    fetch("./data/collection.json", { cache: "no-cache" })
-      .then(async (res) => {
+    let timer: number | undefined;
+    // A static showcase has no sync API. Revalidate only an empty or provisional
+    // export, with a bound for genuinely empty collections and interrupted imports.
+    const deadline = Date.now() + 15 * 60_000;
+    const load = async () => {
+      try {
+        const res = await fetch("./data/collection.json", { cache: "no-cache" });
         if (!res.ok) throw new Error(`Could not load collection (${res.status})`);
-        return (await res.json()) as ShowcaseCollectionData;
-      })
-      .then((payload) => {
+        const payload: ShowcaseCollectionData = await res.json();
         if (cancelled) return;
-        setData(payload);
+        setData((prev) => (prev && prev.generated_at === payload.generated_at ? prev : payload));
         if (payload.title) document.title = payload.title;
-      })
-      .catch((err) => {
+        if (Date.now() < deadline && (!payload.items.length || payload.pending_details)) {
+          timer = window.setTimeout(load, payload.items.length ? 30_000 : 5_000);
+        }
+      } catch (err) {
         if (cancelled) return;
         setError(err instanceof Error ? err.message : "Failed to load collection");
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setLoading(false);
-      });
+      }
+    };
+    void load();
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, []);
 
@@ -1456,9 +1461,13 @@ export function ShowcaseApp() {
                 </div>
               ) : filtered.length === 0 ? (
                 <div className="py-20 text-center">
-                  <p className="font-serif text-lg text-[#f2ece1]">No matching pressings</p>
+                  <p className="font-serif text-lg text-[#f2ece1]">
+                    {items.length ? "No matching pressings" : "No records yet"}
+                  </p>
                   <p className="mt-1 text-xs text-[#796d5e]">
-                    Try clearing your search or active filter selection.
+                    {items.length
+                      ? "Try clearing your search or active filter selection."
+                      : "Records will appear here after the first collection overview is imported."}
                   </p>
                   {hasActiveFilters && (
                     <button

@@ -161,6 +161,13 @@ class SyncService:
         self.store.set_raw_setting("discovered_discogs_username", discovered)
         return discovered
 
+    def _notify_collection_changed(self) -> None:
+        if self.on_collection_changed is not None:
+            try:
+                self.on_collection_changed()
+            except Exception:
+                logger.exception("on_collection_changed callback failed")
+
     async def _run_light_phase(self) -> tuple[int, int, int, int, dict[str, float | None] | None]:
         """Returns (items_synced, deep_fetched, wantlist_synced, new_releases, discogs_value)."""
         now = utc_now_iso()
@@ -184,74 +191,64 @@ class SyncService:
         deep_fetched = 0
         new_releases = 0
 
-        for idx, item in enumerate(overview, 1):
+        for item in overview:
             basic = item["basic_information"]
             instance_id = int(item["instance_id"])
             release_id = int(basic["id"])
             notes = item.get("notes") or []
             media_c, sleeve_c, notes_t = parse_notes_fields(notes)
-            existing = existing_by_instance.get(instance_id)
-
-            has_details = bool(
-                existing and (existing.get("details_fetched_at") or existing.get("tracklist"))
+            existing = existing_by_instance.get(instance_id, {})
+            if not existing:
+                new_releases += 1
+            records_to_save.append(
+                {
+                    **existing,
+                    "instance_id": instance_id,
+                    "release_id": release_id,
+                    "folder_id": int(item.get("folder_id") or 1),
+                    "date_added": item.get("date_added"),
+                    "rating": int(item.get("rating") or 0),
+                    "title": basic["title"],
+                    "artists": [a["name"] for a in basic.get("artists", [])],
+                    "year": basic.get("year") or existing.get("year"),
+                    "genres": basic.get("genres", []),
+                    "styles": basic.get("styles", []),
+                    "labels": [
+                        {"name": lbl["name"], "catno": lbl.get("catno")}
+                        for lbl in basic.get("labels", [])
+                    ],
+                    "formats": basic.get("formats", []),
+                    "cover_image": basic.get("cover_image") or existing.get("cover_image"),
+                    "thumb": basic.get("thumb") or existing.get("thumb"),
+                    "master_id": basic.get("master_id") or existing.get("master_id"),
+                    "notes": notes,
+                    "media_condition": media_c,
+                    "sleeve_condition": sleeve_c,
+                    "notes_text": notes_t,
+                    "synced_at": now,
+                }
             )
+
+        # Only seed an empty shelf. Leave details_fetched_at unset so interrupted
+        # first imports resume enrichment on the next sync.
+        if records_to_save and not existing_by_instance:
+            self.store.upsert_releases_bulk(records_to_save)
+            self._notify_collection_changed()
+
+        for idx, rec in enumerate(records_to_save, 1):
             self.progress["current"] = idx
-            if existing and has_details:
-                rec = dict(existing)
-                rec["release_id"] = release_id
-                rec["folder_id"] = int(item.get("folder_id") or 1)
-                rec["date_added"] = item.get("date_added")
-                rec["rating"] = int(item.get("rating") or 0)
-                rec["title"] = basic["title"]
-                rec["artists"] = [a["name"] for a in basic.get("artists", [])]
-                rec["year"] = basic.get("year") or rec.get("year")
-                rec["genres"] = basic.get("genres", [])
-                rec["styles"] = basic.get("styles", [])
-                rec["labels"] = [
-                    {"name": lbl["name"], "catno": lbl.get("catno")}
-                    for lbl in basic.get("labels", [])
-                ]
-                rec["formats"] = basic.get("formats", [])
-                rec["cover_image"] = basic.get("cover_image") or rec.get("cover_image")
-                rec["thumb"] = basic.get("thumb") or rec.get("thumb")
-                rec["master_id"] = basic.get("master_id") or rec.get("master_id")
-                rec["notes"] = notes
-                rec["media_condition"] = media_c
-                rec["sleeve_condition"] = sleeve_c
-                rec["notes_text"] = notes_t
-                rec["synced_at"] = now
-                records_to_save.append(rec)
-            else:
-                self.progress["message"] = f"Fetching release details: {basic['title'][:40]}"
-                if existing is None:
-                    new_releases += 1
+            if not (rec.get("details_fetched_at") or rec.get("tracklist")):
+                self.progress["message"] = f"Fetching release details: {rec['title'][:40]}"
                 try:
-                    details = await self.client.get_release(release_id)
+                    details = await self.client.get_release(rec["release_id"])
                 except DiscogsError:
+                    existing = existing_by_instance.get(rec["instance_id"])
                     if existing is not None:
-                        records_to_save.append(existing)
+                        records_to_save[idx - 1] = existing
                         continue
                     raise
-                records_to_save.append(
+                rec.update(
                     {
-                        "instance_id": instance_id,
-                        "release_id": release_id,
-                        "folder_id": int(item.get("folder_id") or 1),
-                        "date_added": item.get("date_added"),
-                        "rating": int(item.get("rating") or 0),
-                        "title": basic["title"],
-                        "artists": [a["name"] for a in basic.get("artists", [])],
-                        "year": basic.get("year") or None,
-                        "genres": basic.get("genres", []),
-                        "styles": basic.get("styles", []),
-                        "labels": [
-                            {"name": lbl["name"], "catno": lbl.get("catno")}
-                            for lbl in basic.get("labels", [])
-                        ],
-                        "formats": basic.get("formats", []),
-                        "cover_image": basic.get("cover_image") or None,
-                        "thumb": basic.get("thumb") or None,
-                        "master_id": basic.get("master_id") or None,
                         "tracklist": [
                             {
                                 "position": t.get("position", ""),
@@ -274,21 +271,17 @@ class SyncService:
                             {"title": v.get("title", ""), "url": v.get("uri", "")}
                             for v in details.get("videos", [])
                         ],
-                        "notes": notes,
-                        "media_condition": media_c,
-                        "sleeve_condition": sleeve_c,
-                        "notes_text": notes_t,
                         "lowest_price": details.get("lowest_price"),
                         "num_for_sale": details.get("num_for_sale"),
                         "price_updated_at": now,
                         "details_fetched_at": now,
-                        "synced_at": now,
                     }
                 )
                 deep_fetched += 1
 
         # Save releases atomically; purchases table is NEVER touched
         self.store.upsert_releases_bulk(records_to_save, delete_missing=True)
+        self._notify_collection_changed()
 
         # Wantlist
         self.progress["phase"] = "wantlist"
@@ -410,11 +403,6 @@ class SyncService:
                     new_releases=new_releases,
                     error_message=error_msg,
                 )
-                if self.on_collection_changed is not None and job_type in ("light", "full"):
-                    try:
-                        self.on_collection_changed()
-                    except Exception:
-                        logger.exception("on_collection_changed callback failed")
                 self._set_progress(running=False, message="Sync complete")
                 return run
             except Exception as exc:

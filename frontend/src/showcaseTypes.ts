@@ -59,6 +59,7 @@ export interface ShowcaseCollectionData {
   github_url?: string | null;
   generated_at: string;
   total_records: number;
+  pending_details?: boolean;
   total_discs: number;
   items: ShowcaseRelease[];
   facets: ShowcaseFacets;
