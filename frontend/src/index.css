@@ -1204,28 +1204,41 @@ body.is-vinyl-dragging * {
 }
 
 .sleeve-stage.pkg-1lp .vinyl-disc {
+  --disc-size: 256px;
   top: 8px;
   left: 16px;
-  width: 256px;
-  height: 256px;
+  width: var(--disc-size);
+  height: var(--disc-size);
 }
 .sleeve-stage.pkg-2lp .vinyl-disc {
+  --disc-size: 240px;
   top: 9px;
   left: 16px;
-  width: 240px;
-  height: 240px;
+  width: var(--disc-size);
+  height: var(--disc-size);
 }
 .sleeve-stage.pkg-3lp .vinyl-disc {
+  --disc-size: 228px;
   top: 9px;
   left: 16px;
-  width: 228px;
-  height: 228px;
+  width: var(--disc-size);
+  height: var(--disc-size);
 }
 .sleeve-stage.pkg-boxset .vinyl-disc {
+  --disc-size: 214px;
   top: 10px;
   left: 30px;
-  width: 214px;
-  height: 214px;
+  width: var(--disc-size);
+  height: var(--disc-size);
+}
+/* CDs/DVDs packed with the vinyl are drawn smaller than the LP. The right edge stays where a
+   full-size disc's would be, so they still peek past the LP in the fan. */
+.sleeve-stage .vinyl-disc[data-packed] {
+  --packed-scale: 0.7;
+  width: calc(var(--disc-size) * var(--packed-scale));
+  height: calc(var(--disc-size) * var(--packed-scale));
+  margin-top: calc(var(--disc-size) * (1 - var(--packed-scale)) / 2);
+  margin-left: calc(var(--disc-size) * (1 - var(--packed-scale)));
 }
 
 .flip-clone {

@@ -2283,6 +2283,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                 data-disc-idx={i}
                 data-disc-layer={layer}
                 data-disc-spinning={spinningState}
+                data-packed={disc.medium}
                 data-testid={i === 0 ? "release-hero-vinyl-peek" : undefined}
                 className="vinyl-disc"
                 style={{ zIndex: 14 - i }}
