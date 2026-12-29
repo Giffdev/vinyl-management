@@ -38,7 +38,7 @@ import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
 import { PlexListenLink } from "../components/PlexListenLink";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
-import { TracklistView } from "../components/TracklistView";
+import { TracklistLoading, TracklistView } from "../components/TracklistView";
 import { mediaTypeLabel } from "../lib/mediaType";
 import { pickRandomReleaseId, rememberRandomPick } from "../lib/randomSpin";
 import {
@@ -3191,7 +3191,11 @@ export function ReleaseDetailPage({
                   )}
                 </div>
 
-                {!activeDetail && loading && <div className="min-h-[240px]" aria-busy="true" />}
+                {!activeDetail && loading && (
+                  <div className="mt-5 min-h-[240px]">
+                    <TracklistLoading titles={heroItem?.track_titles ?? []} />
+                  </div>
+                )}
 
                 {/* OVERVIEW PANE */}
                 {activeDetail && activeTab === "overview" && (

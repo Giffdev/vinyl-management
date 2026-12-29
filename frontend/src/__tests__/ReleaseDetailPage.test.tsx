@@ -665,12 +665,16 @@ describe("ReleaseDetailPage", () => {
     expect(screen.getByText("Choro Club")).toBeInTheDocument();
     expect(screen.getByText(/\$45\.00/)).toBeInTheDocument();
     expect(screen.queryByText("Loading release...")).not.toBeInTheDocument();
-    expect(screen.queryByText("Undine")).not.toBeInTheDocument();
+    // The summary's titles stand in for the tracklist, marked as loading, until the detail arrives
+    const loadingList = screen.getByTestId("tracklist-loading");
+    expect(within(loadingList).getByText("Undine")).toBeInTheDocument();
+    expect(within(loadingList).getByRole("status")).toHaveTextContent("Loading track details…");
     expect(screen.getByRole("button", { name: /Change Cover/i })).toBeDisabled();
 
     resolveDetail(new Response(JSON.stringify(DETAIL), { status: 200 }));
 
-    expect(await screen.findByText("Undine")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId("tracklist-loading")).not.toBeInTheDocument());
+    expect(screen.getByText("Undine")).toBeInTheDocument();
     await waitFor(() => {
       const heroBg = screen.getByTestId("release-hero-gradient");
       expect(heroBg.style.backgroundImage).toContain("#1e4b6b");
