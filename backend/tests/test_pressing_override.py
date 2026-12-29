@@ -97,6 +97,30 @@ def test_release_photos_and_per_side_showcase_art(tmp_path: Path):
     assert payload["items"][0]["pressing_override"]["discs"][0]["back_image"] is None
 
 
+def test_back_cover_choice_reaches_release_detail_and_showcase(tmp_path: Path):
+    client, store = _build_client(tmp_path)
+    back = "https://i.discogs.com/cover/back.jpg"
+    path = "/api/covers/9001/back"
+
+    assert client.get("/api/collection/9001").json()["back_cover_image"] is None
+    assert client.put(path, json={"image_url": back}).json() == {
+        "release_id": 9001,
+        "back_cover_image": back,
+    }
+    assert client.get("/api/collection/9001").json()["back_cover_image"] == back
+    payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
+    assert payload["items"][0]["back_cover_image"] == back
+
+    bad = "https://i.discogs.com/cover/back.jpg?token=private"
+    assert client.put(path, json={"image_url": bad}).status_code == 422
+    assert client.put("/api/covers/999/back", json={"image_url": back}).status_code == 404
+
+    assert client.put(path, json={"image_url": None}).json()["back_cover_image"] is None
+    assert client.get("/api/collection/9001").json()["back_cover_image"] is None
+    payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
+    assert payload["items"][0]["back_cover_image"] is None
+
+
 def test_glow_override_round_trip(tmp_path: Path):
     client, _ = _build_client(tmp_path)
     disc = {"finish": "glow", "base": "#c96288", "secondary": "#f0aac2"}

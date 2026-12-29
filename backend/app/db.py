@@ -289,6 +289,12 @@ CREATE TABLE IF NOT EXISTS pressing_overrides (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS back_covers (
+    release_id INTEGER PRIMARY KEY,
+    image_url TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS release_editions (
     release_id INTEGER PRIMARY KEY,
     edition_number TEXT,
@@ -2618,6 +2624,35 @@ class VinylStore:
                 "DELETE FROM pressing_overrides WHERE release_id = ?", (release_id,)
             )
         return cur.rowcount > 0
+
+    # ── Back Covers Chosen From Discogs Photos ───────────────────────────────
+    def list_back_covers(self) -> dict[int, str]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT release_id, image_url FROM back_covers").fetchall()
+        return {int(r["release_id"]): str(r["image_url"]) for r in rows}
+
+    def get_back_cover(self, release_id: int) -> str | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT image_url FROM back_covers WHERE release_id = ?", (release_id,)
+            ).fetchone()
+        return str(row["image_url"]) if row else None
+
+    def set_back_cover(self, release_id: int, image_url: str | None) -> None:
+        """Remembers the photo of the release's back cover; None forgets it."""
+        with self.connect() as conn:
+            if image_url is None:
+                conn.execute("DELETE FROM back_covers WHERE release_id = ?", (release_id,))
+                return
+            conn.execute(
+                """
+                INSERT INTO back_covers (release_id, image_url, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(release_id) DO UPDATE SET
+                    image_url = excluded.image_url,
+                    updated_at = excluded.updated_at
+                """,
+                (release_id, image_url, utc_now_iso()),
+            )
 
     # ── Numbered Release Editions ────────────────────────────────────────────
     @staticmethod

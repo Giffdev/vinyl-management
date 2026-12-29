@@ -37,6 +37,8 @@ export interface ShowcaseRelease {
   labels: LabelInfo[];
   formats: FormatInfo[];
   cover_image: string | null;
+  /** The Discogs photo of the back cover the owner picked, shown when the cover is flipped. */
+  back_cover_image?: string | null;
   thumb: string | null;
   cover_thumb_512?: string | null;
   cover_thumb_160?: string | null;

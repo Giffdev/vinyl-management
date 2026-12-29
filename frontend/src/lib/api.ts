@@ -222,6 +222,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ hidden }),
     }),
+  setBackCover: (releaseId: number, imageUrl: string | null) =>
+    request<{ release_id: number; back_cover_image: string | null }>(
+      `/api/covers/${releaseId}/back`,
+      { method: "PUT", body: JSON.stringify({ image_url: imageUrl }) },
+    ),
   getCoverCandidates: (releaseId: number, query?: string) =>
     request<CoverCandidatesResponse>(
       `/api/covers/${releaseId}/candidates${query ? `?q=${encodeURIComponent(query)}` : ""}`,

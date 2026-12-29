@@ -2662,6 +2662,7 @@ export function ReleaseDetailPage({
                 releaseId={releaseId}
                 title={heroItem.title}
                 coverSrc={heroItem.cover_image || heroItem.thumb}
+                backCoverSrc={activeDetail?.back_cover_image ?? null}
                 pressing={stagePressing}
                 activeDiscIdx={activeDiscIdx}
                 activeDiscFace={discFace}
@@ -4509,6 +4510,14 @@ export function ReleaseDetailPage({
           showToast("Cover updated");
         }}
         onClose={() => setCoverPickerOpen(false)}
+        backCoverImage={activeDetail?.back_cover_image ?? null}
+        onBackCoverChange={(url) => {
+          const changedId = activeDetail?.release_id;
+          setDetail((cur) =>
+            cur && cur.release_id === changedId ? { ...cur, back_cover_image: url } : cur,
+          );
+          showToast(url ? "Back cover saved" : "Back cover removed");
+        }}
       />
 
       <ConfirmDialog
