@@ -211,6 +211,61 @@ describe("TrackPreview", () => {
     expect(screen.getByText("0:00 / 0:30")).toBeInTheDocument();
   });
 
+  it("shows a full Plex track's listed length from the first click, not a preview's 0:30", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    const user = userEvent.setup();
+    const plexTracks: TrackItem[] = [
+      {
+        position: "A1",
+        title: "Harbor Lights",
+        duration: "4:05",
+        type: "track",
+        preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/h1.m4a",
+        plex_stream_url: "/api/plex/tracks/900001/0/stream",
+      },
+      {
+        position: "A2",
+        title: "Unlisted Length",
+        duration: "",
+        type: "track",
+        plex_stream_url: "/api/plex/tracks/900001/1/stream",
+      },
+    ];
+    render(<Harness releaseKey={98} tracks={plexTracks} />);
+
+    await user.click(screen.getByRole("button", { name: "Play Harbor Lights" }));
+    expect(screen.getByText("0:00 / 4:05")).toBeInTheDocument();
+    const audio = FakeAudio.instances[FakeAudio.instances.length - 1];
+    act(() => {
+      audio.duration = 244.6;
+      audio.emit("loadedmetadata");
+    });
+    expect(screen.getByText("0:00 / 4:04")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Play Unlisted Length" }));
+    expect(screen.queryByText("0:00 / 0:30")).toBeNull();
+    expect(screen.getByText("0:00")).toBeInTheDocument();
+
+    const queue = buildAlbumPreviewQueue({
+      releaseId: 900001,
+      releaseTitle: "Demo Album",
+      sides: [],
+      tracklist: plexTracks,
+      discs: [
+        {
+          label: "Black",
+          finish: "solid",
+          base: "#111111",
+          secondary: "#222222",
+          labelColor: "#d4b47c",
+        },
+      ],
+      coverSrc: null,
+      accentColor: "#d6a054",
+    });
+    expect(queue.map((q) => q.duration)).toEqual([245, undefined]);
+  });
+
   it("fades in on start, crossfades on switch, fades out on pause/release change, and tapers tail", async () => {
     vi.stubGlobal("Audio", FakeAudio);
     const raf = new FakeRafController();

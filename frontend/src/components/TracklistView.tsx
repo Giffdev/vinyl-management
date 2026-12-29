@@ -2,7 +2,8 @@ import { Loader2, Pause, Play } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { DiscSideGroup } from "../lib/vinylPressing";
 import {
-  formatPreviewTime,
+  formatPreviewTimer,
+  plexTrackDuration,
   trackAudioUrl,
   type TrackPreviewState,
   usePreviewPlaybackTime,
@@ -92,7 +93,7 @@ export function makeTrackPreviewKey(
 
 function ActiveTrackTimer({ preview }: { preview: TrackPreviewState }) {
   const { currentTime, duration } = usePreviewPlaybackTime(preview);
-  return <>{`${formatPreviewTime(currentTime)} / ${formatPreviewTime(duration)}`}</>;
+  return <>{formatPreviewTimer(currentTime, duration)}</>;
 }
 
 function ActiveTrackProgressBar({ preview }: { preview: TrackPreviewState }) {
@@ -236,7 +237,7 @@ export function TracklistView({
                 suppressTrackHoverUntilPointerMove(e.clientX, e.clientY);
                 const startingPlayback = !isPlaying;
                 setUnavailableTipKey(null);
-                preview.toggleTrack(key, audioUrl, t.title);
+                preview.toggleTrack(key, audioUrl, t.title, plexTrackDuration(t));
                 if (startingPlayback) {
                   onTrackPlay?.(t, key);
                 }

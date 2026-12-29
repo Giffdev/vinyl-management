@@ -2000,6 +2000,63 @@ describe("ReleaseDetailPage", () => {
     expect(appLink).not.toHaveAttribute("target");
   });
 
+  it("keeps the listen links when one disc of a double LP is pulled out", async () => {
+    const doubleLpOnPlex: ReleaseDetail = {
+      ...DETAIL,
+      release_id: 778,
+      title: "Demo Double LP",
+      formats: [
+        { name: "Vinyl", qty: "1", text: "Black", descriptions: ["LP"] },
+        { name: "Vinyl", qty: "1", text: "White", descriptions: ["LP"] },
+      ],
+      tracklist: [
+        { position: "A1", title: "Harbor Lights", duration: "3:12", type: "track" },
+        { position: "B1", title: "Paper Kites", duration: "2:55", type: "track" },
+        { position: "C1", title: "Low Tide", duration: "4:01", type: "track" },
+        { position: "D1", title: "Night Ferry", duration: "3:44", type: "track" },
+      ],
+      price_history: [],
+      external_listen_url: "https://open.spotify.com/album/demo123",
+      external_listen_label: "Spotify",
+      plex_url: "https://app.plex.tv/desktop/#!/server/abc/details?key=%2Flibrary%2Fmetadata%2F7",
+      plex_app_url: "plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F7&server=abc",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(doubleLpOnPlex), { status: 200 })),
+    );
+    const user = userEvent.setup();
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
+    try {
+      render(
+        <ReleaseDetailPage
+          releaseId={778}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+        />,
+      );
+      expect(await screen.findByRole("heading", { name: "Demo Double LP" })).toBeInTheDocument();
+
+      const inlineSwitcher = screen.getByRole("group", { name: "Filter tracklist by disc" });
+      await user.click(inlineSwitcher.querySelector('[data-tracklist-lp="1"]')!);
+      const panel = await screen.findByTestId("disc-focus-panel");
+      expect(within(panel).getByRole("link", { name: /Play on Plex/i }).getAttribute("href")).toMatch(
+        /^https:\/\/app\.plex\.tv\//,
+      );
+      expect(within(panel).getByRole("link", { name: /Listen on Spotify/i })).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+    }
+  });
+
   it("collapses Videos section by default, toggles open/closed, and resets when switching releases", async () => {
     const detail500: ReleaseDetail = {
       ...DETAIL,

@@ -16,7 +16,7 @@ import { flushSync } from "react-dom";
 import { flipLiquidSim, pushLiquidMotion } from "../lib/liquidSim";
 import { prefersReducedMotion, useAnimatedMount } from "../lib/useAnimatedMount";
 import {
-  formatPreviewTime,
+  formatPreviewTimer,
   type NowPlayingMeta,
   type TrackPreviewState,
   usePreviewPlaybackTime,
@@ -118,9 +118,7 @@ function clamp(v: number, lo: number, hi: number): number {
 function PuckTimeLabel({ preview }: { preview: TrackPreviewState }) {
   const { currentTime, duration } = usePreviewPlaybackTime(preview);
   return (
-    <span className="shrink-0">
-      {formatPreviewTime(currentTime)} / {formatPreviewTime(duration)}
-    </span>
+    <span className="shrink-0">{formatPreviewTimer(currentTime, duration)}</span>
   );
 }
 
