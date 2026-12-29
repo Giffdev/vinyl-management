@@ -1,5 +1,6 @@
 import type {
   FormatInfo,
+  MediaArt,
   PressingOverrideRecord,
   TrackItem,
   VinylFinishType,
@@ -232,6 +233,8 @@ export interface VinylPressingSpec {
   hasDisc: boolean;
   /** What one disc/item is called: "LP", "CD", "Cassette", … */
   unit: string;
+  /** Photos of the tape shells, side by side per tape, for cassettes. */
+  shellImages?: string[];
 }
 
 export interface PackagingPhysics {
@@ -1025,6 +1028,49 @@ export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
 }
 
 export function resolveVinylPressing(
+  formats: FormatInfo[],
+  override?: PressingOverrideRecord | null,
+  mediaArt?: MediaArt | null,
+): VinylPressingSpec {
+  return withMediaArt(resolveOverride(formats, override), mediaArt);
+}
+
+/**
+ * Fills the sides an override leaves blank with label, disc and shell photos found on Discogs:
+ * LP n gets labels 2n and 2n+1 (picture discs get whole-disc faces), CD n gets disc face n, and
+ * tapes get their shell photos. CDs packed with vinyl are skipped, as their photos can't be told
+ * apart from the labels.
+ */
+function withMediaArt(spec: VinylPressingSpec, art?: MediaArt | null): VinylPressingSpec {
+  if (!art) return spec;
+  let vinylIdx = 0;
+  let opticalIdx = 0;
+  const discs = spec.discs.map((disc) => {
+    if (disc.medium) return disc;
+    let front: string | undefined;
+    let back: string | undefined;
+    if (disc.optical) {
+      front = art.discs[opticalIdx++];
+    } else {
+      const pool = disc.finish === "picture" ? art.discs : art.labels;
+      const i = vinylIdx++;
+      front = pool[2 * i];
+      back = pool[2 * i + 1];
+    }
+    return {
+      ...disc,
+      frontImage: disc.frontImage ?? front,
+      backImage: disc.backImage ?? back,
+    };
+  });
+  return {
+    ...spec,
+    discs,
+    ...(art.shells.length > 0 ? { shellImages: art.shells } : {}),
+  };
+}
+
+function resolveOverride(
   formats: FormatInfo[],
   override?: PressingOverrideRecord | null,
 ): VinylPressingSpec {

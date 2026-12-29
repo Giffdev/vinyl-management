@@ -1,4 +1,4 @@
-import { useId, type CSSProperties } from "react";
+import { useId, useState, type CSSProperties } from "react";
 
 const MAX_SHELLS = 3;
 
@@ -78,9 +78,15 @@ export function cassetteStageVars(g: CassetteStageGeometry): CSSProperties {
   } as CSSProperties;
 }
 
-/** One cassette shell, drawn flat: label with its side letter, the reel window and the head opening. */
-export function CassetteShellSvg({ side = "A" }: { side?: string }) {
-  const sheenId = `cassette-sheen-${useId().replace(/:/g, "")}`;
+/**
+ * One cassette shell, drawn flat: label with its side letter, the reel window and the head opening.
+ * With a photo of the real shell, the photo fills the outline instead.
+ */
+export function CassetteShellSvg({ side = "A", image }: { side?: string; image?: string }) {
+  const uid = useId().replace(/:/g, "");
+  const sheenId = `cassette-sheen-${uid}`;
+  const [failedImage, setFailedImage] = useState<string | null>(null);
+  const photo = image && image !== failedImage ? image : undefined;
   return (
     <svg viewBox="0 0 200 128" className="h-full w-full" aria-hidden="true">
       <defs>
@@ -89,7 +95,38 @@ export function CassetteShellSvg({ side = "A" }: { side?: string }) {
           <stop offset="0.45" stopColor="#ffffff" stopOpacity="0.02" />
           <stop offset="1" stopColor="#ffffff" stopOpacity="0" />
         </linearGradient>
+        {photo && (
+          <clipPath id={`cassette-photo-${uid}`}>
+            <rect x="1" y="1" width="198" height="126" rx="8" />
+          </clipPath>
+        )}
       </defs>
+      {photo ? (
+        <>
+          <image
+            href={photo}
+            x="1"
+            y="1"
+            width="198"
+            height="126"
+            preserveAspectRatio="xMidYMid slice"
+            clipPath={`url(#cassette-photo-${uid})`}
+            data-testid="cassette-shell-photo"
+            onError={() => setFailedImage(photo)}
+          />
+          <rect x="1" y="1" width="198" height="126" rx="8" fill="none" stroke="rgba(242,236,225,0.18)" />
+          <rect x="1" y="1" width="198" height="126" rx="8" fill={`url(#${sheenId})`} />
+        </>
+      ) : (
+        <CassetteShellDrawing side={side} sheenId={sheenId} />
+      )}
+    </svg>
+  );
+}
+
+function CassetteShellDrawing({ side, sheenId }: { side: string; sheenId: string }) {
+  return (
+    <>
       <rect x="1" y="1" width="198" height="126" rx="8" fill="#1d1a17" stroke="rgba(242,236,225,0.18)" />
       <rect x="13" y="9" width="174" height="80" rx="4" fill="#e9dfcc" />
       <rect x="13" y="9" width="174" height="15" rx="4" fill="var(--detail-accent, #d6a054)" />
@@ -131,7 +168,7 @@ export function CassetteShellSvg({ side = "A" }: { side?: string }) {
         <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="2.4" fill="#3a3530" />
       ))}
       <rect x="1" y="1" width="198" height="126" rx="8" fill={`url(#${sheenId})`} />
-    </svg>
+    </>
   );
 }
 
@@ -139,20 +176,23 @@ export function CassetteShellSvg({ side = "A" }: { side?: string }) {
  * Tape shells standing up out of the top of a cassette's case on the detail stage, one per tape
  * (up to three, each a step higher), rising once the cover has landed. VinylStage's retractDiscs
  * slides them back down into the case before the page closes. The reels of the tape that is
- * playing turn.
+ * playing turn. Shell photos, when Discogs has them, come side A then side B for each tape.
  */
 export function CassetteShells({
   count,
   enterDelayMs,
   holdForFlight,
   spinningIdx = null,
+  images = [],
 }: {
   count: number;
   enterDelayMs: number;
   holdForFlight: boolean;
   spinningIdx?: number | null;
+  images?: string[];
 }) {
   const shown = cassetteShellCount(count);
+  const photosPerTape = images.length >= shown * 2 ? 2 : 1;
   return (
     <div
       key={holdForFlight ? "held" : "out"}
@@ -172,7 +212,7 @@ export function CassetteShells({
             data-spinning={spinningIdx === i || undefined}
             style={{ "--i": i, "--enter-delay": `${enterDelayMs + i * 90}ms` } as CSSProperties}
           >
-            <CassetteShellSvg />
+            <CassetteShellSvg image={images[i * photosPerTape]} />
           </div>
         );
       })}

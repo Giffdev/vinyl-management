@@ -456,8 +456,9 @@ export function ReleaseDetailPage({
       resolveVinylPressing(
         heroItem?.formats ?? [],
         activeDraftPressing ?? heroItem?.pressing_override ?? null,
+        activeDetail?.media_art,
       ),
-    [heroItem?.formats, activeDraftPressing, heroItem?.pressing_override],
+    [heroItem?.formats, activeDraftPressing, heroItem?.pressing_override, activeDetail?.media_art],
   );
   const phys = PKG_PHYSICS[pressing.packaging];
   const physRef = useRef(phys);

@@ -2,6 +2,7 @@ import type {
   CoverPaletteInfo,
   FormatInfo,
   LabelInfo,
+  MediaArt,
   PressingOverrideRecord,
   SeriesMediaType,
   TrackItem,
@@ -42,6 +43,7 @@ export interface ShowcaseRelease {
   cover_palette: CoverPaletteInfo | null;
   series: ShowcaseSeriesTag | null;
   pressing_override: PressingOverrideRecord | null;
+  media_art?: MediaArt | null;
   edition?: ShowcaseEditionInfo | null;
   track_titles: string[];
   tracklist: TrackItem[];

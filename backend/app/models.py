@@ -370,6 +370,14 @@ class PriceSnapshotPoint(BaseModel):
     source: str = "discogs"
 
 
+class MediaArtInfo(BaseModel):
+    """Label close-ups, disc faces and tape shells found among the release's Discogs photos."""
+
+    labels: list[str] = Field(default_factory=list)
+    discs: list[str] = Field(default_factory=list)
+    shells: list[str] = Field(default_factory=list)
+
+
 class ReleaseDetail(ReleaseSummary):
     tracklist: list[TrackItem]
     identifiers: list[IdentifierItem]
@@ -385,6 +393,7 @@ class ReleaseDetail(ReleaseSummary):
     plex_url: str | None = None
     plex_app_url: str | None = None
     edition_hint: EditionHint | None = None
+    media_art: MediaArtInfo | None = None
 
 
 class FolderInfo(BaseModel):

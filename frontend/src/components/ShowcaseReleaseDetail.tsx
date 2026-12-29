@@ -271,8 +271,8 @@ export function ShowcaseReleaseDetail({
   const autoFocusDoneForReleaseRef = useRef<number | null>(null);
 
   const pressing = useMemo(
-    () => resolveVinylPressing(release.formats, release.pressing_override),
-    [release.formats, release.pressing_override],
+    () => resolveVinylPressing(release.formats, release.pressing_override, release.media_art),
+    [release.formats, release.pressing_override, release.media_art],
   );
   const phys = PKG_PHYSICS[pressing.packaging];
   const physRef = useRef(phys);

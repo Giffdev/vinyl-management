@@ -18,6 +18,7 @@ from app.models import (
     EditionBackfillCandidate,
     EditionBackfillResponse,
     EditionHint,
+    MediaArtInfo,
     PressingOverrideInput,
     PressingOverrideRecord,
     PressingOverrideResponse,
@@ -37,6 +38,7 @@ from app.services.cover_service import audit_release_cover, effective_cover_url
 from app.services.discogs_client import DiscogsError
 from app.services.llm_client import LLMError, LLMNotConfiguredError
 from app.services.media import shelf_releases
+from app.services.media_art import media_art_urls
 from app.services.note_parser import extract_edition_hint
 from app.services.plex_service import plex_release_urls, plex_stream_path
 from app.services.preview_service import (
@@ -628,6 +630,12 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         if ext_url
         else None
     )
+    media_art = media_art_urls(
+        release_id,
+        store.get_media_art(release_id),
+        f"/api/covers/{release_id}/media-art/",
+        media_dir=request.app.state.media_art_service.media_dir,
+    )
     return ReleaseDetail(
         **summary.model_dump(),
         tracklist=attach_previews_to_tracklist(
@@ -645,6 +653,7 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         external_listen_label=ext_label,
         **_plex_urls(store, release_id),
         edition_hint=EditionHint(**edition_hint) if edition_hint else None,
+        media_art=MediaArtInfo(**media_art) if media_art else None,
     )
 
 

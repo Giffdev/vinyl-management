@@ -57,6 +57,13 @@ export interface PressingOverrideRecord {
   updated_at: string;
 }
 
+/** Label close-ups, disc faces and tape shells found among the release's Discogs photos. */
+export interface MediaArt {
+  labels: string[];
+  discs: string[];
+  shells: string[];
+}
+
 export interface PressingOverrideResponse {
   release_id: number;
   override: PressingOverrideRecord | null;
@@ -339,6 +346,7 @@ export interface ReleaseDetail extends ReleaseSummary {
   plex_url?: string | null;
   plex_app_url?: string | null;
   edition_hint?: EditionHint | null;
+  media_art?: MediaArt | null;
 }
 
 export interface PlexStatus {

@@ -273,6 +273,13 @@ CREATE TABLE IF NOT EXISTS cover_palettes (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS media_art (
+    release_id INTEGER PRIMARY KEY,
+    source_key TEXT NOT NULL,
+    art_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS pressing_overrides (
     release_id INTEGER PRIMARY KEY,
     packaging TEXT,
@@ -2789,6 +2796,58 @@ class VinylStore:
     def delete_cover_palette(self, release_id: int) -> None:
         with self.connect() as conn:
             conn.execute("DELETE FROM cover_palettes WHERE release_id = ?", (release_id,))
+
+    # ── Label / Disc / Shell Photos Found in Discogs Galleries ───────────────
+    @staticmethod
+    def _row_to_media_art(row: sqlite3.Row) -> dict[str, Any]:
+        try:
+            raw = json.loads(row["art_json"])
+        except (TypeError, ValueError):
+            raw = {}
+        if not isinstance(raw, dict):
+            raw = {}
+        art: dict[str, list[str]] = {}
+        for key in ("labels", "discs", "shells"):
+            value = raw.get(key)
+            art[key] = [n for n in value if isinstance(n, str)] if isinstance(value, list) else []
+        return {
+            "release_id": int(row["release_id"]),
+            "source_key": str(row["source_key"]),
+            "art": art,
+            "updated_at": str(row["updated_at"]),
+        }
+
+    def get_media_art(self, release_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM media_art WHERE release_id = ?", (release_id,)
+            ).fetchone()
+        return self._row_to_media_art(row) if row else None
+
+    def list_media_art(self) -> dict[int, dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM media_art").fetchall()
+        return {int(r["release_id"]): self._row_to_media_art(r) for r in rows}
+
+    def upsert_media_art(
+        self, release_id: int, *, source_key: str, art: dict[str, list[str]]
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO media_art (release_id, source_key, art_json, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(release_id) DO UPDATE SET
+                    source_key = excluded.source_key,
+                    art_json = excluded.art_json,
+                    updated_at = excluded.updated_at
+                """,
+                (release_id, source_key, json.dumps(art), utc_now_iso()),
+            )
+
+    def delete_media_art(self, release_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM media_art WHERE release_id = ?", (release_id,))
 
     # ── Purchase Receipt Archive ─────────────────────────────────────────────
     def get_or_create_purchase_receipt(

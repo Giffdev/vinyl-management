@@ -1384,6 +1384,19 @@ describe("VinylStage drag pull-out", () => {
       caseKind: null,
       lpEdge: false,
     });
+
+    // Photos of the real shells replace the drawing: side A of each tape when both sides are shown.
+    const photographed = parseVinylPressing([{ ...tape, qty: "2" }]);
+    const { container } = render(
+      <Harness
+        pressing={{ ...photographed, discs: [], shellImages: ["/1a.jpg", "/1b.jpg", "/2a.jpg", "/2b.jpg"] }}
+      />,
+    );
+    const photoOf = (i: number) =>
+      container
+        .querySelector(`.cassette-shell[data-shell-idx="${i}"] [data-testid="cassette-shell-photo"]`)
+        ?.getAttribute("href");
+    expect([photoOf(0), photoOf(1)]).toEqual(["/1a.jpg", "/2a.jpg"]);
   });
 
   it("slides every standing tape shell back down into its case before the cassette stage closes", async () => {

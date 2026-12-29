@@ -46,6 +46,18 @@ async def get_release_images(release_id: int, request: Request) -> list[dict[str
     return photos
 
 
+@router.get("/{release_id}/media-art/{filename}")
+async def get_media_art_image(release_id: int, filename: str, request: Request) -> FileResponse:
+    path = request.app.state.media_art_service.file_path(release_id, filename)
+    if path is None:
+        raise HTTPException(status_code=404, detail="No such media photo")
+    return FileResponse(
+        str(path),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
 @router.get("/{release_id}/image")
 async def get_cached_cover_image(
     release_id: int,

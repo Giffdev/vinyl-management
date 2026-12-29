@@ -25,6 +25,7 @@ from app.services.media import (
     release_other_medium,
     shelf_releases,
 )
+from app.services.media_art import media_art_files, media_art_urls
 from app.services.palette import (
     TRUE_PALETTES_CACHE_NAME,
     extract_true_cover_colors,
@@ -433,7 +434,10 @@ def build_showcase_payload(
     title: str = "Vinyl Archive",
     github_url: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Path]]:
-    """Build a strict allowlist public showcase JSON payload and cover file mapping."""
+    """Build a strict allowlist public showcase JSON payload and cover file mapping.
+
+    Label, disc and shell photos are mapped under "media/" so they export to covers/media/.
+    """
     releases = shelf_releases(
         store.list_releases(),
         show_non_vinyl=bool(store.get_settings().get("show_non_vinyl")),
@@ -451,6 +455,8 @@ def build_showcase_payload(
     # Plex links only work for friends the server is shared with, so they stay opt-in.
     plex_links = store.list_plex_links() if plex_connection["public_links"] else {}
     thumbs_dir = covers_dir / "thumbs"
+    media_dir = covers_dir / "media"
+    media_rows = store.list_media_art()
 
     items: list[dict[str, Any]] = []
     covers_to_sync: dict[str, Path] = {}
@@ -613,6 +619,12 @@ def build_showcase_payload(
             )
         purchase_date = raw_pdate or None
 
+        media_row = media_rows.get(rid)
+        media_art = media_art_urls(rid, media_row, "./covers/media/", media_dir=media_dir)
+        for names in (media_art_files(rid, media_row, media_dir=media_dir) or {}).values():
+            for name in names:
+                covers_to_sync[f"media/{name}"] = media_dir / name
+
         # Strict allowlist: purchase_date (YYYY-MM-DD) is included strictly for chronological
         # sort; financial, pricing, retailer, rating, date_added, condition, note, receipt,
         # folder, instance, community, wantlist, and preorder fields remain excluded.
@@ -633,6 +645,7 @@ def build_showcase_payload(
                 "cover_palette": cover_palette,
                 "series": series_tag,
                 "pressing_override": pressing_override,
+                "media_art": media_art,
                 "edition": edition,
                 "track_titles": track_titles,
                 "tracklist": tracklist,
@@ -775,6 +788,18 @@ class ShowcaseExporter:
     def _sync_covers(self, target_dir: Path, covers_to_sync: dict[str, Path]) -> int:
         covers_dst = target_dir / "covers"
         covers_dst.mkdir(parents=True, exist_ok=True)
+        media = {k[len("media/"):]: v for k, v in covers_to_sync.items() if k.startswith("media/")}
+        covers_to_sync = {k: v for k, v in covers_to_sync.items() if not k.startswith("media/")}
+        media_dst = covers_dst / "media"
+        for fname, src_path in media.items():
+            _atomic_copy_file(src_path, media_dst / fname)
+        if media_dst.is_dir():
+            for existing in list(media_dst.iterdir()):
+                if existing.is_file() and existing.name not in media:
+                    try:
+                        existing.unlink()
+                    except OSError:
+                        pass
         for fname, src_path in covers_to_sync.items():
             _atomic_copy_file(src_path, covers_dst / fname)
         for existing in list(covers_dst.iterdir()):
