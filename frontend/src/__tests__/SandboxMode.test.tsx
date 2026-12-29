@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import {
   buildPresetReleases,
   cloneReleaseToSandbox,
@@ -1012,5 +1012,81 @@ describe("sandbox UI integration", () => {
     expect(
       (await screen.findAllByText(/Full tracklist · tracks aren't split by disc/i)).length,
     ).toBeGreaterThan(0);
+  });
+});
+
+describe("sync button", () => {
+  it("shows the progress of a sync that is already running when Sync is refused as busy", async () => {
+    mockAppApis();
+    const running: SyncStatus = {
+      ...BASE_SYNC_STATUS,
+      progress: {
+        running: true,
+        job_type: "full",
+        phase: "prices",
+        current: 12,
+        total: 48,
+        started_at: "2026-01-01T03:00:00Z",
+        message: "Refreshing prices...",
+      },
+    };
+    // The page loaded before the scheduler started its daily sync.
+    vi.spyOn(api, "getSyncStatus")
+      .mockResolvedValueOnce(BASE_SYNC_STATUS)
+      .mockResolvedValue(running);
+    vi.spyOn(api, "triggerSync").mockRejectedValue(
+      new ApiError("A sync job is already running", 409),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+
+    const [syncButton] = await screen.findAllByRole("button", { name: /^sync$/i });
+    await user.click(syncButton);
+
+    expect((await screen.findAllByText("25%")).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/already running/i)).not.toBeInTheDocument();
+  });
+
+  it("reloads the collection when the sync that refused Sync has already finished", async () => {
+    mockAppApis();
+    const finished: SyncStatus = {
+      ...BASE_SYNC_STATUS,
+      last_run: {
+        id: 7,
+        job_type: "light",
+        status: "success",
+        started_at: "2026-01-01T03:00:00Z",
+        finished_at: "2026-01-01T03:02:00Z",
+        items_synced: 2,
+        deep_fetched: 1,
+        prices_refreshed: 0,
+        wantlist_synced: 0,
+        new_releases: 1,
+        error_message: null,
+      },
+    };
+    vi.spyOn(api, "getSyncStatus")
+      .mockResolvedValueOnce(BASE_SYNC_STATUS)
+      .mockResolvedValue(finished);
+    vi.spyOn(api, "getCollection")
+      .mockResolvedValueOnce({ items: [REAL_RELEASE_DETAIL], facets: BASE_FACETS, total: 1, price_floor_usd: 2 })
+      .mockResolvedValue({
+        items: [REAL_RELEASE_DETAIL, DISCOGS_IMPORT_DETAIL],
+        facets: BASE_FACETS,
+        total: 2,
+        price_floor_usd: 2,
+      });
+    vi.spyOn(api, "triggerSync").mockRejectedValue(
+      new ApiError("A sync job is already running", 409),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+
+    const [syncButton] = await screen.findAllByRole("button", { name: /^sync$/i });
+    expect(screen.queryByText("Celeste Piano Collections")).not.toBeInTheDocument();
+    await user.click(syncButton);
+
+    expect((await screen.findAllByText("Celeste Piano Collections")).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/already running/i)).not.toBeInTheDocument();
   });
 });
