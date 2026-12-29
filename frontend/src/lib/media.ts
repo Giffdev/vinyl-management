@@ -68,3 +68,30 @@ export function mediaUnitCounts(items: Array<{ formats: FormatInfo[]; disc_count
     .sort(([a, x], [b, y]) => Number(b === VINYL_MEDIUM) - Number(a === VINYL_MEDIUM) || y - x)
     .map(([m, n]) => `${n} ${n === 1 || m.unit === "VHS" ? m.unit : `${m.unit}s`}`);
 }
+
+export const ALL_MEDIA = "All";
+
+/** Collector DNA media choices: each medium present, vinyl first, then "All" when there are several. */
+export function dnaMediaScopes(items: Array<{ formats: FormatInfo[] }>): string[] {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const type = releaseMedium(item.formats).type;
+    counts.set(type, (counts.get(type) ?? 0) + 1);
+  }
+  const vinyl = VINYL_MEDIUM.type;
+  const types = Array.from(counts)
+    .sort(([a, x], [b, y]) => Number(b === vinyl) - Number(a === vinyl) || y - x)
+    .map(([type]) => type);
+  return types.length > 1 ? [...types, ALL_MEDIA] : types;
+}
+
+/** The chosen DNA media while it is still present, else vinyl or the only medium there is. */
+export function resolveDnaMediaScope(scopes: string[], chosen: string | null): string {
+  if (chosen && scopes.includes(chosen)) return chosen;
+  return scopes[0] ?? VINYL_MEDIUM.type;
+}
+
+export function filterByMediaScope<T extends { formats: FormatInfo[] }>(items: T[], scope: string): T[] {
+  if (scope === ALL_MEDIA) return items;
+  return items.filter((item) => releaseMedium(item.formats).type === scope);
+}

@@ -68,6 +68,7 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
 - **Color Spectrum Wheel:** Interactive 360° hue wheel mapping extracted cover palettes (automatically warming missing palettes) with filled-color or cover-art wedge views, vibrant vs. dominant hue modes, and a center inspection card linking straight to the album gatefold.
 - **2D Physics Pressing Crate:** Toss, drag, and fling your discs across a live physics pile to trigger explosion shockwaves and glowing sibling-album highlight links. Includes a configurable **Max Visible Discs** cap and **Shuffle** control for large collections, plus `localStorage`-persisted tuning sliders (explosion power, fling threshold, bounciness, backdrop brightness, and link contrast).
 - **Pressing Breakdown:** Price-free finish distribution and rarity breakdown across your shelf, shared identically between the private dashboard and the public static showcase.
+- **Media filter:** With non-vinyl releases enabled, a `Vinyl` / `CD` / `Cassette` / `All` picker scopes the wheel and breakdowns (defaulting to Vinyl; hidden when only one medium is present). CD, tape and mixed views swap the vinyl finish mix for a media mix, disc counts and collector traits, and the crate keeps holding records only.
 
 ### Zero-API Public Static Showcase (`SHOWCASE_EXPORT_DIR`)
 Share your collection publicly without exposing FastAPI, SQLite, Discogs tokens, or financial data:

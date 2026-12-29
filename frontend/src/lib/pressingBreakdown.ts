@@ -1,4 +1,5 @@
 import type { FormatInfo, PressingOverrideRecord, VinylFinishType } from "../types";
+import { mediumOfFormat, releaseMedium, VINYL_MEDIUM } from "./media";
 import { GLOW_RE, pressingFinishText } from "./vinylPressing";
 
 export interface PublicPressingBucket {
@@ -367,5 +368,87 @@ export function computePressingBreakdown(
     by_finish: byFinish,
     by_disc_config: byDiscConfig,
     by_edition_trait: byEditionTrait,
+  };
+}
+
+export interface MediaBreakdown {
+  total_releases: number;
+  /** "3 LPs", "2 CDs": the units of each medium, vinyl first. */
+  units: string[];
+  by_medium: PublicPressingBucket[];
+  by_disc_config: PublicPressingBucket[];
+  by_edition_trait: PublicPressingBucket[];
+}
+
+export const MEDIA_COLORS: Record<string, string> = {
+  Vinyl: "#d6a054",
+  CD: "#89b4c4",
+  SACD: "#6eb5c0",
+  Cassette: "#d98276",
+  MiniDisc: "#c49cd8",
+  DVD: "#9b89c4",
+  "Blu-ray": "#6e8fc4",
+  VHS: "#99dd85",
+  Digital: "#a39686",
+};
+
+/** Collector DNA for CDs, tapes and mixed shelves: media mix, disc counts and edition traits. */
+export function computeMediaBreakdown(items: PressingBreakdownItem[]): MediaBreakdown {
+  const mediumCounts = new Map<string, number>();
+  const unitCounts = new Map<string, { unit: string; count: number }>();
+  const configCounts = new Map<string, number>();
+  const traitCounts = new Map<string, number>();
+
+  for (const item of items) {
+    const medium = releaseMedium(item.formats);
+    const pressing = classifyReleasePressing(item);
+    let units = pressing.discCount;
+    let config = pressing.discConfig;
+    if (medium !== VINYL_MEDIUM) {
+      units = Math.max(
+        1,
+        (item.formats ?? [])
+          .filter((f) => mediumOfFormat(f.name) === medium)
+          .reduce((sum, f) => sum + safeQty(f.qty), 0),
+      );
+      config = pressing.traits.includes("Box Set")
+        ? "Box Set"
+        : units >= 4
+          ? `4×${medium.unit}+`
+          : `${units}×${medium.unit}`;
+    }
+    mediumCounts.set(medium.type, (mediumCounts.get(medium.type) ?? 0) + 1);
+    const tally = unitCounts.get(medium.type) ?? { unit: medium.unit, count: 0 };
+    tally.count += units;
+    unitCounts.set(medium.type, tally);
+    configCounts.set(config, (configCounts.get(config) ?? 0) + 1);
+    for (const trait of pressing.traits) {
+      traitCounts.set(trait, (traitCounts.get(trait) ?? 0) + 1);
+    }
+  }
+
+  const pctOf = (count: number) =>
+    items.length > 0 ? Math.round((count / items.length) * 1000) / 10 : 0;
+  const vinylFirst = ([a, x]: [string, number], [b, y]: [string, number]) =>
+    Number(b === VINYL_MEDIUM.type) - Number(a === VINYL_MEDIUM.type) ||
+    y - x ||
+    (a < b ? -1 : a > b ? 1 : 0);
+  const buckets = (counts: Map<string, number>, order = vinylFirst) =>
+    Array.from(counts)
+      .sort(order)
+      .map(([label, count]) => ({ label, count, pct: pctOf(count) }));
+  const byCount = ([a, x]: [string, number], [b, y]: [string, number]) =>
+    y - x || (a < b ? -1 : a > b ? 1 : 0);
+
+  const byMedium = buckets(mediumCounts);
+  return {
+    total_releases: items.length,
+    units: byMedium.map(({ label }) => {
+      const { unit, count } = unitCounts.get(label) ?? { unit: label, count: 0 };
+      return `${count} ${count === 1 || unit === "VHS" ? unit : `${unit}s`}`;
+    }),
+    by_medium: byMedium,
+    by_disc_config: buckets(configCounts, byCount),
+    by_edition_trait: buckets(traitCounts, byCount),
   };
 }
