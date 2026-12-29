@@ -57,6 +57,7 @@ import {
   type ShelfSort,
   toArtistSortNames,
 } from "./lib/shelfSort";
+import { GROUP_MODES, VIEW_MODES, readViewPref, saveViewPref } from "./lib/viewPrefs";
 import {
   captureShelfSnapshot,
   getGroupDirection,
@@ -96,6 +97,8 @@ const MEDIA_TYPE_PILLS: Array<{ value: "ALL" | SeriesMediaType; label: string }>
 const MOBILE_FILTERS_QUERY = "(max-width: 639px)";
 const SORT_STORAGE_KEY = "vinyl-archive:showcase-sort:v1";
 const ARTIST_SORT_KEY = "vinyl-archive:showcase-artist-sort:v1";
+const VIEW_MODE_KEY = "vinyl-archive:showcase-view-mode:v1";
+const GROUP_BY_KEY = "vinyl-archive:showcase-group-by:v1";
 const SORT_FIELDS: Record<ShowcaseSortKey, string> = {
   purchase_date: "Recently Purchased",
   title: "Title",
@@ -198,7 +201,7 @@ function readShowcaseView(): ShowcaseView {
   const hash = window.location.hash;
   const at = hash.indexOf("?");
   const params = new URLSearchParams(at === -1 ? "" : hash.slice(at + 1));
-  // A link without view settings keeps the visitor's own saved sort.
+  // A link without view settings keeps the visitor's own saved sort and layout.
   const shared = at !== -1;
   const group = params.get("group");
   const edition = params.get("edition");
@@ -215,7 +218,13 @@ function readShowcaseView(): ShowcaseView {
     mediaTypeFilter:
       MEDIA_TYPE_PILLS.find((pill) => pill.value !== "ALL" && pill.value === mediaType)?.value ??
       "ALL",
-    groupBy: group === "franchise" ? "series" : group === "artist" ? "artist" : "none",
+    groupBy: shared
+      ? group === "franchise"
+        ? "series"
+        : group === "artist"
+          ? "artist"
+          : "none"
+      : readViewPref(GROUP_BY_KEY, GROUP_MODES, "none"),
     onlyMultiGroups: params.get("singles") !== "show",
     sort: shared
       ? readSortParam(params, SORT_FIELDS, "sort", "dir", DEFAULT_SORT)
@@ -223,7 +232,11 @@ function readShowcaseView(): ShowcaseView {
     artistSort: shared
       ? readSortParam(params, ARTIST_SORT_FIELDS, "artist_sort", "artist_dir", DEFAULT_ARTIST_SORT)
       : readShelfSort(ARTIST_SORT_KEY, ARTIST_SORT_FIELDS, DEFAULT_ARTIST_SORT.sortBy),
-    viewMode: params.get("view") === "list" ? "table" : "grid",
+    viewMode: shared
+      ? params.get("view") === "list"
+        ? "table"
+        : "grid"
+      : readViewPref(VIEW_MODE_KEY, VIEW_MODES, "grid"),
   };
 }
 
@@ -281,6 +294,10 @@ export function ShowcaseApp() {
   const [{ sortBy, sortDir }, setSort] = useState(initialView.sort);
   const [artistSort, setArtistSort] = useState(initialView.artistSort);
   const [viewMode, setViewMode] = useState(initialView.viewMode);
+  const handleViewSwitch = (value: "grid" | "table") => {
+    saveViewPref(VIEW_MODE_KEY, value);
+    setViewMode(value);
+  };
   const viewQuery = showcaseViewQuery({
     query,
     styleFilter,
@@ -631,6 +648,7 @@ export function ShowcaseApp() {
   }, [groupBy, viewMode]);
 
   const handleGroupSwitch = (nextGroup: CollectionGroupMode) => {
+    saveViewPref(GROUP_BY_KEY, nextGroup);
     if (nextGroup === groupBy) return;
     cancelPendingReleaseReveal();
     if (viewMode === "grid" && shelfStageRef.current && !prefersReducedMotion()) {
@@ -1544,7 +1562,7 @@ export function ShowcaseApp() {
                     <div className="flex items-center rounded-[2px] border border-[rgba(242,236,225,0.13)]">
                       <button
                         type="button"
-                        onClick={() => setViewMode("grid")}
+                        onClick={() => handleViewSwitch("grid")}
                         aria-label="Grid view"
                         className={`p-1.5 transition ${
                           viewMode === "grid"
@@ -1556,7 +1574,7 @@ export function ShowcaseApp() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setViewMode("table")}
+                        onClick={() => handleViewSwitch("table")}
                         aria-label="Table view"
                         className={`border-l border-[rgba(242,236,225,0.13)] p-1.5 transition ${
                           viewMode === "table"
