@@ -17,6 +17,7 @@ import {
   MediaBreakdownSection,
   PressingBreakdownSection,
 } from "./PressingBreakdownSection";
+import { ShelfFactsStrip } from "./ShelfFactsStrip";
 
 export interface ShowcaseDnaViewProps {
   items: ShowcaseRelease[];
@@ -100,12 +101,16 @@ export function ShowcaseDnaView({
           />
 
           {crateItems.length > 0 && (
-            <PhysicsPressingCrate
-              items={crateItems}
-              onOpenRelease={onOpenRelease}
-              paused={overlayOpen}
-              formatCoverSrc={formatCoverSrc}
-            />
+            <>
+              <PhysicsPressingCrate
+                items={crateItems}
+                onOpenRelease={onOpenRelease}
+                paused={overlayOpen}
+                formatCoverSrc={formatCoverSrc}
+              />
+
+              <ShelfFactsStrip items={crateItems} />
+            </>
           )}
 
           {pressingBreakdown && <PressingBreakdownSection breakdown={pressingBreakdown} />}

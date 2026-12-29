@@ -615,6 +615,7 @@ describe("StatsPage Portfolio & Collector DNA sub-tabs", () => {
     expect(screen.getByText("Limited Edition")).toBeInTheDocument();
     expect(screen.queryByText("Media Mix")).not.toBeInTheDocument();
     expect(screen.queryByText("Formats & Editions")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Shelf facts" })).not.toBeInTheDocument();
 
     fireEvent.click(within(media).getByRole("radio", { name: "All" }));
     expect(screen.getByText("Media Mix")).toBeInTheDocument();
@@ -633,5 +634,48 @@ describe("StatsPage Portfolio & Collector DNA sub-tabs", () => {
     );
     expect(screen.queryByRole("radiogroup", { name: "Collector DNA media" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /All Discs\s*1/i })).toBeInTheDocument();
+  });
+
+  it("shows shelf facts as physical estimates and switches to exact counts", () => {
+    vi.spyOn(api, "getCoverPalettes").mockResolvedValue({ palettes: {} });
+    const tagged = {
+      ...makeRelease(1, "Crimson Tide", "Red Splatter, Gatefold"),
+      labels: [{ name: "Tiny Press (3)", catno: "TP-1" }],
+      series: { name: "Neon Saga", media_type: "anime" as const, source: "manual" as const, confidence: "high" as const },
+      track_titles: ["One", "Two"],
+      num_for_sale: 0,
+    };
+    const plain = {
+      ...makeRelease(2, "Night Run", "Black"),
+      labels: [{ name: "Tiny Press", catno: "TP-2" }],
+    };
+
+    render(
+      <StatsPage
+        items={[tagged, plain]}
+        stats={BASE_STATS}
+        activeSubTab="dna"
+        loading={false}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    const facts = within(screen.getByRole("region", { name: "Shelf facts" }));
+    expect(facts.getByRole("radio", { name: "Physical Estimates" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(facts.getByText("Shelf Width")).toBeInTheDocument();
+    expect(facts.getByText("0.6 kg")).toBeInTheDocument();
+    expect(facts.queryByText("Top Labels")).not.toBeInTheDocument();
+
+    fireEvent.click(facts.getByRole("radio", { name: "Exact Counts" }));
+
+    expect(facts.queryByText("Shelf Width")).not.toBeInTheDocument();
+    expect(facts.getByText("50%")).toBeInTheDocument();
+    expect(facts.getByText("Off-Market")).toBeInTheDocument();
+    expect(facts.getByText("Media Split")).toBeInTheDocument();
+    expect(facts.getByText("Neon Saga")).toBeInTheDocument();
+    expect(facts.getByText("Tiny Press")).toBeInTheDocument();
   });
 });
