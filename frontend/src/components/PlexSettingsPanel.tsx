@@ -1,4 +1,4 @@
-import { Check, RefreshCw } from "lucide-react";
+import { Check, Loader2, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import type { PlexServer, PlexStatus } from "../types";
@@ -6,6 +6,8 @@ import type { PlexServer, PlexStatus } from "../types";
 const PIN_POLL_MS = 2000;
 const PIN_TIMEOUT_MS = 10 * 60 * 1000;
 const MATCH_POLL_MS = 2000;
+
+type SignInStep = "opening" | "waiting" | "connecting";
 
 const PRIMARY_BTN =
   "inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-3.5 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-canvas transition hover:bg-[#e0ae66] disabled:opacity-50";
@@ -18,10 +20,33 @@ export function PlexSettingsPanel() {
   const [servers, setServers] = useState<PlexServer[] | null>(null);
   const [choosingServer, setChoosingServer] = useState(false);
   const [authUrl, setAuthUrl] = useState<string | null>(null);
+  const [signInStep, setSignInStep] = useState<SignInStep | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pinTimer = useRef<number | null>(null);
   const popupRef = useRef<Window | null>(null);
+  // Status reads that overlap a change are dropped, so a slow poll can't undo it.
+  const writes = useRef({ latest: 0, pending: 0, finished: 0 });
+
+  const write = useCallback(async (request: () => Promise<PlexStatus>) => {
+    const w = writes.current;
+    const id = ++w.latest;
+    w.pending += 1;
+    try {
+      const next = await request();
+      if (id === w.latest) setStatus(next);
+    } finally {
+      w.pending -= 1;
+      w.finished += 1;
+    }
+  }, []);
+
+  const refreshStatus = useCallback(async () => {
+    const w = writes.current;
+    const finished = w.finished;
+    const next = await api.getPlexStatus();
+    if (w.pending === 0 && w.finished === finished) setStatus(next);
+  }, []);
 
   const stopPinPolling = useCallback(() => {
     if (pinTimer.current !== null) window.clearInterval(pinTimer.current);
@@ -30,6 +55,11 @@ export function PlexSettingsPanel() {
     popupRef.current = null;
     setAuthUrl(null);
   }, []);
+
+  const cancelSignIn = () => {
+    stopPinPolling();
+    setSignInStep(null);
+  };
 
   const loadServers = useCallback(async () => {
     try {
@@ -42,69 +72,80 @@ export function PlexSettingsPanel() {
     }
   }, []);
 
-  const chooseServer = useCallback(async (serverId: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      setStatus(await api.selectPlexServer(serverId));
-      setChoosingServer(false);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+  const chooseServer = useCallback(
+    async (serverId: string) => {
+      setBusy(true);
+      setError(null);
+      try {
+        await write(() => api.selectPlexServer(serverId));
+        setChoosingServer(false);
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [write],
+  );
 
   useEffect(() => {
-    api
-      .getPlexStatus()
-      .then(setStatus)
-      .catch((e: Error) => setError(e.message));
+    refreshStatus().catch((e: Error) => setError(e.message));
     return stopPinPolling;
-  }, [stopPinPolling]);
+  }, [refreshStatus, stopPinPolling]);
 
   const needsServer = Boolean(status?.signed_in && !status.server_id);
   useEffect(() => {
+    if (signInStep === "connecting") return;
     if ((needsServer || choosingServer) && servers === null) void loadServers();
-  }, [needsServer, choosingServer, servers, loadServers]);
+  }, [needsServer, choosingServer, servers, loadServers, signInStep]);
 
   useEffect(() => {
     if (!status?.matching) return;
     const timer = window.setInterval(() => {
-      api.getPlexStatus().then(setStatus).catch(() => {});
+      refreshStatus().catch(() => {});
     }, MATCH_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [status?.matching]);
+  }, [status?.matching, refreshStatus]);
 
   const signIn = async () => {
     setError(null);
+    setSignInStep("opening");
     // Open the window inside the click so popup blockers allow it, then point it at Plex.
     popupRef.current = window.open("", "plex-sign-in", "width=520,height=720");
     try {
       const pin = await api.startPlexSignIn();
       setAuthUrl(pin.auth_url);
+      setSignInStep("waiting");
       if (popupRef.current) popupRef.current.location.href = pin.auth_url;
       const startedAt = Date.now();
+      let checking = false;
       pinTimer.current = window.setInterval(async () => {
+        if (checking) return;
         if (Date.now() - startedAt > PIN_TIMEOUT_MS) {
-          stopPinPolling();
+          cancelSignIn();
           setError("Plex sign-in timed out. Try again.");
           return;
         }
+        checking = true;
         try {
           const res = await api.checkPlexSignIn(pin.pin_id);
           if (!res.signed_in) return;
+          // Say so straight away; finding and connecting the server takes a few seconds.
+          setSignInStep("connecting");
           stopPinPolling();
           setStatus(await api.getPlexStatus());
           const list = await loadServers();
           if (list.length === 1) await chooseServer(list[0].id);
+          setSignInStep(null);
         } catch (e) {
-          stopPinPolling();
+          cancelSignIn();
           setError((e as Error).message);
+        } finally {
+          checking = false;
         }
       }, PIN_POLL_MS);
     } catch (e) {
-      stopPinPolling();
+      cancelSignIn();
       setError((e as Error).message);
     }
   };
@@ -113,11 +154,23 @@ export function PlexSettingsPanel() {
     setBusy(true);
     setError(null);
     try {
-      setStatus(await action());
+      await write(action);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
+    }
+  };
+
+  // Ticks at once; the server catches up behind it, and a failure puts it back.
+  const setPublicLinks = async (enabled: boolean) => {
+    setError(null);
+    setStatus((s) => (s ? { ...s, public_links: enabled } : s));
+    try {
+      await write(() => api.setPlexPublicLinks(enabled));
+    } catch (e) {
+      setStatus((s) => (s ? { ...s, public_links: !enabled } : s));
+      setError((e as Error).message);
     }
   };
 
@@ -163,11 +216,24 @@ export function PlexSettingsPanel() {
 
       {!status ? (
         <p className="mt-3 text-xs text-muted">Loading Plex status…</p>
+      ) : signInStep === "connecting" ? (
+        <p role="status" className="mt-3 inline-flex items-center gap-2 text-xs text-ink/90">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+          Signed in to Plex. Connecting to your server…
+        </p>
       ) : !status.signed_in ? (
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          {authUrl ? (
+          {signInStep === "opening" ? (
+            <span role="status" className="inline-flex items-center gap-2 text-xs text-ink/90">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+              Opening Plex sign-in…
+            </span>
+          ) : authUrl ? (
             <>
-              <span className="text-xs text-ink/90">Finish signing in to Plex in the new window…</span>
+              <span role="status" className="inline-flex items-center gap-2 text-xs text-ink/90">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                Finish signing in to Plex in the new window…
+              </span>
               <a
                 href={authUrl}
                 target="_blank"
@@ -176,7 +242,7 @@ export function PlexSettingsPanel() {
               >
                 Open Plex sign-in
               </a>
-              <button type="button" onClick={stopPinPolling} className={SECONDARY_BTN}>
+              <button type="button" onClick={cancelSignIn} className={SECONDARY_BTN}>
                 Cancel
               </button>
             </>
@@ -225,7 +291,7 @@ export function PlexSettingsPanel() {
               type="checkbox"
               checked={status.public_links}
               disabled={busy}
-              onChange={(e) => void run(() => api.setPlexPublicLinks(e.target.checked))}
+              onChange={(e) => void setPublicLinks(e.target.checked)}
               className="accent-[#d6a054]"
             />
             Show "Play on Plex" on the public showcase
