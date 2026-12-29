@@ -31,11 +31,11 @@ from app.services.media import is_vinyl_format, release_other_medium
 logger = logging.getLogger(__name__)
 
 MEDIA_ART_KEYS = ("labels", "discs", "shells")
-# Names carry the first characters of the gallery's source key, so a rescan never overwrites
+# Names carry the last characters of the gallery's source key, so a rescan never overwrites
 # the files the cache still points to.
 MEDIA_ART_FILENAME_RE = re.compile(r"^rel_(\d+)_(?:face|label|shell)_\d+_[0-9a-f]{8}\.jpg$")
-# Bump when detection changes so cached results are recomputed.
-DETECTOR_VERSION = "1"
+# Bump when detection changes; releases scanned by an older detector are scanned again.
+DETECTOR_VERSION = "2"
 REFRESH_AFTER = timedelta(days=30)
 MAX_PHOTOS = 16
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
@@ -50,6 +50,8 @@ _ANGLES = 64
 _COS = [math.cos(2 * math.pi * k / _ANGLES) for k in range(_ANGLES)]
 _SIN = [math.sin(2 * math.pi * k / _ANGLES) for k in range(_ANGLES)]
 _EDGE_DIST2 = 48 * 48
+# Busy pages never draw a near-complete circle, so a disc this clear needs no other checks.
+_CLEAR_EDGE = 0.9
 
 
 class MediaArtFetchError(Exception):
@@ -149,6 +151,28 @@ def _distinct_edge(im: Image.Image, cx: float, cy: float, r: int) -> bool:
     return inside < 0.3
 
 
+def _plain_grooves(im: Image.Image, cx: float, cy: float, r: int, label_r: int) -> bool:
+    """True when the band between label and rim is bare vinyl rather than printed label paper."""
+    px = im.load()
+    w, h = im.size
+    hits = total = 0
+    for k in (0.5, 0.58, 0.66, 0.74, 0.82, 0.9):
+        rr = r * k
+        if rr <= label_r * 1.15:
+            continue
+        for c, s in zip(_COS, _SIN, strict=True):
+            xi, yi = cx + (rr - 1.5) * c, cy + (rr - 1.5) * s
+            xo, yo = cx + (rr + 1.5) * c, cy + (rr + 1.5) * s
+            if not (0 <= xi < w and 0 <= yi < h and 0 <= xo < w and 0 <= yo < h):
+                continue
+            total += 1
+            a = px[int(xi), int(yi)]
+            b = px[int(xo), int(yo)]
+            if (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2 > _EDGE_DIST2:
+                hits += 1
+    return total > 0 and hits / total < 0.05
+
+
 def find_disc(data: bytes) -> FoundDisc | None:
     """The disc filling a photo (a label close-up, a whole record or a CD face), if any."""
     im = _detection_image(data)
@@ -157,13 +181,18 @@ def find_disc(data: bytes) -> FoundDisc | None:
     if not ROUND_PHOTO_ASPECT[0] <= w / h <= ROUND_PHOTO_ASPECT[1]:
         return None
     cov, r, cx, cy = _best_ring(im, (w / 2, h / 2), (m * 0.44, m * 0.5), max(2, int(m * 0.08)), 2)
-    if cov < 0.6 or not _distinct_edge(im, cx, cy, r):
+    # Picture discs printed right up to the rim look busy just inside it, like a page would.
+    if cov < 0.6 or (cov < _CLEAR_EDGE and not _distinct_edge(im, cx, cy, r)):
         plain = _plain_background_disc(im)
         if plain is None:
             return None
         r, cx, cy = plain
     lcov, lr, lcx, lcy = _best_ring(im, (cx, cy), (r * 0.28, r * 0.42), max(2, int(m * 0.02)), 1)
-    label = (lcx / w, lcy / h, lr / w) if lcov >= 0.85 else None
+    # A dark label on dark vinyl shows a faint ring; bare grooves around it still mark a record.
+    if lcov >= 0.85 or (lcov >= 0.6 and _plain_grooves(im, cx, cy, r, lr)):
+        label = (lcx / w, lcy / h, lr / w)
+    else:
+        label = None
     return FoundDisc(face=(cx / w, cy / h, r / w), label=label)
 
 
@@ -218,8 +247,13 @@ def _release_photos(details: dict[str, Any]) -> list[_Photo]:
 
 
 def _source_key(kind: str, photos: list[_Photo]) -> str:
-    raw = "\n".join([DETECTOR_VERSION, kind, *(p.url for p in photos)])
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    raw = "\n".join([kind, *(p.url for p in photos)])
+    return f"{DETECTOR_VERSION}:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
+
+
+def _from_older_detector(source_key: str) -> bool:
+    # Empty keys mark releases with nothing to scan; they're not tied to a detector version.
+    return bool(source_key) and not source_key.startswith(f"{DETECTOR_VERSION}:")
 
 
 def empty_media_art() -> dict[str, list[str]]:
@@ -404,7 +438,7 @@ class MediaArtService:
                     self.store.upsert_media_art(release_id, source_key=source_key, art=previous)
                     return False
             try:
-                art = await self._detect(release_id, kind, photos, source_key[:8])
+                art = await self._detect(release_id, kind, photos, source_key[-8:])
             except BaseException:
                 self._remove_files(release_id, keep=previous_names)
                 raise
@@ -437,7 +471,11 @@ class MediaArtService:
                     continue
                 seen.add(release_id)
                 row = cached.get(release_id)
-                if row and not _is_stale(row["updated_at"]):
+                if (
+                    row
+                    and not _is_stale(row["updated_at"])
+                    and not _from_older_detector(row["source_key"])
+                ):
                     continue
                 if not media_art_enabled(self.store):
                     break

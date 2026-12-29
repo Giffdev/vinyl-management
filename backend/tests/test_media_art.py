@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import math
 import random
 import re
 from pathlib import Path
@@ -74,6 +75,54 @@ def test_find_disc_tells_records_labels_and_other_photos_apart():
 
     assert find_disc(_cover()) is None
     assert find_disc(_busy_page()) is None
+
+
+def _shaded_table(size: int = 300) -> tuple[Image.Image, ImageDraw.ImageDraw]:
+    im = Image.new("RGB", (size, size))
+    draw = ImageDraw.Draw(im)
+    for y in range(size):
+        shade = 232 - y * 70 // size
+        draw.line((0, y, size, y), (shade, shade - 4, shade - 12))
+    return im, draw
+
+
+def _dots(draw: ImageDraw.ImageDraw, c: float, r: float, ks: tuple[float, ...], fill: str) -> None:
+    for k in ks:
+        for n in range(40):
+            a = 2 * math.pi * n / 40
+            x, y = c + r * k * math.cos(a), c + r * k * math.sin(a)
+            draw.ellipse((x - 5, y - 5, x + 5, y + 5), fill)
+
+
+def test_find_disc_handles_picture_discs_and_faint_labels():
+    size = 300
+    c, r = size / 2, size * 0.48
+
+    # A picture disc printed right up to its rim, on a table that isn't evenly lit.
+    im, draw = _shaded_table()
+    draw.ellipse((c - r, c - r, c + r, c + r), "#111111")
+    _dots(draw, c, r, (0.78, 0.88), "#f1c40f")
+    picture = find_disc(_jpeg(im))
+    assert picture is not None and abs(picture.face[2] - 0.48) < 0.03
+
+    # A dark label on dark vinyl, whose edge only shows around part of it.
+    im, draw = _shaded_table()
+    draw.ellipse((c - r, c - r, c + r, c + r), "#111111")
+    lr = size * 0.17
+    draw.ellipse((c - lr, c - lr, c + lr, c + lr), "#c0392b")
+    draw.pieslice((c - lr, c - lr, c + lr, c + lr), 0, 100, "#1c1c1c")
+    record = find_disc(_jpeg(im))
+    assert record is not None and record.label is not None
+    assert abs(record.label[2] - 0.17) < 0.03
+
+    # A label close-up with a printed ring part way round and lettering around it.
+    im, draw = _shaded_table()
+    draw.ellipse((c - r, c - r, c + r, c + r), "#c0392b")
+    pr = r * 0.36
+    draw.arc((c - pr, c - pr, c + pr, c + pr), 0, 260, "#f5f0e6", 4)
+    _dots(draw, c, r, (0.62, 0.74), "#f5f0e6")
+    close_up = find_disc(_jpeg(im))
+    assert close_up is not None and close_up.label is None
 
 
 class _Gallery:
@@ -259,6 +308,38 @@ async def test_media_art_refresh_keeps_cached_art_when_photo_downloads_fail(tmp_
         assert await service.backfill() == 0
         assert hits == [] and gallery.calls.count(1) == 4
         assert service.start_backfill() is False
+
+
+async def test_media_art_backfill_rescans_releases_found_by_an_older_detector(tmp_path: Path):
+    store = _store_with(tmp_path, {1: "Vinyl", 2: "Vinyl"})
+    gallery = _Gallery({1: [_photo("side-a"), _photo("side-b")], 2: [_photo("sticker")]})
+    files = {"side-a": _record(label=False), "side-b": _record(label=False), "sticker": _cover()}
+
+    async def no_sleep(_s: float) -> None:
+        return None
+
+    async with httpx.AsyncClient(transport=_transport(files, [])) as client:
+        service = MediaArtService(
+            store, gallery, media_dir=tmp_path / "media", http_client=client, sleep_fn=no_sleep
+        )
+        await service.backfill()
+        assert sorted(gallery.calls) == [1, 2]
+        art = store.get_media_art(1)["art"]
+
+        # Yesterday's scans by the previous detector, one of them a Discogs 404.
+        with store.connect() as conn:
+            conn.execute(
+                "UPDATE media_art SET source_key = '0123456789abcdef' WHERE release_id = 1"
+            )
+            conn.execute("UPDATE media_art SET source_key = '' WHERE release_id = 2")
+        gallery.calls.clear()
+        await service.backfill()
+        assert gallery.calls == [1]
+        assert store.get_media_art(1)["art"] == art
+
+        gallery.calls.clear()
+        await service.backfill()
+        assert gallery.calls == []
 
 
 def _app_for(tmp_path: Path, store: VinylStore) -> TestClient:
