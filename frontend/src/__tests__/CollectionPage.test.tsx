@@ -907,6 +907,42 @@ describe("CollectionPage", () => {
     expect(spinBtn).toBeDisabled();
   });
 
+  it("lists every style in the filter panel, including in grouped views", async () => {
+    const user = userEvent.setup();
+    const items = Array.from({ length: 10 }, (_, i) => ({
+      ...SAMPLE_ITEMS[0],
+      instance_id: 900 + i,
+      release_id: 900 + i,
+      title: `Demo Record ${i + 1}`,
+      styles: [`Test Style ${i + 1}`],
+    }));
+    const { container } = render(
+      <CollectionPage
+        items={items}
+        facets={FACETS}
+        stats={null}
+        inboxCount={0}
+        loading={false}
+        onSelectRelease={vi.fn()}
+        onOpenInbox={vi.fn()}
+      />,
+    );
+    const shown = () =>
+      Array.from(container.querySelectorAll("[data-release-card]"), (el) =>
+        el.getAttribute("data-release-card"),
+      );
+
+    await user.click(screen.getByRole("button", { name: "By Artist" }));
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    await user.click(screen.getByRole("button", { name: "Filter by style" }));
+    const styleOptions = within(screen.getByRole("group", { name: "Style options" }));
+    for (let i = 1; i <= 10; i++) {
+      expect(styleOptions.getByRole("checkbox", { name: `Test Style ${i} (1)` })).toBeInTheDocument();
+    }
+    await user.click(styleOptions.getByRole("checkbox", { name: "Test Style 10 (1)" }));
+    expect(shown()).toEqual(["909"]);
+  });
+
   it("collapses and expands mobile search inline while preserving active query state", async () => {
     const user = userEvent.setup();
 

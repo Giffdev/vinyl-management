@@ -714,15 +714,12 @@ export function ShowcaseApp() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const topStyles = useMemo(() => {
+  const styleCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const r of items) {
       for (const s of r.styles) counts.set(s, (counts.get(s) ?? 0) + 1);
     }
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 8)
-      .map(([name]) => name);
+    return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [items]);
 
   const seriesCounts = useMemo(() => {
@@ -1084,47 +1081,6 @@ export function ShowcaseApp() {
       </div>
 
       <div className="filter-popover-body">
-        {groupBy === "none" && topStyles.length > 0 && (
-          <div>
-            <div className="mb-2 font-mono text-[9.5px] uppercase tracking-[0.1em] text-[#796d5e]">
-              Style
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                aria-pressed={styleFilter.length === 0}
-                onClick={() => setStyleFilter([])}
-                className={`rounded-[2px] border px-2 py-0.5 text-[11.5px] transition ${
-                  styleFilter.length === 0
-                    ? "border-[#d6a054] bg-[#d6a054] font-medium text-[#161310]"
-                    : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
-                }`}
-              >
-                All Styles
-              </button>
-              {topStyles.map((style) => (
-                <button
-                  key={style}
-                  type="button"
-                  aria-pressed={styleFilter.includes(style)}
-                  onClick={() =>
-                    setStyleFilter((cur) =>
-                      cur.includes(style) ? cur.filter((s) => s !== style) : [...cur, style],
-                    )
-                  }
-                  className={`rounded-[2px] border px-2 py-0.5 text-[11.5px] transition ${
-                    styleFilter.includes(style)
-                      ? "border-[#d6a054] bg-[#d6a054] font-medium text-[#161310]"
-                      : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
-                  }`}
-                >
-                  {style}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
         <div className="flex flex-col gap-2.5">
           <MultiSelectFilter
             label="Franchise"
@@ -1156,6 +1112,14 @@ export function ShowcaseApp() {
             options={(data?.facets.genres ?? []).map((g) => ({ value: g, label: g }))}
             selected={genreFilter}
             onChange={setGenreFilter}
+          />
+          <MultiSelectFilter
+            label="Style"
+            ariaLabel="Filter by style"
+            allLabel="All Styles"
+            options={styleCounts.map(([name, count]) => ({ value: name, label: name, count }))}
+            selected={styleFilter}
+            onChange={setStyleFilter}
           />
           {(mediumCounts.length > 1 || mediumFilter.length > 0) && (
             <MultiSelectFilter
