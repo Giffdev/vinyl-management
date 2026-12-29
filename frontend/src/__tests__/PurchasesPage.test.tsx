@@ -611,7 +611,7 @@ describe("PurchasesPage", () => {
     const pdfBytes = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52]);
     await user.upload(fileInput, new File([pdfBytes], "amazon.pdf", { type: "application/pdf" }));
 
-    expect(sentScopes).toEqual(["missing_receipts"]);
+    await waitFor(() => expect(sentScopes).toEqual(["missing_receipts"]));
     expect(await screen.findByText("Receipt backfill")).toBeInTheDocument();
     expect(screen.getByLabelText("Scanned date for Already Dated LP")).toHaveValue("2026-01-09");
     await user.click(screen.getByRole("button", { name: "Keep existing: 2026-01-10" }));
@@ -628,7 +628,7 @@ describe("PurchasesPage", () => {
 
     await user.click(screen.getByRole("button", { name: /Missing Dates \(/i }));
     await user.upload(fileInput, new File([pdfBytes], "amazon2.pdf", { type: "application/pdf" }));
-    expect(sentScopes).toEqual(["missing_receipts", "missing_dates"]);
+    await waitFor(() => expect(sentScopes).toEqual(["missing_receipts", "missing_dates"]));
   });
 
   it("switches across the 3 tabs with live count badges and shows conditional inbox alert banner", async () => {
