@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createRef, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cassetteStageGeometry } from "../components/CassetteShell";
 import { resetStageHintSeenForTest, VinylStage, type VinylStageHandle } from "../components/VinylStage";
 import * as liquidSim from "../lib/liquidSim";
 import {
@@ -1333,31 +1334,111 @@ describe("VinylStage drag pull-out", () => {
     expect([packed(0), packed(1), packed(2)]).toEqual([null, "CD", "DVD"]);
   });
 
-  it("shows a tape shell per cassette instead of an LP's gatefold edge", () => {
-    const stage = (formats: Parameters<typeof parseVinylPressing>[0]) => {
+  it("lays a cassette flat in a landscape case with a tape shell per cassette standing out of the top", () => {
+    const stage = (
+      formats: Parameters<typeof parseVinylPressing>[0],
+      props: { initialIsPlayingPreview?: boolean; initialPlayingDiscIdx?: number } = {},
+    ) => {
       const spec = parseVinylPressing(formats);
       // The detail pages hand cassettes to the stage without discs to pull out.
       const pressing = spec.hasDisc ? spec : { ...spec, discs: [] };
-      const { container, unmount } = render(<Harness pressing={pressing} />);
+      const { container, unmount } = render(<Harness pressing={pressing} {...props} />);
+      const stageEl = container.querySelector<HTMLElement>(".sleeve-stage");
       const result = {
         shells: container.querySelectorAll(".cassette-shell").length,
+        spinning: Array.from(container.querySelectorAll(".cassette-shell[data-spinning]")).map((el) =>
+          el.getAttribute("data-shell-idx"),
+        ),
+        caseKind: container.querySelector('[data-testid="cassette-case"]')?.getAttribute("data-case") ?? null,
         lpEdge: container.querySelector(".pkg-edge-right") !== null,
-        stageClass: container.querySelector(".sleeve-stage")?.className ?? "",
+        lpBoxSpine: container.querySelector(".pkg-spine") !== null,
+        stageClass: stageEl?.className ?? "",
+        stageH: stageEl?.style.getPropertyValue("--cas-stage-h") ?? "",
+        sizerH:
+          container.querySelector<HTMLElement>(".sleeve-stage-sizer")?.style.getPropertyValue("--base-h") ?? "",
       };
       unmount();
       return result;
     };
-    const tape = { name: "Cassette", qty: "2", text: "", descriptions: ["Album"] };
-    expect(stage([tape])).toMatchObject({ shells: 2, lpEdge: false });
-    expect(stage([tape]).stageClass).toContain("has-cassette");
-    expect(stage([{ ...tape, qty: "5" }]).shells).toBe(3);
+    const tape = { name: "Cassette", qty: "1", text: "", descriptions: ["Album"] };
+    const single = stage([tape]);
+    expect(single).toMatchObject({ shells: 1, caseKind: "norelco", lpEdge: false, spinning: [] });
+    expect(single.stageClass).toContain("has-cassette");
+    expect(single.sizerH).toBe(single.stageH);
+
+    const double = stage([{ ...tape, qty: "2" }]);
+    expect(double).toMatchObject({ shells: 2, caseKind: "box", lpEdge: false });
+    expect(parseFloat(double.stageH)).toBeGreaterThan(parseFloat(single.stageH));
+    expect(stage([{ ...tape, qty: "5" }])).toMatchObject({ shells: 3, caseKind: "box", lpBoxSpine: false });
+    expect(
+      stage([{ ...tape, qty: "2" }], { initialIsPlayingPreview: true, initialPlayingDiscIdx: 1 }).spinning,
+    ).toEqual(["1"]);
+
     expect(stage([{ name: "Vinyl", qty: "2", text: "", descriptions: ["LP"] }])).toMatchObject({
       shells: 0,
+      caseKind: null,
       lpEdge: true,
     });
     expect(stage([{ name: "File", qty: "2", text: "", descriptions: ["FLAC"] }])).toMatchObject({
       shells: 0,
+      caseKind: null,
       lpEdge: false,
     });
+  });
+
+  it("slides every standing tape shell back down into its case before the cassette stage closes", async () => {
+    const spec = parseVinylPressing([{ name: "Cassette", qty: "2", text: "", descriptions: ["Album"] }]);
+    const handleRef = createRef<VinylStageHandle | null>();
+    const { container } = render(<Harness pressing={{ ...spec, discs: [] }} stageHandleRef={handleRef} />);
+    const g = cassetteStageGeometry(2, true);
+
+    let settled = false;
+    let retract: Promise<void> = Promise.resolve();
+    await act(async () => {
+      retract = handleRef.current!.retractDiscs().then(() => {
+        settled = true;
+      });
+      await Promise.resolve();
+    });
+    const sinks = animRecords.filter((r) => r.el.classList.contains("cassette-shell"));
+    expect(sinks).toHaveLength(2);
+    for (const rec of sinks) {
+      const i = Number(rec.el.getAttribute("data-shell-idx"));
+      expect(rec.keyframes[rec.keyframes.length - 1]).toMatchObject({
+        transform: `translateY(${g.rise + i * g.step}px)`,
+        opacity: 0,
+      });
+    }
+    expect(settled).toBe(false);
+
+    await act(async () => {
+      sinks.forEach((rec) => rec.anim.onfinish?.({} as AnimationPlaybackEvent));
+      await retract;
+    });
+    expect(settled).toBe(true);
+    expect(container.querySelectorAll(".cassette-shell")).toHaveLength(2);
+  });
+
+  it("keeps the cassette case at a Norelco case's shape and hides each shell inside it until it rises", () => {
+    for (const [count, boxed] of [
+      [1, false],
+      [2, true],
+      [3, true],
+    ] as const) {
+      const g = cassetteStageGeometry(count, boxed);
+      expect(g.caseW / g.caseH).toBeCloseTo(109 / 69, 1);
+      // Sunk by its lift, a shell's top meets the case's top edge, so it must fit within the case.
+      expect(g.shellH).toBeLessThanOrEqual(g.caseH);
+      expect(g.shellX).toBeGreaterThanOrEqual(0);
+      // Risen, the front shell shows its label and reel window (the top 62% of a shell).
+      expect(g.rise / g.shellH).toBeGreaterThanOrEqual(0.62);
+      expect(g.height).toBe(g.caseH + g.rise + (g.shells - 1) * g.step);
+    }
+    const box = cassetteStageGeometry(2, true);
+    expect(box.artX * 2 + box.art).toBe(box.caseW);
+    // The Norelco case keeps the art at its left and leaves the rest for the J-card panel.
+    const norelco = cassetteStageGeometry(1, false);
+    expect(norelco.artX).toBe(norelco.artY);
+    expect(norelco.caseW - norelco.art - norelco.artX * 2).toBeGreaterThan(norelco.art / 2);
   });
 });
