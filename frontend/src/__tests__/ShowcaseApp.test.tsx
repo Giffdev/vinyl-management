@@ -1052,6 +1052,41 @@ describe("ShowcaseApp", () => {
     }
   });
 
+  it("counts each medium's units in the header of a mixed collection", async () => {
+    const items = [
+      {
+        ...MOCK_DATA.items[0],
+        release_id: 701,
+        formats: [{ name: "Vinyl", qty: "2", text: null, descriptions: ["LP"] }],
+        disc_count: 2,
+      },
+      {
+        ...MOCK_DATA.items[1],
+        release_id: 702,
+        title: "Tape Edition",
+        formats: [{ name: "Cassette", qty: "2", text: null, descriptions: ["Album"] }],
+        disc_count: 2,
+      },
+      {
+        ...MOCK_DATA.items[1],
+        release_id: 703,
+        title: "Optical Edition",
+        formats: [{ name: "CD", qty: "1", text: null, descriptions: ["Album"] }],
+        disc_count: 1,
+      },
+    ];
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...MOCK_DATA, total_records: 3, total_discs: 2, items }),
+    } as Response);
+    const user = userEvent.setup();
+    render(<ShowcaseApp />);
+    expect(await screen.findByText("3 Releases · 2 LPs · 2 Cassettes · 1 CD")).toBeInTheDocument();
+
+    await user.type(screen.getByPlaceholderText(/Search title/i), "definitely-no-match-zzz");
+    expect(await screen.findByText("No matching releases")).toBeInTheDocument();
+  });
+
   it("filters the shelf by media when the collection mixes vinyl and CDs", async () => {
     const items = [
       MOCK_DATA.items[0],
@@ -2354,12 +2389,13 @@ describe("ShowcaseApp", () => {
     }
   });
 
-  it("uses Releases · Discs counts for mixed media and shows vinyl-only DNA empty state", async () => {
+  it("counts CDs as CDs in a CD-only header and shows vinyl-only DNA empty state", async () => {
     const cdOnlyData: ShowcaseCollectionData = {
       title: "Demo Optical Shelf",
       generated_at: "2026-12-28T09:00:00Z",
       total_records: 1,
-      total_discs: 2,
+      // The exporter's total_discs only counts vinyl.
+      total_discs: 0,
       items: [
         {
           release_id: 901,
@@ -2405,7 +2441,7 @@ describe("ShowcaseApp", () => {
 
     const user = userEvent.setup();
     render(<ShowcaseApp />);
-    expect(await screen.findByText("1 Release · 2 Discs")).toBeInTheDocument();
+    expect(await screen.findByText("1 Release · 2 CDs")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Collector DNA" }));
     expect(await screen.findByText("0 Records · 0 LPs")).toBeInTheDocument();

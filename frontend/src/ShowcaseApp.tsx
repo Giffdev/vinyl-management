@@ -44,7 +44,7 @@ import {
   formatEditionStamp,
   isDiscogsNumberedFormat,
 } from "./lib/format";
-import { isNonVinylRelease } from "./lib/media";
+import { isNonVinylRelease, mediaUnitCounts } from "./lib/media";
 import { mediaTypeLabel } from "./lib/mediaType";
 import { pickRandomReleaseId, rememberRandomPick } from "./lib/randomSpin";
 import {
@@ -407,6 +407,10 @@ export function ShowcaseApp() {
   const hasNonVinyl = useMemo(
     () => items.some((item) => isNonVinylRelease(item.formats)),
     [items],
+  );
+  const mediaUnits = useMemo(
+    () => (hasNonVinyl ? mediaUnitCounts(items).join(" · ") : ""),
+    [hasNonVinyl, items],
   );
   const artistSortNames = useMemo(
     () => toArtistSortNames(data?.artist_sort_names),
@@ -1255,14 +1259,10 @@ export function ShowcaseApp() {
                       : data.total_records === 1
                         ? "Record"
                         : "Records"}{" "}
-                    · {data.total_discs}{" "}
+                    ·{" "}
                     {hasNonVinyl
-                      ? data.total_discs === 1
-                        ? "Disc"
-                        : "Discs"
-                      : data.total_discs === 1
-                        ? "LP"
-                        : "LPs"}
+                      ? mediaUnits
+                      : `${data.total_discs} ${data.total_discs === 1 ? "LP" : "LPs"}`}
                   </div>
                 )}
               </div>
@@ -1679,7 +1679,11 @@ export function ShowcaseApp() {
               ) : filtered.length === 0 ? (
                 <div className="py-20 text-center">
                   <p className="font-serif text-lg text-[#f2ece1]">
-                    {items.length ? "No matching pressings" : "No records yet"}
+                    {items.length
+                      ? hasNonVinyl
+                        ? "No matching releases"
+                        : "No matching pressings"
+                      : "No records yet"}
                   </p>
                   <p className="mt-1 text-xs text-[#796d5e]">
                     {items.length

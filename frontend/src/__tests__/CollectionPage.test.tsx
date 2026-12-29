@@ -1323,4 +1323,33 @@ describe("CollectionPage", () => {
     await user.click(screen.getByRole("button", { name: "Reset filters" }));
     expect(screen.getByText("The Odyssey OST")).toBeInTheDocument();
   });
+
+  it("says releases rather than pressings when nothing matches in a collection with CDs", async () => {
+    const user = userEvent.setup();
+    const withCd = [
+      ...SAMPLE_ITEMS,
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 9,
+        release_id: 909,
+        title: "Optical Only",
+        formats: [{ name: "CD", qty: "1", text: "", descriptions: ["Album"] }],
+      },
+    ];
+    render(
+      <CollectionPage
+        items={withCd}
+        facets={FACETS}
+        stats={null}
+        inboxCount={0}
+        loading={false}
+        onSelectRelease={vi.fn()}
+        onOpenInbox={vi.fn()}
+      />,
+    );
+
+    await user.type(screen.getByPlaceholderText(/Search title/i), "definitely-no-match-zzz");
+    expect(screen.getByText("No matching releases")).toBeInTheDocument();
+    expect(screen.queryByText("No matching pressings")).not.toBeInTheDocument();
+  });
 });

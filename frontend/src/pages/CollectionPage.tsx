@@ -45,6 +45,7 @@ import {
   isDiscogsNumberedFormat,
 } from "../lib/format";
 import { mediaTypeLabel } from "../lib/mediaType";
+import { isNonVinylRelease } from "../lib/media";
 import { pickRandomReleaseId, rememberRandomPick } from "../lib/randomSpin";
 import {
   ARTIST_SORT_FIELDS,
@@ -525,6 +526,7 @@ export const CollectionPage = memo(function CollectionPage({
   }, [items]);
 
   const mediumCounts = useMemo(() => countMediaTypes(items), [items]);
+  const hasNonVinyl = useMemo(() => items.some((item) => isNonVinylRelease(item.formats)), [items]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -1700,7 +1702,9 @@ export const CollectionPage = memo(function CollectionPage({
             )
           ) : (
             <div className="shelf-empty-state border-b border-[rgba(242,236,225,0.08)] py-16 text-center">
-              <p className="font-serif text-xl text-[#f2ece1]">No matching pressings</p>
+              <p className="font-serif text-xl text-[#f2ece1]">
+                {hasNonVinyl ? "No matching releases" : "No matching pressings"}
+              </p>
               <p className="mt-1 text-xs text-[#a39686]">
                 Try clearing your search or active filter selection.
               </p>
