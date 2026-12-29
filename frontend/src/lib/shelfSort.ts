@@ -37,11 +37,11 @@ export function readShelfSort<K extends string>(
 const alphabet = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
 const LEADING_ARTICLE = /^(?:the|an|a)\s+/i;
-// "Nathaniel Rateliff And The Night Sweats", "Tom Petty & The Heartbreakers"
+// "Tom Petty And The Heartbreakers", "Bob Marley & The Wailers"
 const BACKING_BAND = /\s+(?:&|\+|and|with)\s+(?:the|his|her|their)\s+.*$/i;
-// "Dave Matthews Band", "The Jimi Hendrix Experience"
+// "Steve Miller Band", "The Dave Brubeck Quartet"
 const NAMED_BAND = /\s+(?:band|experience|trio|quartet|quintet)$/i;
-// "The Decemberists", "Iron And Wine", "Death Cab For Cutie", "London Symphony Orchestra"
+// "The Beatles", "Simon & Garfunkel", "Rage Against The Machine", "Royal Philharmonic Orchestra"
 const BAND_NAME =
   /^the\s|\s(?:&|\+|and|for|of|on|in|the|n'|'n')\s|\s(?:orchestra|symphony|philharmonic|ensemble|choir|singers)$/i;
 const SURNAME_PARTICLES = new Set(["da", "de", "del", "della", "der", "di", "du", "la", "le", "van", "von"]);
@@ -62,7 +62,7 @@ function surnameFirst(name: string): string {
 }
 
 // Surname first for people and bands named after one; other band names stay as written.
-// MusicBrainz sort names ("Dylan, Bob", "Massive Attack") win over this name-only guess,
+// MusicBrainz sort names ("Mitchell, Joni", "Daft Punk") win over this name-only guess,
 // which can't tell a two-word band from a person.
 export function lastNameKey(name: string, sortNames?: ArtistSortNames): string {
   const full = cleanArtistName(name).trim();
@@ -103,7 +103,7 @@ function compareArtistNames(
 
 type ArtistGroup = { title: string; key?: string; items: readonly unknown[] };
 
-// A combined shelf ("Hans Zimmer & Benjamin Wallfisch") files under its first credited artist.
+// A combined shelf ("Trent Reznor & Atticus Ross") files under its first credited artist.
 function groupLeadArtist(group: ArtistGroup): string {
   return group.key?.includes("|") ? group.key.split("|")[0] : group.title;
 }
@@ -129,7 +129,7 @@ export function compareArtistGroups(
   return sort.sortBy === "count" ? name : name * dir;
 }
 
-// "A Moon Shaped Pool" files under M and "The Wall" under W, like artist names.
+// "A Hard Day's Night" files under H and "The Joshua Tree" under J, like artist names.
 export function compareTitles(a: string, b: string): number {
   const key = (title: string) => title.trim().replace(LEADING_ARTICLE, "");
   return alphabet.compare(key(a), key(b)) || alphabet.compare(a, b);

@@ -1289,7 +1289,7 @@ describe("ShowcaseApp", () => {
   });
 
   it("sorts artist shelves and records by last name, filing person-named bands under the surname", async () => {
-    const artists = ["Dave Matthews Band", "Bob Dylan", "The Decemberists", "Billie Eilish"];
+    const artists = ["Dax Mercer Band", "Bo Drake", "The Dellwoods", "Bea Ellery"];
     const items = artists.flatMap((artist, i) =>
       [1, 2].map((n) => ({
         ...MOCK_DATA.items[0],
@@ -1317,10 +1317,10 @@ describe("ShowcaseApp", () => {
     const headings = () =>
       Array.from(container.querySelectorAll(".shelf-group-header h2"), (h) => h.textContent);
     await waitFor(() =>
-      expect(headings()).toEqual(["Billie Eilish", "Bob Dylan", "Dave Matthews Band", "The Decemberists"]),
+      expect(headings()).toEqual(["Bea Ellery", "Bo Drake", "Dax Mercer Band", "The Dellwoods"]),
     );
     await user.selectOptions(screen.getByLabelText("Sort artists by"), "last_name");
-    expect(headings()).toEqual(["The Decemberists", "Bob Dylan", "Billie Eilish", "Dave Matthews Band"]);
+    expect(headings()).toEqual(["The Dellwoods", "Bo Drake", "Bea Ellery", "Dax Mercer Band"]);
   });
 
   it("gives every franchise its own shelf, while artist grouping still folds 1-record artists", async () => {
