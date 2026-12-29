@@ -49,6 +49,8 @@ export interface ShowcaseRelease {
   disc_count: number;
   external_listen_url?: string | null;
   external_listen_label?: string | null;
+  plex_url?: string | null;
+  plex_app_url?: string | null;
   purchase_date?: string | null;
 }
 

@@ -30,6 +30,7 @@ from app.services.palette import (
     extract_true_cover_colors,
     load_true_palettes_cache,
 )
+from app.services.plex_service import plex_release_urls
 from app.services.preview_service import (
     infer_external_listen_label,
     is_valid_external_listen_url,
@@ -446,6 +447,9 @@ def build_showcase_payload(
     true_palettes = load_true_palettes_cache(covers_dir.parent / TRUE_PALETTES_CACHE_NAME)
     previews_map = store.list_all_track_previews()
     meta_map = store.list_release_preview_meta()
+    plex_connection = store.get_plex_connection()
+    # Plex links only work for friends the server is shared with, so they stay opt-in.
+    plex_links = store.list_plex_links() if plex_connection["public_links"] else {}
     thumbs_dir = covers_dir / "thumbs"
 
     items: list[dict[str, Any]] = []
@@ -591,6 +595,12 @@ def build_showcase_payload(
             if ext_url
             else None
         )
+        plex_link = plex_links.get(rid)
+        plex_urls = (
+            plex_release_urls(plex_connection.get("server_id"), plex_link["rating_key"])
+            if plex_link
+            else None
+        )
 
         purchase_row = purchases.get(rid)
         raw_pdate = str(purchase_row.get("purchase_date") or "").strip() if purchase_row else ""
@@ -630,6 +640,7 @@ def build_showcase_payload(
                 "disc_count": disc_count,
                 "external_listen_url": ext_url,
                 "external_listen_label": ext_label,
+                **(plex_urls or {}),
                 "purchase_date": purchase_date,
             }
         )

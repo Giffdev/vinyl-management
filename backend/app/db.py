@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -486,6 +487,33 @@ CREATE TABLE IF NOT EXISTS track_previews (
     PRIMARY KEY (release_id, track_index)
 );
 CREATE INDEX IF NOT EXISTS idx_track_previews_release ON track_previews(release_id);
+
+-- Plex lives outside the settings table so the account token never reaches JSON backups.
+CREATE TABLE IF NOT EXISTS plex_connection (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    client_identifier TEXT NOT NULL,
+    account_token TEXT,
+    server_id TEXT,
+    server_name TEXT,
+    public_links INTEGER NOT NULL DEFAULT 0,
+    matched_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS release_plex_links (
+    release_id INTEGER PRIMARY KEY,
+    rating_key TEXT NOT NULL,
+    plex_title TEXT NOT NULL DEFAULT '',
+    plex_artist TEXT NOT NULL DEFAULT '',
+    score REAL NOT NULL DEFAULT 0.0,
+    matched_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS release_plex_tracks (
+    release_id INTEGER NOT NULL,
+    track_index INTEGER NOT NULL,
+    part_key TEXT NOT NULL,
+    PRIMARY KEY (release_id, track_index)
+);
 """
 
 _TRIAGE_CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
@@ -4401,6 +4429,86 @@ class VinylStore:
         with self.connect() as conn:
             conn.execute("DELETE FROM track_previews WHERE release_id = ?", (rid,))
             conn.execute("DELETE FROM release_preview_meta WHERE release_id = ?", (rid,))
+
+    # ── Plex ─────────────────────────────────────────────────────────────────
+    def get_plex_connection(self) -> dict[str, Any]:
+        """The single Plex connection row, created with a stable client id on first use."""
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO plex_connection (id, client_identifier) VALUES (1, ?)",
+                (str(uuid.uuid4()),),
+            )
+            row = conn.execute("SELECT * FROM plex_connection WHERE id = 1").fetchone()
+        data = dict(row)
+        data["public_links"] = bool(data["public_links"])
+        return data
+
+    def update_plex_connection(self, **fields: Any) -> dict[str, Any]:
+        allowed = {"account_token", "server_id", "server_name", "public_links", "matched_at"}
+        updates = {k: v for k, v in fields.items() if k in allowed}
+        self.get_plex_connection()
+        if updates:
+            assignments = ", ".join(f"{k} = ?" for k in updates)
+            values = [int(v) if k == "public_links" else v for k, v in updates.items()]
+            with self.connect() as conn:
+                conn.execute(f"UPDATE plex_connection SET {assignments} WHERE id = 1", values)
+        return self.get_plex_connection()
+
+    def clear_plex_connection(self) -> None:
+        """Forget the Plex account, server and links; the client id is kept."""
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE plex_connection SET account_token = NULL, server_id = NULL, "
+                "server_name = NULL, public_links = 0, matched_at = NULL WHERE id = 1"
+            )
+            conn.execute("DELETE FROM release_plex_links")
+            conn.execute("DELETE FROM release_plex_tracks")
+
+    def replace_plex_links(self, links: list[dict[str, Any]]) -> None:
+        """Replace every album link, plus the per-track audio files listed in link["tracks"]."""
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute("DELETE FROM release_plex_links")
+            conn.execute("DELETE FROM release_plex_tracks")
+            conn.executemany(
+                "INSERT INTO release_plex_tracks (release_id, track_index, part_key) "
+                "VALUES (?, ?, ?)",
+                [
+                    (int(link["release_id"]), int(track["track_index"]), str(track["part_key"]))
+                    for link in links
+                    for track in link.get("tracks") or []
+                ],
+            )
+            conn.executemany(
+                "INSERT INTO release_plex_links "
+                "(release_id, rating_key, plex_title, plex_artist, score, matched_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        int(link["release_id"]),
+                        str(link["rating_key"]),
+                        str(link.get("plex_title") or ""),
+                        str(link.get("plex_artist") or ""),
+                        float(link.get("score") or 0.0),
+                        now,
+                    )
+                    for link in links
+                ],
+            )
+
+    def list_plex_links(self) -> dict[int, dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM release_plex_links").fetchall()
+        return {int(r["release_id"]): dict(r) for r in rows}
+
+    def list_plex_tracks(self, release_id: int) -> dict[int, str]:
+        """Plex audio file (part key) for each matched track index of one release."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT track_index, part_key FROM release_plex_tracks WHERE release_id = ?",
+                (int(release_id),),
+            ).fetchall()
+        return {int(r["track_index"]): str(r["part_key"]) for r in rows}
 
     def list_track_previews_missing_artist(self) -> list[dict[str, Any]]:
         with self.connect() as conn:

@@ -1,4 +1,12 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1934,6 +1942,8 @@ describe("ReleaseDetailPage", () => {
       thumb: null,
       external_listen_url: "https://open.spotify.com/album/demo123",
       external_listen_label: "Spotify",
+      plex_url: "https://app.plex.tv/desktop/#!/server/abc/details?key=%2Flibrary%2Fmetadata%2F7",
+      plex_app_url: "plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F7&server=abc",
     };
     vi.stubGlobal(
       "fetch",
@@ -1962,6 +1972,32 @@ describe("ReleaseDetailPage", () => {
       "href",
       "https://open.spotify.com/album/demo123",
     );
+
+    // iPhones and iPads open the album in the Plex app instead of Plex Web
+    const plexLink = screen.getByRole("link", { name: /Play on Plex/i });
+    expect(plexLink.getAttribute("href")).toMatch(/^https:\/\/app\.plex\.tv\//);
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone)");
+    cleanup();
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    const appLink = await screen.findByRole("link", { name: /Play on Plex/i });
+    expect(appLink).toHaveAttribute(
+      "href",
+      "plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F7&server=abc",
+    );
+    expect(appLink).not.toHaveAttribute("target");
   });
 
   it("collapses Videos section by default, toggles open/closed, and resets when switching releases", async () => {

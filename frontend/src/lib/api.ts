@@ -26,6 +26,8 @@ import type {
   PreviewSongSearchResponse,
   PreviewStatusResponse,
   PreviewStorefront,
+  PlexServer,
+  PlexStatus,
   PurchaseInput,
   PurchaseRecord,
   ReceiptDetailsUpdateInput,
@@ -518,6 +520,25 @@ export const api = {
     request<ShowcaseStatusResponse>("/api/showcase/export", { method: "POST" }),
 
   getPreviewStatus: () => request<PreviewStatusResponse>("/api/previews/status"),
+
+  getPlexStatus: () => request<PlexStatus>("/api/plex"),
+  startPlexSignIn: () =>
+    request<{ pin_id: number; auth_url: string }>("/api/plex/pin", { method: "POST" }),
+  checkPlexSignIn: (pinId: number) =>
+    request<{ signed_in: boolean }>(`/api/plex/pin/${pinId}/check`, { method: "POST" }),
+  listPlexServers: () => request<{ servers: PlexServer[] }>("/api/plex/servers"),
+  selectPlexServer: (serverId: string) =>
+    request<PlexStatus>("/api/plex/server", {
+      method: "PUT",
+      body: JSON.stringify({ server_id: serverId }),
+    }),
+  startPlexMatch: () => request<PlexStatus>("/api/plex/match", { method: "POST" }),
+  setPlexPublicLinks: (publicLinks: boolean) =>
+    request<PlexStatus>("/api/plex", {
+      method: "PATCH",
+      body: JSON.stringify({ public_links: publicLinks }),
+    }),
+  disconnectPlex: () => request<PlexStatus>("/api/plex", { method: "DELETE" }),
   searchPreviewAlbums: (
     query: string,
     storefront: PreviewStorefront = "us",

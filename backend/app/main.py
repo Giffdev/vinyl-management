@@ -25,6 +25,7 @@ from app.routers import (
     collection,
     covers,
     health,
+    plex,
     previews,
     purchases,
     series,
@@ -38,6 +39,7 @@ from app.services.importer import import_legacy_json_dir
 from app.services.llm_client import LLMClient
 from app.services.musicbrainz_artists import MusicBrainzArtistService
 from app.services.notifier import NotifierService
+from app.services.plex_service import PlexService
 from app.services.preview_service import PreviewService
 from app.services.showcase_exporter import ShowcaseExporter
 from app.services.sync_service import SyncService
@@ -83,13 +85,19 @@ def create_app(
         llm_client=resolved_llm,
         on_previews_changed=resolved_showcase.schedule_export,
     )
+    resolved_plex = PlexService(resolved_store, on_links_changed=resolved_showcase.schedule_export)
+
+    def on_collection_changed() -> None:
+        resolved_showcase.schedule_export()
+        resolved_plex.start_match()
+
     resolved_sync = SyncService(
         resolved_store,
         resolved_client,
         username=resolved_settings.discogs_username,
         timezone_name=resolved_settings.timezone_name,
         enable_scheduler=resolved_settings.enable_scheduler,
-        on_collection_changed=resolved_showcase.schedule_export,
+        on_collection_changed=on_collection_changed,
         musicbrainz_artists=(
             MusicBrainzArtistService(
                 resolved_store, api_base=resolved_settings.musicbrainz_api_base
@@ -145,6 +153,7 @@ def create_app(
         try:
             yield
         finally:
+            await resolved_plex.stop()
             await resolved_previews.stop()
             await resolved_showcase.stop()
             await resolved_triage_queue.stop()
@@ -172,6 +181,7 @@ def create_app(
     app.state.triage_queue = resolved_triage_queue
     app.state.showcase_exporter = resolved_showcase
     app.state.preview_service = resolved_previews
+    app.state.plex_service = resolved_plex
     app.state.session_secret = resolve_session_secret(resolved_settings)
     app.state.login_rate_limiter = LoginRateLimiter()
 
@@ -231,6 +241,7 @@ def create_app(
     app.include_router(health.router, prefix="/api")
     app.include_router(collection.router, prefix="/api")
     app.include_router(previews.router, prefix="/api")
+    app.include_router(plex.router, prefix="/api")
     app.include_router(series.router, prefix="/api")
     app.include_router(covers.router, prefix="/api")
     app.include_router(stats.router, prefix="/api")

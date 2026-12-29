@@ -10,6 +10,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PlexSettingsPanel } from "../components/PlexSettingsPanel";
 import { PreviewCurationPanel } from "../components/PreviewCurationPanel";
 import { api } from "../lib/api";
 import { useSlidingPill } from "../lib/useSlidingPill";
@@ -1617,6 +1618,8 @@ export function SettingsPage({
               </div>
             </div>
           </section>
+
+          <PlexSettingsPanel />
 
           <section data-testid="keyless-vs-ai-panel">
             <div className="mb-4 flex flex-wrap items-start justify-between gap-3">

@@ -36,6 +36,7 @@ import { CoverPickerModal } from "../components/CoverPickerModal";
 import { DiscogsLinksMenu } from "../components/DiscogsLinksMenu";
 import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
+import { PlexListenLink } from "../components/PlexListenLink";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
 import { TracklistView } from "../components/TracklistView";
 import { mediaTypeLabel } from "../lib/mediaType";
@@ -79,6 +80,7 @@ import {
   type GlobalTrackPreviewController,
   type NowPlayingMeta,
   type PreviewQueueItem,
+  trackAudioUrl,
   useTrackPreviewAudio,
 } from "../lib/useTrackPreviewAudio";
 import {
@@ -423,9 +425,12 @@ export function ReleaseDetailPage({
   );
   const previewAudio = globalPreview ? globalPreview.preview : localPreviewAudio;
   const hasAnyPreview = useMemo(
-    () => Boolean(activeDetail?.tracklist.some((t) => Boolean(t.preview_url))),
+    () => Boolean(activeDetail?.tracklist.some((t) => Boolean(trackAudioUrl(t)))),
     [activeDetail?.tracklist],
   );
+  const audioLabel = activeDetail?.tracklist.some((t) => Boolean(t.plex_stream_url))
+    ? "Plays from Plex"
+    : "Audio Preview";
   const heroItem: ReleaseSummary | null =
     activeDetail ??
     (initialSummary && initialSummary.release_id === releaseId ? initialSummary : null);
@@ -2822,7 +2827,7 @@ export function ReleaseDetailPage({
 
                   {hasAnyPreview && (
                     <div className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.5)]">
-                      Audio Preview
+                      {audioLabel}
                     </div>
                   )}
 
@@ -3207,7 +3212,7 @@ export function ReleaseDetailPage({
                         <div className="flex flex-wrap items-center gap-2">
                           {hasAnyPreview && (
                             <span className="rounded-[2px] border border-[rgba(246,241,232,0.14)] px-1.5 py-px font-mono text-[8.8px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.56)]">
-                              Audio Preview
+                              {audioLabel}
                             </span>
                           )}
                           {activeDetail.external_listen_url && (
@@ -3223,6 +3228,10 @@ export function ReleaseDetailPage({
                               <ExternalLink className="h-2.5 w-2.5" />
                             </a>
                           )}
+                          <PlexListenLink
+                            webUrl={activeDetail.plex_url}
+                            appUrl={activeDetail.plex_app_url}
+                          />
                           {pressing.hasDisc && discSides.length > 0 && showAllTracks && pressing.discs.length === 1 && (
                             <button
                               type="button"

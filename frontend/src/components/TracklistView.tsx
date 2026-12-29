@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { DiscSideGroup } from "../lib/vinylPressing";
 import {
   formatPreviewTime,
+  trackAudioUrl,
   type TrackPreviewState,
   usePreviewPlaybackTime,
 } from "../lib/useTrackPreviewAudio";
@@ -178,8 +179,10 @@ export function TracklistView({
     : "grid-cols-[26px_minmax(28px,auto)_minmax(0,1fr)_auto]";
 
   const renderRow = (t: TrackItem, key: string, trackIndex: number) => {
-    const hasPreview = Boolean(preview && t.preview_url);
-    const isUnavailable = Boolean(preview && t.type !== "heading" && !t.preview_url);
+    const audioUrl = trackAudioUrl(t);
+    const fromPlex = Boolean(t.plex_stream_url);
+    const hasPreview = Boolean(preview && audioUrl);
+    const isUnavailable = Boolean(preview && t.type !== "heading" && !audioUrl);
     const showUnavailableTip = isUnavailable && unavailableTipKey === key;
     const isActive = Boolean(preview && preview.playingKey === key);
     const isPlaying = isActive && Boolean(preview?.isPlaying);
@@ -191,7 +194,7 @@ export function TracklistView({
     );
     const matchedArtist = t.matched_artist?.trim() || "";
     const showAttribution = Boolean(
-      showMatchMeta && t.preview_url && (matchedArtist || titleDiffers),
+      showMatchMeta && t.preview_url && !fromPlex && (matchedArtist || titleDiffers),
     );
     const isAiMatch = t.match_score === 0.92 || t.match_score === 0.8;
 
@@ -207,24 +210,33 @@ export function TracklistView({
         }`}
       >
         <div className="relative flex h-6 w-6 items-center justify-center">
-          {hasPreview && preview && t.preview_url ? (
+          {hasPreview && preview && audioUrl ? (
             <button
               type="button"
               data-preview-btn
-              aria-label={isPlaying ? `Pause ${t.title}` : `Preview ${t.title}`}
+              data-plex-track={fromPlex ? "true" : undefined}
+              aria-label={
+                isPlaying ? `Pause ${t.title}` : fromPlex ? `Play ${t.title}` : `Preview ${t.title}`
+              }
               aria-pressed={isPlaying}
               title={
-                isError
-                  ? "Preview unavailable"
-                  : isPlaying
-                    ? "Pause preview"
-                    : "Play preview"
+                fromPlex
+                  ? isError
+                    ? "Couldn't play this track from Plex"
+                    : isPlaying
+                      ? "Pause"
+                      : "Play the full track from Plex"
+                  : isError
+                    ? "Preview unavailable"
+                    : isPlaying
+                      ? "Pause preview"
+                      : "Play preview"
               }
               onClick={(e) => {
                 suppressTrackHoverUntilPointerMove(e.clientX, e.clientY);
                 const startingPlayback = !isPlaying;
                 setUnavailableTipKey(null);
-                preview.toggleTrack(key, t.preview_url!, t.title);
+                preview.toggleTrack(key, audioUrl, t.title);
                 if (startingPlayback) {
                   onTrackPlay?.(t, key);
                 }
