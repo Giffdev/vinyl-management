@@ -4,7 +4,6 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
 from app.models import (
-    BackCoverInput,
     BackCoverResponse,
     CoverApplyInput,
     CoverAuditInfo,
@@ -14,9 +13,11 @@ from app.models import (
     CoverPaletteInfo,
     CoverPaletteResponse,
     CoverUploadInput,
+    GatefoldResponse,
     MediaArtInfo,
     MediaArtStateInput,
     MediaArtStateResponse,
+    SleevePhotoInput,
     discogs_image_url,
 )
 from app.services.cover_service import (
@@ -54,7 +55,7 @@ async def get_release_images(release_id: int, request: Request) -> list[dict[str
 
 @router.put("/{release_id}/back", response_model=BackCoverResponse)
 async def set_back_cover(
-    release_id: int, payload: BackCoverInput, request: Request
+    release_id: int, payload: SleevePhotoInput, request: Request
 ) -> BackCoverResponse:
     """Picks the Discogs photo shown when the cover is flipped over, or clears it."""
     store = request.app.state.store
@@ -63,6 +64,18 @@ async def set_back_cover(
     store.set_back_cover(release_id, payload.image_url)
     request.app.state.showcase_exporter.schedule_export()
     return BackCoverResponse(release_id=release_id, back_cover_image=payload.image_url)
+
+
+@router.put("/{release_id}/gatefold", response_model=GatefoldResponse)
+async def set_gatefold_interior(
+    release_id: int, payload: SleevePhotoInput, request: Request
+) -> GatefoldResponse:
+    store = request.app.state.store
+    if not store.get_release_by_id(release_id):
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    store.set_gatefold_interior(release_id, payload.image_url)
+    request.app.state.showcase_exporter.schedule_export()
+    return GatefoldResponse(release_id=release_id, gatefold_image=payload.image_url)
 
 
 @router.put("/{release_id}/media-art", response_model=MediaArtStateResponse)

@@ -29,6 +29,7 @@ import {
   type VinylPressingSpec,
 } from "../lib/vinylPressing";
 import { CoverArt } from "./CoverArt";
+import { GatefoldInterior } from "./GatefoldInterior";
 import {
   CassetteCase,
   CassetteShells,
@@ -48,6 +49,7 @@ interface VinylStageProps {
   coverSrc: string | null;
   /** A photo of the back cover; when set, the cover gets a button that flips it over. */
   backCoverSrc?: string | null;
+  gatefoldSrc?: string | null;
   pressing: VinylPressingSpec;
   activeDiscIdx: number;
   activeDiscFace?: DiscFace;
@@ -337,6 +339,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     title,
     coverSrc,
     backCoverSrc = null,
+    gatefoldSrc,
     pressing,
     activeDiscIdx,
     activeDiscFace = "front",
@@ -2537,6 +2540,14 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                 <CoverArt eager src={coverSrc} title={title} className="h-full w-full" />
               )}
             </div>
+            {gatefoldSrc && !holdForFlight && !isClosing && (
+              <GatefoldInterior
+                key={`${releaseId}:${gatefoldSrc}`}
+                title={title}
+                interior={gatefoldSrc}
+                cover={coverSrc}
+              />
+            )}
             {backCoverKey && !holdForFlight && !isClosing && (
               <button
                 type="button"

@@ -121,6 +121,31 @@ def test_back_cover_choice_reaches_release_detail_and_showcase(tmp_path: Path):
     assert payload["items"][0]["back_cover_image"] is None
 
 
+def test_gatefold_is_independent_of_back_cover_and_exported_safely(tmp_path: Path):
+    client, store = _build_client(tmp_path)
+    path = "/api/covers/9001/gatefold"
+    image = "https://i.discogs.com/demo/spread.jpg"
+    back = "https://i.discogs.com/demo/back.jpg"
+    store.set_back_cover(9001, back)
+    assert client.get("/api/collection/9001").json()["gatefold_image"] is None
+    assert client.put(path, json={"image_url": image}).json()["gatefold_image"] == image
+    assert client.get("/api/collection/9001").json()["gatefold_image"] == image
+    payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
+    assert payload["items"][0]["gatefold_image"] == image
+    assert payload["items"][0]["back_cover_image"] == back
+
+    invalid = "https://example.org/other.jpg"
+    assert client.put(path, json={"image_url": invalid}).status_code == 422
+    assert client.put("/api/covers/999/gatefold", json={"image_url": image}).status_code == 404
+    store.set_gatefold_interior(9001, invalid)
+    payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
+    assert payload["items"][0]["gatefold_image"] is None
+
+    assert client.put(path, json={"image_url": None}).json()["gatefold_image"] is None
+    assert store.get_gatefold_interior(9001) is None
+    assert store.get_back_cover(9001) == back
+
+
 def test_glow_override_round_trip(tmp_path: Path):
     client, _ = _build_client(tmp_path)
     disc = {"finish": "glow", "base": "#c96288", "secondary": "#f0aac2"}

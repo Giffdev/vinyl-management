@@ -132,6 +132,7 @@ function Harness({
   releaseId = 31049534,
   pressing = PRESSING_3LP,
   backCoverSrc = null,
+  gatefoldSrc = null,
 }: {
   initialActive?: number;
   initialFace?: DiscFace;
@@ -144,6 +145,7 @@ function Harness({
   releaseId?: number;
   pressing?: VinylPressingSpec;
   backCoverSrc?: string | null;
+  gatefoldSrc?: string | null;
 }) {
   const [active, setActive] = useState(initialActive);
   const [face, setFace] = useState<DiscFace>(initialFace);
@@ -206,6 +208,7 @@ function Harness({
         title="Test 3LP"
         coverSrc={null}
         backCoverSrc={backCoverSrc}
+        gatefoldSrc={gatefoldSrc}
         pressing={pressing}
         activeDiscIdx={active}
         activeDiscFace={face}
@@ -1344,6 +1347,27 @@ describe("VinylStage drag pull-out", () => {
       <Harness initialActive={0} onSelectSpy={onSelect} backCoverSrc={back} releaseId={42} />,
     );
     expect(screen.getByTestId("hero-cover-flipper")).toHaveAttribute("data-cover-face", "front");
+  });
+
+  it("opens only a chosen gatefold, leaving the disc in place and resetting on navigation", () => {
+    const onSelect = vi.fn();
+    const interior = "https://i.discogs.com/demo/spread.jpg";
+    const { rerender } = render(<Harness initialActive={0} onSelectSpy={onSelect} />);
+    expect(screen.queryByRole("button", { name: "Open gatefold" })).toBeNull();
+    rerender(<Harness initialActive={0} onSelectSpy={onSelect} gatefoldSrc={interior} />);
+    const button = screen.getByRole("button", { name: "Open gatefold" });
+    const dialog = button.parentElement!.querySelector("dialog")!;
+    dialog.showModal = () => dialog.setAttribute("open", "");
+    expect(screen.queryByAltText(/gatefold interior/)).toBeNull();
+    fireEvent.click(button);
+    const spread = screen.getByAltText("Test 3LP (gatefold interior)");
+    expect(spread).toHaveAttribute("src", interior);
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.error(spread);
+    expect(screen.getByText("Gatefold artwork is unavailable.")).toBeInTheDocument();
+    rerender(<Harness releaseId={42} gatefoldSrc={interior} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByAltText(/gatefold interior/)).toBeNull();
   });
 
   it("marks the CDs and DVDs packed with the vinyl so they draw smaller than the LP", () => {

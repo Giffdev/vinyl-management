@@ -229,6 +229,11 @@ export const api = {
       `/api/covers/${releaseId}/back`,
       { method: "PUT", body: JSON.stringify({ image_url: imageUrl }) },
     ),
+  setGatefold: (releaseId: number, imageUrl: string | null) =>
+    request<{ release_id: number; gatefold_image: string | null }>(
+      `/api/covers/${releaseId}/gatefold`,
+      { method: "PUT", body: JSON.stringify({ image_url: imageUrl }) },
+    ),
   getCoverCandidates: (releaseId: number, query?: string) =>
     request<CoverCandidatesResponse>(
       `/api/covers/${releaseId}/candidates${query ? `?q=${encodeURIComponent(query)}` : ""}`,
