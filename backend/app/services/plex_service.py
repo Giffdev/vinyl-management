@@ -80,8 +80,9 @@ def match_tracks_to_plex(
 ) -> list[dict[str, Any]]:
     """Pair each release track with the same-titled track on its matched Plex album."""
     candidates = [(_title_forms(str(t.get("title") or "")), t) for t in plex_tracks]
+    playable = _playable_tracks(rel)
     scored: list[tuple[float, bool, int, int]] = []
-    for track_index, tr in _playable_tracks(rel):
+    for track_index, tr in playable:
         title = str(tr.get("title") or "").strip()
         forms = _title_forms(title)
         for i, (cand_forms, cand) in enumerate(candidates):
@@ -101,6 +102,16 @@ def match_tracks_to_plex(
         used_tracks.add(track_index)
         used_candidates.add(i)
         matches.append({"track_index": track_index, "part_key": candidates[i][1]["part_key"]})
+    # A release that holds the album on more than one medium (an LP and a CD in a box set)
+    # lists each song once per medium. Every copy plays the Plex track its title matched.
+    titles = {idx: " ".join(str(tr.get("title") or "").split()).casefold() for idx, tr in playable}
+    part_by_title: dict[str, str] = {}
+    for match in matches:
+        part_by_title.setdefault(titles[match["track_index"]], match["part_key"])
+    for track_index, _ in playable:
+        part_key = part_by_title.get(titles[track_index])
+        if track_index not in used_tracks and part_key:
+            matches.append({"track_index": track_index, "part_key": part_key})
     return sorted(matches, key=lambda m: m["track_index"])
 
 
