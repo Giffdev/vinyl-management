@@ -49,3 +49,22 @@ export function isNonVinylRelease(formats: FormatInfo[] | null | undefined): boo
   const list = formats ?? [];
   return !list.some(isVinylFormat) && list.some((f) => mediumOfFormat(f.name) !== null);
 }
+
+/** The medium a release is counted under: vinyl, or the first other medium of a vinyl-free release. */
+export function releaseMedium(formats: FormatInfo[] | null | undefined): Medium {
+  const list = formats ?? [];
+  if (list.some(isVinylFormat)) return VINYL_MEDIUM;
+  return list.map((f) => mediumOfFormat(f.name)).find((m) => m !== null) ?? VINYL_MEDIUM;
+}
+
+/** "3 LPs", "1 CD", "2 Cassettes": the units of each medium on a shelf, vinyl first. */
+export function mediaUnitCounts(items: Array<{ formats: FormatInfo[]; disc_count: number }>): string[] {
+  const counts = new Map<Medium, number>();
+  for (const item of items) {
+    const m = releaseMedium(item.formats);
+    counts.set(m, (counts.get(m) ?? 0) + Math.max(1, item.disc_count || 0));
+  }
+  return Array.from(counts)
+    .sort(([a, x], [b, y]) => Number(b === VINYL_MEDIUM) - Number(a === VINYL_MEDIUM) || y - x)
+    .map(([m, n]) => `${n} ${n === 1 || m.unit === "VHS" ? m.unit : `${m.unit}s`}`);
+}

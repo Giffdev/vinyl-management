@@ -2569,7 +2569,7 @@ export function ReleaseDetailPage({
 
         {!heroItem && loading && (
           <div className="py-28 text-center font-serif italic text-base text-[rgba(246,241,232,0.68)]">
-            Loading pressing…
+            Loading record…
           </div>
         )}
 
@@ -3320,7 +3320,7 @@ export function ReleaseDetailPage({
                     <section className="space-y-3 border-t border-[rgba(246,241,232,0.12)] pt-5">
                       <div className="flex items-center justify-between">
                         <span className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.56)]">
-                          Pressing &amp; Ownership
+                          {pressing.hasDisc ? "Pressing" : "Edition"} &amp; Ownership
                         </span>
                         {!isSandbox && (
                           <button

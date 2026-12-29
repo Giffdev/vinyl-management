@@ -1247,8 +1247,9 @@ export function App() {
     }
     if (!stats && items.length === 0) return null;
     const count = stats?.total_records ?? items.length;
+    const noun = count === 1 ? "Release" : "Releases";
     const val = stats ? formatUsd(stats.fallback_value_usd) : null;
-    return val ? `${count} Releases · ${val}` : `${count} Releases`;
+    return val ? `${count} ${noun} · ${val}` : `${count} ${noun}`;
   }, [sandboxState.enabled, sandboxState.mode, effectiveItems.length, stats, items.length]);
 
   if (!authChecked) {
