@@ -24,7 +24,8 @@ export interface TrackPreviewState {
   currentTime: number;
   duration: number;
   errorKey: string | null;
-  toggleTrack: (key: string, url: string, title?: string) => void;
+  /** `duration` is the track's full length in seconds, when known before its audio loads. */
+  toggleTrack: (key: string, url: string, title?: string, duration?: number) => void;
   toggleCurrent: () => void;
   stop: () => void;
   subscribeTime?: (listener: () => void) => () => void;
@@ -107,6 +108,7 @@ export interface PreviewQueueItem {
   key: string;
   url: string;
   title: string;
+  duration?: number;
   meta: NowPlayingMeta;
 }
 
@@ -130,7 +132,9 @@ export interface AutoAdvanceEvent {
 }
 
 export interface UseTrackPreviewAudioOptions {
-  onTrackEnded?: (endedKey: string) => { key: string; url: string; title?: string } | null;
+  onTrackEnded?: (
+    endedKey: string,
+  ) => { key: string; url: string; title?: string; duration?: number } | null;
   onAutoAdvanceStart?: (nextKey: string) => void;
   autoAdvanceGapMs?: number;
   initialPlayback?: {
@@ -665,7 +669,35 @@ export function isExtendedPreviewUrl(url: string | null | undefined): boolean {
   }
 }
 
-function initialPreviewDuration(url: string): number {
+/** "m:ss" or "h:mm:ss" from a tracklist, in seconds. */
+export function parseTrackLength(text: string | null | undefined): number | undefined {
+  const parts = (text || "").trim().split(":");
+  if (parts.length < 2 || parts.length > 3 || !parts.every((p) => /^\d+$/.test(p))) {
+    return undefined;
+  }
+  const seconds = parts.reduce((total, p) => total * 60 + Number(p), 0);
+  return seconds > 0 ? seconds : undefined;
+}
+
+/** The listed length of a track that plays in full from Plex; previews don't use it. */
+export function plexTrackDuration(
+  t: Pick<TrackItem, "plex_stream_url" | "duration">,
+): number | undefined {
+  return t.plex_stream_url ? parseTrackLength(t.duration) : undefined;
+}
+
+/** "0:12 / 4:05", or just "0:12" while a full track's length is still unknown. */
+export function formatPreviewTimer(currentTime: number, duration: number): string {
+  const elapsed = formatPreviewTime(currentTime);
+  return duration > 0 ? `${elapsed} / ${formatPreviewTime(duration)}` : elapsed;
+}
+
+// Apple previews are clips of a known length. A full track from Plex is as long as its
+// tracklist says until the audio reports its own length; 0 when the tracklist doesn't say.
+function initialPreviewDuration(url: string, knownDuration?: number): number {
+  if (PLEX_STREAM_PATH.test(url)) {
+    return knownDuration && knownDuration > 0 ? knownDuration : 0;
+  }
   return isExtendedPreviewUrl(url) ? 90 : 30;
 }
 
@@ -714,6 +746,7 @@ export function buildAlbumPreviewQueue(params: {
       key: makeTrackPreviewKey(prefix, t, idx, keyScope),
       url: cleanUrl,
       title: t.title,
+      duration: plexTrackDuration(t),
       meta: {
         releaseId,
         releaseTitle,
@@ -1269,7 +1302,7 @@ export function useTrackPreviewAudio(
         return;
       }
 
-      const nextDur = initialPreviewDuration(cleanNextUrl);
+      const nextDur = initialPreviewDuration(cleanNextUrl, next.duration);
       activeInstanceStop = selfStop;
       activeKeyRef.current = next.key;
       activeUrlRef.current = cleanNextUrl;
@@ -1354,7 +1387,7 @@ export function useTrackPreviewAudio(
   ]);
 
   const toggleTrack = useCallback(
-    (key: string, url: string, title?: string) => {
+    (key: string, url: string, title?: string, duration?: number) => {
       const cleanUrl = (url || "").trim();
       if (!isPlayableAudioUrl(cleanUrl)) return;
       userMutatedRef.current = true;
@@ -1480,7 +1513,7 @@ export function useTrackPreviewAudio(
       }
       if (!audio) return;
 
-      const nextDur = initialPreviewDuration(cleanUrl);
+      const nextDur = initialPreviewDuration(cleanUrl, duration);
       activeKeyRef.current = key;
       activeUrlRef.current = cleanUrl;
       activeTitleRef.current = title ?? null;
@@ -1533,7 +1566,12 @@ export function useTrackPreviewAudio(
 
   const toggleCurrent = useCallback(() => {
     if (!activeKeyRef.current || !activeUrlRef.current) return;
-    toggleTrack(activeKeyRef.current, activeUrlRef.current, activeTitleRef.current ?? undefined);
+    toggleTrack(
+      activeKeyRef.current,
+      activeUrlRef.current,
+      activeTitleRef.current ?? undefined,
+      activeDurationRef.current,
+    );
   }, [toggleTrack]);
 
   // Restore persisted playback once on mount (StrictMode-safe)
@@ -1782,7 +1820,12 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
     const idx = queue.findIndex((item) => item.key === endedKey);
     if (idx >= 0 && idx + 1 < queue.length) {
       const nextItem = queue[idx + 1];
-      return { key: nextItem.key, url: nextItem.url, title: nextItem.title };
+      return {
+        key: nextItem.key,
+        url: nextItem.url,
+        title: nextItem.title,
+        duration: nextItem.duration,
+      };
     }
     return null;
   }, []);
@@ -1832,7 +1875,7 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
       prevDiscIdx,
       next: nextItem.meta,
     });
-    preview.toggleTrack(nextItem.key, nextItem.url, nextItem.title);
+    preview.toggleTrack(nextItem.key, nextItem.url, nextItem.title, nextItem.duration);
   }, [preview.playingKey, preview.toggleTrack]);
 
   useEffect(() => {

@@ -341,7 +341,12 @@ export function ShowcaseReleaseDetail({
     const idx = queue.findIndex((item) => item.key === endedKey);
     if (idx >= 0 && idx + 1 < queue.length) {
       const nextItem = queue[idx + 1];
-      return { key: nextItem.key, url: nextItem.url, title: nextItem.title };
+      return {
+        key: nextItem.key,
+        url: nextItem.url,
+        title: nextItem.title,
+        duration: nextItem.duration,
+      };
     }
     return null;
   }, []);
@@ -1475,6 +1480,24 @@ export function ShowcaseReleaseDetail({
     );
   };
 
+  const renderListenLinks = () => (
+    <>
+      {release.external_listen_url && (
+        <a
+          href={release.external_listen_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.2)] px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.78)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+        >
+          <span>Listen on {release.external_listen_label || "External"}</span>
+          <ExternalLink className="h-2.5 w-2.5" />
+        </a>
+      )}
+      <PlexListenLink webUrl={release.plex_url} appUrl={release.plex_app_url} />
+    </>
+  );
+  const hasListenLinks = Boolean(release.external_listen_url || release.plex_url);
+
   const renderTracklistBody = () => {
     if (discSides.length > 0 && shownDisc && !showAllTracks && activeSides.length === 0) {
       return (
@@ -1964,9 +1987,14 @@ export function ShowcaseReleaseDetail({
 
                 {renderDiscSwitcher("focused")}
 
-                {hasAnyPreview && (
-                  <div className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.5)]">
-                    Audio Preview
+                {(hasAnyPreview || hasListenLinks) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {hasAnyPreview && (
+                      <div className="mr-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.5)]">
+                        Audio Preview
+                      </div>
+                    )}
+                    {renderListenLinks()}
                   </div>
                 )}
 
@@ -2102,18 +2130,7 @@ export function ShowcaseReleaseDetail({
                           Audio Preview
                         </span>
                       )}
-                      {release.external_listen_url && (
-                        <a
-                          href={release.external_listen_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.2)] px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.78)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
-                        >
-                          <span>Listen on {release.external_listen_label || "External"}</span>
-                          <ExternalLink className="h-2.5 w-2.5" />
-                        </a>
-                      )}
-                      <PlexListenLink webUrl={release.plex_url} appUrl={release.plex_app_url} />
+                      {renderListenLinks()}
                       {pressing.hasDisc && discSides.length > 0 && showAllTracks && pressing.discs.length === 1 && (
                         <button
                           type="button"
