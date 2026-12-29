@@ -1567,7 +1567,9 @@ describe("ShowcaseApp", () => {
         for (const finish of animFinishers.splice(0)) finish();
       });
       expect(document.querySelector('[data-disc-idx="0"]')).toHaveClass("is-front", "is-focused");
-      expect(within(puck).queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument();
+      await waitFor(() =>
+        expect(within(puck).queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument(),
+      );
 
       // Put Disc Back reveals Jump button without re-triggering auto-focus; zero NowPlayingBar
       await user.click(within(focusPanel).getByRole("button", { name: "Put Disc Back" }));
@@ -1575,9 +1577,11 @@ describe("ShowcaseApp", () => {
         expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument(),
       );
       expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
-      expect(within(puck).getByTestId("floating-puck-jump-btn")).toHaveAttribute(
-        "aria-label",
-        "Focus playing vinyl",
+      await waitFor(() =>
+        expect(within(puck).getByTestId("floating-puck-jump-btn")).toHaveAttribute(
+          "aria-label",
+          "Focus playing vinyl",
+        ),
       );
 
       await act(async () => {
@@ -1588,7 +1592,9 @@ describe("ShowcaseApp", () => {
       // Clicking Jump inside expanded pill re-focuses LP 1 and hides Jump
       await user.click(within(puck).getByTestId("floating-puck-jump-btn"));
       expect(await screen.findByTestId("disc-focus-panel")).toHaveTextContent("LP 1 of 2");
-      expect(within(puck).queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument();
+      await waitFor(() =>
+        expect(within(puck).queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument(),
+      );
 
       // Stop inside expanded pill dismisses cleanly
       await user.click(within(puck).getByTestId("floating-puck-stop-btn"));
