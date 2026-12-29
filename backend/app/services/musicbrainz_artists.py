@@ -28,8 +28,9 @@ DEFAULT_MUSICBRAINZ_API_BASE = "https://musicbrainz.org/ws/2"
 USER_AGENT = "VinylManagement/1.0 ( https://github.com/WIIASD/vinyl-management )"
 MIN_SCORE = 90
 REQUEST_INTERVAL_SECONDS = 1.5
-# MusicBrainz answers 503 when it's busy or we're too fast; back off and retry before giving up.
-BUSY_RETRY_DELAYS = (2.0, 5.0, 10.0, 20.0)
+# MusicBrainz answers 503 when its shared rate limit is used up, in spells that can last a
+# minute or more. Keep retrying at the usual pace (and at least Retry-After) before giving up.
+BUSY_GIVE_UP_AFTER_SECONDS = 120.0
 RETRY_MISSES_AFTER = timedelta(days=30)
 # Compilation credits, not artists: looking them up only risks matching an unrelated act.
 _VARIOUS_ARTISTS = frozenset({"various", "various artists"})
@@ -212,15 +213,17 @@ class MusicBrainzArtistService:
         self, client: httpx.AsyncClient, path: str, params: dict[str, Any]
     ) -> httpx.Response:
         url = f"{self.api_base}/{path}"
-        for delay in BUSY_RETRY_DELAYS:
+        busy_since: float | None = None
+        while True:
             await self._pace()
             resp = await client.get(url, params=params)
             if resp.status_code != 503:
                 break
-            await self._sleep(_retry_after(resp) or delay)
-        else:
-            await self._pace()
-            resp = await client.get(url, params=params)
+            if busy_since is None:
+                busy_since = self._clock()
+            elif self._clock() - busy_since >= BUSY_GIVE_UP_AFTER_SECONDS:
+                break
+            await self._sleep(_retry_after(resp) or 1.0)
         resp.raise_for_status()
         return resp
 

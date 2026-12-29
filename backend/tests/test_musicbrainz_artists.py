@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import httpx
 
 from app.db import VinylStore
 from app.services.musicbrainz_artists import (
+    BUSY_GIVE_UP_AFTER_SECONDS,
     MusicBrainzArtistService,
     pick_artist,
     pick_official_website,
@@ -24,16 +26,29 @@ MB_ARTISTS = {
 }
 
 
-def _mock_musicbrainz(requests: list[httpx.Request], *, busy: dict[str, int] | None = None):
-    """`busy` maps a name to how many 503s it gets first (-1: always busy)."""
+def _mock_musicbrainz(
+    requests: list[httpx.Request],
+    *,
+    busy: dict[str, int] | None = None,
+    retry_after: str = "1",
+    clock: Callable[[], float] | None = None,
+    times: list[float] | None = None,
+):
+    """`busy` maps a name to how many 503s it gets first (-1: always busy).
+
+    MusicBrainz sends "Retry-After: 1" with its 503s. Pass `clock` and `times` to record
+    when each request was made.
+    """
     busy = dict(busy or {})
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
+        if clock is not None and times is not None:
+            times.append(clock())
         name = request.url.params["query"].removeprefix('artist:"').removesuffix('"')
         if busy.get(name, 0) != 0:
             busy[name] -= 1
-            return httpx.Response(503, headers={"Retry-After": "3"})
+            return httpx.Response(503, headers={"Retry-After": retry_after})
         return httpx.Response(200, json={"artists": MB_ARTISTS.get(name, [])})
 
     return httpx.MockTransport(handler)
@@ -144,13 +159,35 @@ async def test_refresh_backs_off_while_musicbrainz_is_busy(tmp_path: Path):
     fake_time = _FakeTime()
     service = MusicBrainzArtistService(
         store,
-        transport=_mock_musicbrainz(requests, busy={"Tess Lowell": 2}),
+        transport=_mock_musicbrainz(requests, busy={"Tess Lowell": 2}, retry_after="3"),
         sleep=fake_time.sleep,
         clock=fake_time.clock,
     )
     assert await service.refresh_sort_names(["Velvet Harbor", "Tess Lowell"]) == 2
     assert len(requests) == 4
     assert fake_time.sleeps == [1.5, 3.0, 3.0]
+
+
+async def test_refresh_keeps_retrying_through_a_long_busy_spell_at_the_usual_pace(
+    tmp_path: Path,
+):
+    store = VinylStore(tmp_path / "vinyl.db")
+    requests: list[httpx.Request] = []
+    times: list[float] = []
+    fake_time = _FakeTime()
+    service = MusicBrainzArtistService(
+        store,
+        transport=_mock_musicbrainz(
+            requests, busy={"Tess Lowell": 30}, clock=fake_time.clock, times=times
+        ),
+        sleep=fake_time.sleep,
+        clock=fake_time.clock,
+    )
+
+    assert await service.refresh_sort_names(["Tess Lowell", "Velvet Harbor"]) == 2
+
+    assert len(requests) == 32
+    assert min(b - a for a, b in zip(times, times[1:])) >= 1.5
 
 
 async def test_requests_stay_paced_from_sort_names_into_websites(tmp_path: Path):
@@ -177,8 +214,12 @@ async def test_requests_stay_paced_from_sort_names_into_websites(tmp_path: Path)
 async def test_refresh_stops_when_musicbrainz_stays_busy_without_caching_it(tmp_path: Path):
     store = VinylStore(tmp_path / "vinyl.db")
     requests: list[httpx.Request] = []
+    fake_time = _FakeTime()
     service = MusicBrainzArtistService(
-        store, transport=_mock_musicbrainz(requests, busy={"Tess Lowell": -1}), sleep=_no_sleep
+        store,
+        transport=_mock_musicbrainz(requests, busy={"Tess Lowell": -1}),
+        sleep=fake_time.sleep,
+        clock=fake_time.clock,
     )
 
     assert await service.refresh_sort_names(["Velvet Harbor", "Tess Lowell", "Artist X"]) == 1
@@ -187,6 +228,8 @@ async def test_refresh_stops_when_musicbrainz_stays_busy_without_caching_it(tmp_
         'artist:"Velvet Harbor"',
         'artist:"Tess Lowell"',
     }
+    busy_for = fake_time.now - 1.5
+    assert BUSY_GIVE_UP_AFTER_SECONDS <= busy_for < BUSY_GIVE_UP_AFTER_SECONDS + 2
     assert set(store.list_musicbrainz_artist_lookups()) == {"Velvet Harbor"}
 
 
