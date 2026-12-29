@@ -267,6 +267,7 @@ class TrackItem(BaseModel):
     duration: str = ""
     type: str = "track"
     preview_url: str | None = None
+    plex_stream_url: str | None = None
     matched_title: str | None = None
     matched_artist: str | None = None
     match_score: float | None = None

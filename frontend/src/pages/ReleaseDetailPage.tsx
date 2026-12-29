@@ -80,6 +80,7 @@ import {
   type GlobalTrackPreviewController,
   type NowPlayingMeta,
   type PreviewQueueItem,
+  trackAudioUrl,
   useTrackPreviewAudio,
 } from "../lib/useTrackPreviewAudio";
 import {
@@ -424,9 +425,12 @@ export function ReleaseDetailPage({
   );
   const previewAudio = globalPreview ? globalPreview.preview : localPreviewAudio;
   const hasAnyPreview = useMemo(
-    () => Boolean(activeDetail?.tracklist.some((t) => Boolean(t.preview_url))),
+    () => Boolean(activeDetail?.tracklist.some((t) => Boolean(trackAudioUrl(t)))),
     [activeDetail?.tracklist],
   );
+  const audioLabel = activeDetail?.tracklist.some((t) => Boolean(t.plex_stream_url))
+    ? "Plays from Plex"
+    : "Audio Preview";
   const heroItem: ReleaseSummary | null =
     activeDetail ??
     (initialSummary && initialSummary.release_id === releaseId ? initialSummary : null);
@@ -2823,7 +2827,7 @@ export function ReleaseDetailPage({
 
                   {hasAnyPreview && (
                     <div className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.5)]">
-                      Audio Preview
+                      {audioLabel}
                     </div>
                   )}
 
@@ -3208,7 +3212,7 @@ export function ReleaseDetailPage({
                         <div className="flex flex-wrap items-center gap-2">
                           {hasAnyPreview && (
                             <span className="rounded-[2px] border border-[rgba(246,241,232,0.14)] px-1.5 py-px font-mono text-[8.8px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.56)]">
-                              Audio Preview
+                              {audioLabel}
                             </span>
                           )}
                           {activeDetail.external_listen_url && (

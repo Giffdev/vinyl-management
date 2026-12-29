@@ -2,7 +2,8 @@
 
 The owner signs in with a Plex PIN and picks a server. Matching then reads the server's
 music libraries and records which Plex album each collection release corresponds to, so a
-release page can open that album in Plex.
+release page can open that album in Plex, and which Plex audio file each track maps to, so
+the owner's tracklist can play the full song from Plex.
 
 Read-only by design: every request to the Plex Media Server is a GET, and Plex albums are
 only matched against releases already in the collection; nothing from Plex is added to it.
@@ -23,7 +24,13 @@ import httpx
 
 from app.db import VinylStore, utc_now_iso
 from app.services.cover_service import clean_artist_name
-from app.services.preview_service import _score_album_candidate
+from app.services.preview_service import (
+    _playable_tracks,
+    _score_album_candidate,
+    _text_similarity,
+    _title_forms,
+    _variant_penalty,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,9 +39,14 @@ PLEX_CLIENTS = "https://clients.plex.tv"
 PLEX_AUTH_APP = "https://app.plex.tv/auth#?"
 PRODUCT = "Vinyl Management"
 MATCH_THRESHOLD = 0.85
+TRACK_MATCH_THRESHOLD = 0.75
+# Codecs every current browser can play straight from the original file, so no transcoding.
+BROWSER_CODECS = frozenset({"mp3", "aac", "flac", "pcm", "opus", "vorbis"})
 _ARTIST_THRESHOLD = 0.8
 _SERVER_ID_RE = re.compile(r"^[A-Za-z0-9-]{1,128}$")
 _RATING_KEY_RE = re.compile(r"^\d{1,12}$")
+_PART_KEY_RE = re.compile(r"^/library/parts/\d{1,12}(?:/\d{1,12})?/file\.[A-Za-z0-9]{1,8}$")
+STREAM_HEADERS = ("content-type", "content-length", "content-range", "accept-ranges")
 
 
 class PlexError(RuntimeError):
@@ -56,6 +68,40 @@ def plex_release_urls(server_id: str | None, rating_key: str | None) -> dict[str
         "plex_url": f"https://app.plex.tv/desktop/#!/server/{server_id}/details?key={key}",
         "plex_app_url": f"plex://preplay/?metadataKey={key}&server={server_id}",
     }
+
+
+def plex_stream_path(release_id: int, track_index: int) -> str:
+    """Same-origin path the owner's player streams one matched track from."""
+    return f"/api/plex/tracks/{int(release_id)}/{int(track_index)}/stream"
+
+
+def match_tracks_to_plex(
+    rel: dict[str, Any], plex_tracks: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Pair each release track with the same-titled track on its matched Plex album."""
+    candidates = [(_title_forms(str(t.get("title") or "")), t) for t in plex_tracks]
+    scored: list[tuple[float, bool, int, int]] = []
+    for track_index, tr in _playable_tracks(rel):
+        title = str(tr.get("title") or "").strip()
+        forms = _title_forms(title)
+        for i, (cand_forms, cand) in enumerate(candidates):
+            cand_title = str(cand.get("title") or "").strip()
+            score = _text_similarity(forms, cand_forms) + _variant_penalty(title, cand_title)
+            if score >= TRACK_MATCH_THRESHOLD:
+                scored.append((score, title.casefold() == cand_title.casefold(), track_index, i))
+    # Closest pairs first, exact titles breaking ties, so an exact title isn't taken by
+    # an earlier near-miss such as "Song (Part 2)".
+    scored.sort(key=lambda s: (-s[0], not s[1], s[2], s[3]))
+    used_tracks: set[int] = set()
+    used_candidates: set[int] = set()
+    matches: list[dict[str, Any]] = []
+    for _, _, track_index, i in scored:
+        if track_index in used_tracks or i in used_candidates:
+            continue
+        used_tracks.add(track_index)
+        used_candidates.add(i)
+        matches.append({"track_index": track_index, "part_key": candidates[i][1]["part_key"]})
+    return sorted(matches, key=lambda m: m["track_index"])
 
 
 def _norm_artist(name: str) -> str:
@@ -125,6 +171,7 @@ class PlexService:
         self._task: asyncio.Task[None] | None = None
         self._last_error: str | None = None
         self._album_count: int | None = None
+        self._server: tuple[str, str] | None = None
 
     def _client(self, timeout: float = 15.0) -> httpx.AsyncClient:
         return httpx.AsyncClient(timeout=timeout, transport=self._transport)
@@ -237,6 +284,7 @@ class PlexService:
             server_id=server["id"], server_name=server["name"], matched_at=None
         )
         self._album_count = None
+        self._server = None
         self.start_match()
 
     async def _connect(
@@ -263,46 +311,74 @@ class PlexService:
                 continue
         raise PlexError(f"Couldn't reach {resource.get('name') or 'the Plex server'}")
 
-    async def _fetch_albums(self) -> list[dict[str, Any]]:
+    async def _open_server(self, client: httpx.AsyncClient) -> tuple[str, str]:
+        """Reachable base URL and token of the chosen server, remembered for streaming."""
         server_id = self.store.get_plex_connection().get("server_id")
         resource = next(
             (r for r in await self._resources() if r.get("clientIdentifier") == server_id), None
         )
         if not resource:
             raise PlexError("The chosen Plex server is no longer available")
-        async with self._client(timeout=60.0) as client:
-            base, token = await self._connect(client, resource)
-            headers = self._headers(token)
-            resp = await client.get(f"{base}/library/sections", headers=headers)
+        self._server = await self._connect(client, resource)
+        return self._server
+
+    async def _fetch_albums(
+        self, client: httpx.AsyncClient, base: str, token: str
+    ) -> list[dict[str, Any]]:
+        headers = self._headers(token)
+        resp = await client.get(f"{base}/library/sections", headers=headers)
+        resp.raise_for_status()
+        sections = resp.json().get("MediaContainer", {}).get("Directory") or []
+        albums: list[dict[str, Any]] = []
+        for section in sections:
+            if section.get("type") != "artist":
+                continue
+            resp = await client.get(
+                f"{base}/library/sections/{quote(str(section['key']), safe='')}/all",
+                params={"type": 9},
+                headers=headers,
+            )
             resp.raise_for_status()
-            sections = resp.json().get("MediaContainer", {}).get("Directory") or []
-            albums: list[dict[str, Any]] = []
-            for section in sections:
-                if section.get("type") != "artist":
-                    continue
-                resp = await client.get(
-                    f"{base}/library/sections/{quote(str(section['key']), safe='')}/all",
-                    params={"type": 9},
-                    headers=headers,
+            for item in resp.json().get("MediaContainer", {}).get("Metadata") or []:
+                albums.append(
+                    {
+                        "rating_key": str(item.get("ratingKey") or ""),
+                        "title": str(item.get("title") or ""),
+                        "artist": str(item.get("parentTitle") or ""),
+                    }
                 )
-                resp.raise_for_status()
-                for item in resp.json().get("MediaContainer", {}).get("Metadata") or []:
-                    albums.append(
-                        {
-                            "rating_key": str(item.get("ratingKey") or ""),
-                            "title": str(item.get("title") or ""),
-                            "artist": str(item.get("parentTitle") or ""),
-                        }
-                    )
         return [a for a in albums if _RATING_KEY_RE.match(a["rating_key"])]
+
+    async def _fetch_tracks(
+        self, client: httpx.AsyncClient, base: str, token: str, rating_key: str
+    ) -> list[dict[str, Any]]:
+        """An album's tracks whose audio file a browser can play as-is."""
+        resp = await client.get(
+            f"{base}/library/metadata/{quote(rating_key, safe='')}/children",
+            headers=self._headers(token),
+        )
+        resp.raise_for_status()
+        tracks: list[dict[str, Any]] = []
+        for item in resp.json().get("MediaContainer", {}).get("Metadata") or []:
+            media = (item.get("Media") or [{}])[0]
+            part_key = str(((media.get("Part") or [{}])[0]).get("key") or "")
+            codec = str(media.get("audioCodec") or "").lower()
+            if codec in BROWSER_CODECS and _PART_KEY_RE.match(part_key):
+                tracks.append({"title": str(item.get("title") or ""), "part_key": part_key})
+        return tracks
 
     # ── Matching ─────────────────────────────────────────────────────────────
     async def match_now(self) -> None:
         try:
-            albums = await self._fetch_albums()
-            links = await asyncio.to_thread(
-                match_releases_to_albums, self.store.list_releases(), albums
-            )
+            releases = self.store.list_releases()
+            by_id = {int(r["release_id"]): r for r in releases}
+            async with self._client(timeout=60.0) as client:
+                base, token = await self._open_server(client)
+                albums = await self._fetch_albums(client, base, token)
+                links = await asyncio.to_thread(match_releases_to_albums, releases, albums)
+                for link in links:
+                    tracks = await self._fetch_tracks(client, base, token, link["rating_key"])
+                    link["tracks"] = match_tracks_to_plex(by_id[link["release_id"]], tracks)
         except (PlexError, httpx.HTTPError, ValueError) as exc:
             self._last_error = str(exc)[:300]
             logger.warning("Plex matching failed: %s", self._last_error)
@@ -329,12 +405,48 @@ class PlexService:
         self.store.update_plex_connection(public_links=bool(enabled))
         self._notify()
 
+    # ── Streaming ────────────────────────────────────────────────────────────
+    async def open_track_stream(
+        self, release_id: int, track_index: int, range_header: str | None = None
+    ) -> tuple[httpx.Response, httpx.AsyncClient]:
+        """GET one matched track's audio file; the caller streams the body, then closes both."""
+        part_key = self.store.list_plex_tracks(release_id).get(int(track_index))
+        if not part_key or not _PART_KEY_RE.match(part_key):
+            raise KeyError(track_index)
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(15.0, read=None), transport=self._transport
+        )
+        try:
+            for attempt in range(2):
+                base, token = self._server or await self._open_server(client)
+                headers = {**self._headers(token), "Accept": "*/*", "Accept-Encoding": "identity"}
+                if range_header and range_header.startswith("bytes="):
+                    headers["Range"] = range_header
+                request = client.build_request("GET", f"{base}{part_key}", headers=headers)
+                try:
+                    resp = await client.send(request, stream=True)
+                except httpx.TransportError:
+                    # The remembered address can go stale; look the server up once more.
+                    if attempt:
+                        raise
+                    self._server = None
+                    continue
+                if resp.status_code in (200, 206):
+                    return resp, client
+                await resp.aclose()
+                raise PlexError(f"Plex answered {resp.status_code} for this track")
+            raise PlexError("Couldn't reach the Plex server")
+        except BaseException:
+            await client.aclose()
+            raise
+
     async def disconnect(self) -> None:
         await self.stop()
         was_public = self.store.get_plex_connection()["public_links"]
         self.store.clear_plex_connection()
         self._album_count = None
         self._last_error = None
+        self._server = None
         if was_public:
             self._notify()
 

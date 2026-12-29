@@ -507,6 +507,13 @@ CREATE TABLE IF NOT EXISTS release_plex_links (
     score REAL NOT NULL DEFAULT 0.0,
     matched_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS release_plex_tracks (
+    release_id INTEGER NOT NULL,
+    track_index INTEGER NOT NULL,
+    part_key TEXT NOT NULL,
+    PRIMARY KEY (release_id, track_index)
+);
 """
 
 _TRIAGE_CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
@@ -4455,11 +4462,23 @@ class VinylStore:
                 "server_name = NULL, public_links = 0, matched_at = NULL WHERE id = 1"
             )
             conn.execute("DELETE FROM release_plex_links")
+            conn.execute("DELETE FROM release_plex_tracks")
 
     def replace_plex_links(self, links: list[dict[str, Any]]) -> None:
+        """Replace every album link, plus the per-track audio files listed in link["tracks"]."""
         now = utc_now_iso()
         with self.connect() as conn:
             conn.execute("DELETE FROM release_plex_links")
+            conn.execute("DELETE FROM release_plex_tracks")
+            conn.executemany(
+                "INSERT INTO release_plex_tracks (release_id, track_index, part_key) "
+                "VALUES (?, ?, ?)",
+                [
+                    (int(link["release_id"]), int(track["track_index"]), str(track["part_key"]))
+                    for link in links
+                    for track in link.get("tracks") or []
+                ],
+            )
             conn.executemany(
                 "INSERT INTO release_plex_links "
                 "(release_id, rating_key, plex_title, plex_artist, score, matched_at) "
@@ -4481,6 +4500,15 @@ class VinylStore:
         with self.connect() as conn:
             rows = conn.execute("SELECT * FROM release_plex_links").fetchall()
         return {int(r["release_id"]): dict(r) for r in rows}
+
+    def list_plex_tracks(self, release_id: int) -> dict[int, str]:
+        """Plex audio file (part key) for each matched track index of one release."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT track_index, part_key FROM release_plex_tracks WHERE release_id = ?",
+                (int(release_id),),
+            ).fetchall()
+        return {int(r["track_index"]): str(r["part_key"]) for r in rows}
 
     def list_track_previews_missing_artist(self) -> list[dict[str, Any]]:
         with self.connect() as conn:

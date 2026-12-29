@@ -235,7 +235,7 @@ export function readPersistedPlayback(): PersistedPlaybackSnapshot | null {
     snap.version === 1 &&
     typeof snap.key === "string" &&
     snap.key.trim().length > 0 &&
-    cleanUrl.startsWith("https://") &&
+    isPlayableAudioUrl(cleanUrl) &&
     (snap.title === null || typeof snap.title === "string") &&
     isValidNowPlayingMeta(snap.meta) &&
     typeof snap.currentTime === "number" &&
@@ -260,7 +260,7 @@ export function readPersistedPlayback(): PersistedPlaybackSnapshot | null {
       if (
         typeof entry.key === "string" &&
         entry.key.trim().length > 0 &&
-        entryUrl.startsWith("https://") &&
+        isPlayableAudioUrl(entryUrl) &&
         typeof entry.title === "string" &&
         isValidNowPlayingMeta(entry.meta)
       ) {
@@ -291,7 +291,7 @@ export function readPersistedPlayback(): PersistedPlaybackSnapshot | null {
 export function writePersistedPlayback(snapshot: PersistedPlaybackSnapshot): void {
   if (typeof window === "undefined") return;
   const cleanUrl = (snapshot.url || "").trim();
-  if (!snapshot.key.trim() || !cleanUrl.startsWith("https://")) return;
+  if (!snapshot.key.trim() || !isPlayableAudioUrl(cleanUrl)) return;
   try {
     window.sessionStorage.setItem(
       PLAYBACK_STORAGE_KEY,
@@ -641,6 +641,20 @@ export function formatPreviewTime(seconds: number): string {
   return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
+const PLEX_STREAM_PATH = /^\/api\/plex\/tracks\/\d+\/\d+\/stream$/;
+
+// Apple previews are https URLs; the owner's full tracks stream from Plex through the server.
+export function isPlayableAudioUrl(url: string | null | undefined): boolean {
+  const clean = (url || "").trim();
+  return clean.startsWith("https://") || PLEX_STREAM_PATH.test(clean);
+}
+
+export function trackAudioUrl(
+  t: Pick<TrackItem, "plex_stream_url" | "preview_url">,
+): string | null {
+  return t.plex_stream_url || t.preview_url || null;
+}
+
 export function isExtendedPreviewUrl(url: string | null | undefined): boolean {
   const clean = (url || "").trim();
   if (!clean.startsWith("https://")) return false;
@@ -686,8 +700,8 @@ export function buildAlbumPreviewQueue(params: {
   const queue: PreviewQueueItem[] = [];
   const pushIfPlayable = (prefix: string, t: TrackItem, idx: number) => {
     if (t.type === "heading") return;
-    const cleanUrl = (t.preview_url || "").trim();
-    if (!cleanUrl.startsWith("https://")) return;
+    const cleanUrl = (trackAudioUrl(t) || "").trim();
+    if (!isPlayableAudioUrl(cleanUrl)) return;
     const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(
       t,
       discs.length,
@@ -753,7 +767,7 @@ export function useTrackPreviewAudio(
       candidate &&
       typeof candidate.key === "string" &&
       candidate.key.trim().length > 0 &&
-      cleanUrl.startsWith("https://") &&
+      isPlayableAudioUrl(cleanUrl) &&
       Number.isFinite(candidate.currentTime) &&
       candidate.currentTime >= 0 &&
       Number.isFinite(candidate.duration) &&
@@ -1237,7 +1251,7 @@ export function useTrackPreviewAudio(
       const endedKey = activeKeyRef.current;
       const next = endedKey ? (onTrackEndedRef.current?.(endedKey) ?? null) : null;
       const cleanNextUrl = (next?.url || "").trim();
-      if (!next || !cleanNextUrl.startsWith("https://")) {
+      if (!next || !isPlayableAudioUrl(cleanNextUrl)) {
         userMutatedRef.current = true;
         if (activeInstanceStop === selfStop) {
           activeInstanceStop = null;
@@ -1342,7 +1356,7 @@ export function useTrackPreviewAudio(
   const toggleTrack = useCallback(
     (key: string, url: string, title?: string) => {
       const cleanUrl = (url || "").trim();
-      if (!cleanUrl.startsWith("https://")) return;
+      if (!isPlayableAudioUrl(cleanUrl)) return;
       userMutatedRef.current = true;
       disarmGestureResume();
 

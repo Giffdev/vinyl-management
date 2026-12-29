@@ -38,7 +38,7 @@ from app.services.discogs_client import DiscogsError
 from app.services.llm_client import LLMError, LLMNotConfiguredError
 from app.services.media import shelf_releases
 from app.services.note_parser import extract_edition_hint
-from app.services.plex_service import plex_release_urls
+from app.services.plex_service import plex_release_urls, plex_stream_path
 from app.services.preview_service import (
     attach_previews_to_tracklist,
     infer_external_listen_label,
@@ -66,6 +66,17 @@ def _plex_urls(store, release_id: int) -> dict[str, str]:
         return {}
     server_id = store.get_plex_connection().get("server_id")
     return plex_release_urls(server_id, link["rating_key"]) or {}
+
+
+def _with_plex_streams(store, release_id: int, tracklist: list) -> list:
+    """Point each track the owner's Plex has at the full-song stream."""
+    plex_tracks = store.list_plex_tracks(release_id)
+    return [
+        {**tr, "plex_stream_url": plex_stream_path(release_id, idx)}
+        if isinstance(tr, dict) and idx in plex_tracks
+        else tr
+        for idx, tr in enumerate(tracklist)
+    ]
 
 
 def _series_tag_from_row(row: dict | None) -> SeriesTag | None:
@@ -619,7 +630,9 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
     )
     return ReleaseDetail(
         **summary.model_dump(),
-        tracklist=attach_previews_to_tracklist(rel.get("tracklist") or [], track_previews),
+        tracklist=attach_previews_to_tracklist(
+            _with_plex_streams(store, release_id, rel.get("tracklist") or []), track_previews
+        ),
         identifiers=rel.get("identifiers") or [],
         community=rel.get("community") or {},
         videos=rel.get("videos") or [],

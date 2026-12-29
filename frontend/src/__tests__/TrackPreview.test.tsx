@@ -505,6 +505,77 @@ describe("TrackPreview", () => {
     expect(onTrackPlay).toHaveBeenCalledTimes(3);
   });
 
+  it("plays full Plex tracks before Apple previews and queues them for auto-advance", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    const raf = new FakeRafController();
+    raf.install();
+    const user = userEvent.setup();
+    const tracks: TrackItem[] = [
+      {
+        position: "1",
+        title: "Harbor Lights",
+        duration: "4:05",
+        type: "track",
+        preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/h1.m4a",
+        plex_stream_url: "/api/plex/tracks/900001/0/stream",
+        matched_artist: "Another Artist",
+      },
+      {
+        position: "2",
+        title: "Paper Kites",
+        duration: "3:20",
+        type: "track",
+        preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/h2.m4a",
+      },
+      {
+        position: "3",
+        title: "Low Tide",
+        duration: "5:12",
+        type: "track",
+        plex_stream_url: "/api/plex/tracks/900001/2/stream",
+      },
+    ];
+    render(<Harness releaseKey={41} tracks={tracks} showMatchMeta />);
+
+    expect(screen.queryByText("by Another Artist")).toBeNull();
+    expect(screen.getByRole("button", { name: "Preview Paper Kites" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Play Low Tide" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Play Harbor Lights" }));
+    expect(FakeAudio.instances[FakeAudio.instances.length - 1].src).toBe("/api/plex/tracks/900001/0/stream");
+    expect(screen.getByRole("button", { name: "Pause Harbor Lights" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Preview Paper Kites" }));
+    expect(FakeAudio.instances[FakeAudio.instances.length - 1].src).toBe(
+      "https://audio-ssl.itunes.apple.com/itunes-assets/h2.m4a",
+    );
+
+    const disc: VinylDiscSpec = {
+      label: "Black",
+      finish: "solid",
+      base: "#111111",
+      secondary: "#222222",
+      labelColor: "#d4b47c",
+    };
+    const queue = buildAlbumPreviewQueue({
+      releaseId: 900001,
+      releaseTitle: "Demo Album",
+      sides: [],
+      tracklist: [
+        ...tracks,
+        { position: "4", title: "Elsewhere", duration: "1:00", type: "track", plex_stream_url: "/api/other" },
+      ],
+      discs: [disc],
+      coverSrc: null,
+      accentColor: "#d6a054",
+    });
+    expect(queue.map((q) => q.url)).toEqual([
+      "/api/plex/tracks/900001/0/stream",
+      "https://audio-ssl.itunes.apple.com/itunes-assets/h2.m4a",
+      "/api/plex/tracks/900001/2/stream",
+    ]);
+  });
+
   it("toggles active track via toggleCurrent() with fade-out pause and fade-in resume", async () => {
     vi.stubGlobal("Audio", FakeAudio);
     const raf = new FakeRafController();

@@ -123,6 +123,7 @@ export interface TrackItem {
   duration: string;
   type: string;
   preview_url?: string | null;
+  plex_stream_url?: string | null;
   matched_title?: string | null;
   matched_artist?: string | null;
   match_score?: number | null;

@@ -11,7 +11,11 @@ from app.config import Settings
 from app.db import VinylStore
 from app.main import create_app
 from app.services.importer import export_backup_json
-from app.services.plex_service import PlexService, match_releases_to_albums
+from app.services.plex_service import (
+    PlexService,
+    match_releases_to_albums,
+    match_tracks_to_plex,
+)
 from app.services.showcase_exporter import build_showcase_payload
 
 SERVER_ID = "abc123def456"
@@ -23,9 +27,25 @@ PLEX_ALBUMS = [
     {"ratingKey": "1003", "title": "Quiet Machines", "parentTitle": "Mira Vale"},
     {"ratingKey": "1004", "title": "Greatest Hits", "parentTitle": "Northbound Static"},
 ]
+MP3_PART = "/library/parts/501/1700000000/file.mp3"
+AUDIO = b"0123456789"
 
 
-def _release(rid: int, title: str, artist: str) -> dict:
+def _plex_track(title: str, codec: str, part_key: str) -> dict:
+    return {"title": title, "Media": [{"audioCodec": codec, "Part": [{"key": part_key}]}]}
+
+
+PLEX_TRACKS = {
+    "1001": [
+        _plex_track("Breakwater", "mp3", MP3_PART),
+        _plex_track("Undertow", "flac", "/library/parts/502/1700000000/file.flac"),
+        # Apple Lossless doesn't play in every browser, so it gets no stream.
+        _plex_track("Night Ferry", "alac", "/library/parts/503/1700000000/file.m4a"),
+    ],
+}
+
+
+def _release(rid: int, title: str, artist: str, tracks: tuple[str, ...] = ()) -> dict:
     return {
         "instance_id": rid,
         "release_id": rid,
@@ -34,11 +54,18 @@ def _release(rid: int, title: str, artist: str) -> dict:
         "title": title,
         "artists": [artist],
         "formats": [{"name": "Vinyl", "qty": "1", "descriptions": ["LP"]}],
+        "tracklist": [{"type": "heading", "title": "Side A"}]
+        + [{"type": "track", "position": f"A{i}", "title": t} for i, t in enumerate(tracks, 1)],
     }
 
 
 RELEASES = [
-    _release(1, "Harbor Lights", "The Paper Lanterns"),
+    _release(
+        1,
+        "Harbor Lights",
+        "The Paper Lanterns",
+        ("Breakwater", "Undertow", "Night Ferry", "Paper Moon"),
+    ),
     _release(2, "Quiet Machines", "Mira Vale"),
     _release(3, "Low Tide", "The Paper Lanterns"),
     _release(4, "Greatest Hits", "Juniper & Ash"),
@@ -123,6 +150,19 @@ class FakePlex:
                 )
             if path == "/library/sections/3/all" and request.url.params["type"] == "9":
                 return httpx.Response(200, json={"MediaContainer": {"Metadata": PLEX_ALBUMS}})
+            if path.startswith("/library/metadata/") and path.endswith("/children"):
+                tracks = PLEX_TRACKS.get(path.split("/")[3], [])
+                return httpx.Response(200, json={"MediaContainer": {"Metadata": tracks}})
+            if path == MP3_PART:
+                headers = {
+                    "Content-Type": "audio/mpeg",
+                    "Accept-Ranges": "bytes",
+                    "X-Plex-Protocol": "1.0",
+                }
+                if request.headers.get("Range") == "bytes=2-5":
+                    headers["Content-Range"] = f"bytes 2-5/{len(AUDIO)}"
+                    return httpx.Response(206, content=AUDIO[2:6], headers=headers)
+                return httpx.Response(200, content=AUDIO, headers=headers)
         return httpx.Response(404)
 
 
@@ -135,7 +175,7 @@ def _wait_for_match(client: TestClient) -> dict:
     raise AssertionError("Plex matching did not finish")
 
 
-def test_plex_links_are_read_only_owner_only_and_never_leak_tokens(tmp_path: Path):
+def _plex_app(tmp_path: Path):
     store = VinylStore(tmp_path / "vinyl.db")
     store.upsert_releases_bulk(RELEASES)
     settings = Settings(
@@ -151,7 +191,11 @@ def test_plex_links_are_read_only_owner_only_and_never_leak_tokens(tmp_path: Pat
     app = create_app(settings=settings, store=store)
     fake = FakePlex()
     app.state.plex_service = PlexService(store, transport=httpx.MockTransport(fake))
+    return app, store, fake
 
+
+def test_plex_links_are_read_only_owner_only_and_never_leak_tokens(tmp_path: Path):
+    app, store, fake = _plex_app(tmp_path)
     with TestClient(app) as client:
         pin = client.post("/api/plex/pin").json()
         assert pin["pin_id"] == 42
@@ -203,3 +247,64 @@ def test_plex_links_are_read_only_owner_only_and_never_leak_tokens(tmp_path: Pat
         assert not status["signed_in"]
         assert (status["server_id"], status["linked_count"]) == (None, 0)
         assert client.get("/api/collection/1").json()["plex_url"] is None
+
+
+def test_matches_tracks_by_title_skipping_headings_and_other_versions():
+    rel = _release(
+        1, "Harbor Lights", "The Paper Lanterns", ("Breakwater", "Undertow", "Paper Moon")
+    )
+    plex = [
+        {"title": "breakwater", "part_key": "/breakwater"},
+        {"title": "Undertow (Live)", "part_key": "/live"},
+        {"title": "Undertow", "part_key": "/studio"},
+    ]
+    assert match_tracks_to_plex(rel, plex) == [
+        {"track_index": 1, "part_key": "/breakwater"},
+        {"track_index": 2, "part_key": "/studio"},
+    ]
+
+    # An exact title wins over an earlier track that is only a close variant of it.
+    parts = _release(2, "Long Night", "The Paper Lanterns", ("Long Night (Part 2)", "Long Night"))
+    assert match_tracks_to_plex(parts, [{"title": "Long Night", "part_key": "/whole"}]) == [
+        {"track_index": 2, "part_key": "/whole"},
+    ]
+
+
+def test_owner_streams_full_tracks_from_plex_through_the_server(tmp_path: Path):
+    app, store, fake = _plex_app(tmp_path)
+    with TestClient(app) as client:
+        client.post("/api/plex/pin")
+        client.post("/api/plex/pin/42/check")
+        client.put("/api/plex/server", json={"server_id": SERVER_ID})
+        _wait_for_match(client)
+
+        tracklist = client.get("/api/collection/1").json()["tracklist"]
+        assert [t["plex_stream_url"] for t in tracklist] == [
+            None,
+            "/api/plex/tracks/1/1/stream",
+            "/api/plex/tracks/1/2/stream",
+            None,
+            None,
+        ]
+
+        full = client.get("/api/plex/tracks/1/1/stream")
+        assert (full.status_code, full.content) == (200, AUDIO)
+        assert full.headers["content-type"] == "audio/mpeg"
+        assert "x-plex-protocol" not in full.headers
+        part = client.get("/api/plex/tracks/1/1/stream", headers={"Range": "bytes=2-5"})
+        assert (part.status_code, part.content) == (206, b"2345")
+        assert part.headers["content-range"] == "bytes 2-5/10"
+        assert client.get("/api/plex/tracks/1/3/stream").status_code == 404
+        assert client.get("/api/plex/tracks/3/1/stream").status_code == 404
+
+        # Plain GETs carry the server token; it never reaches the browser or the export
+        streams = [r for r in fake.requests if r.url.path == MP3_PART]
+        assert [r.method for r in streams] == ["GET", "GET"]
+        assert streams[1].headers["Range"] == "bytes=2-5"
+        assert SERVER_TOKEN not in json.dumps(dict(full.headers))
+        payload, _ = build_showcase_payload(store, covers_dir=tmp_path / "covers")
+        assert "plex_stream_url" not in json.dumps(payload)
+        assert "/library/parts/" not in json.dumps(payload)
+
+        client.delete("/api/plex")
+        assert client.get("/api/plex/tracks/1/1/stream").status_code == 404

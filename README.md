@@ -57,7 +57,7 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
   - *Classic Black*, *Solid*, *Translucent / Clear*, *Glow in the Dark*, *Splatter*, *Swirl / Marble*, *Striped*, *Smoke / Haze*, *Split (Half/Half)*, *Metallic*, *Galaxy*, *Liquid / Oil Fill* (with live gravity & drag slosh physics), and *Picture Disc* (full-bleed cover art under pressed grooves).
   - Discogs formats marked `Glow In The Dark`, `Glow-in-the-Dark`, or `GITD` use the stated color or default to pale green. Adjust the body and glow tints under **Manage & Ledger → Vinyl Pressing Appearance**.
 - **Audio Previews & Floating Vinyl Mini-Player:** Play Apple Music **30s/90s track previews** with continuous side/disc auto-advance and automatic 3D flip/swap across discs. Playback stays active in a draggable 4-corner spinning vinyl mini-player (`FloatingVinylPuck`) with a corner-aware animated vertical volume fader and mute toggle (`M` shortcut, `localStorage`-persisted volume/mute, automatic mute-only fallback on iOS/iPadOS), plus per-release preview curation and live detail refresh during active first sync.
-- **Play on Plex (optional):** When Plex is connected, records that match an album on your Plex server get a **Play on Plex ↗** link that opens the full album in Plex (the Plex app on iOS/iPadOS, Plex Web elsewhere).
+- **Play on Plex (optional):** When Plex is connected, records that match an album on your Plex server get a **Play on Plex ↗** link that opens the full album in Plex (the Plex app on iOS/iPadOS, Plex Web elsewhere). In the admin app, tracks that match a song in that Plex album play in full from your Plex server instead of the 30-second Apple Music preview.
 - **Physical Packaging & Motion:** Weight-ordered FLIP open/close animations (`1LP` → `2LP` → `3LP` → `Box Set`), cover-matched 3D box thickness, 4-beat sibling album switching (`←` / `→`), click-or-drag disc pull-out & return, and manual per-disc pressing visual overrides.
 - **Integrated Collector Management (`Manage & Ledger` tab):**
   - Local purchase ledger with retailer autocomplete and built-in **FX & proportional shipping split calculator**.
@@ -254,13 +254,15 @@ Get rich cover-art photo cards (with automatic text fallback) and a direct **Buy
 
 ### Optional: Play on Plex Links
 
-Link records to the same albums on your Plex Media Server, so a record's page can open the full digital album in Plex:
+Link records to the same albums on your Plex Media Server, so a record's page can open the full digital album in Plex and play its songs in full:
 
 1. Open **Settings → Integrations → Plex** and click **Sign in with Plex**, then approve access in the Plex window.
 2. Pick your server (skipped when there is only one). Records are matched to Plex albums by artist and title, and re-matched after every sync.
 3. Optionally tick **Show "Play on Plex" on the public showcase**. Those links only open for friends your Plex server is shared with.
 
 The integration is read-only: it only reads your Plex music library and never changes anything on your Plex server. Plex albums are never added to the collection; only records you own get links.
+
+In the admin app, the play button on a track whose title matches a song in the linked Plex album plays the whole song. The server streams it from Plex, so your Plex token never reaches the browser, and seeking works. Songs in formats browsers can't play (such as ALAC) and tracks without a Plex match keep the Apple Music preview. The public showcase always uses Apple Music previews.
 
 ---
 

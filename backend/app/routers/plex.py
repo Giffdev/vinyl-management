@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import httpx
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
 
 from app.models import (
     PlexPinCheckResponse,
@@ -10,7 +12,7 @@ from app.models import (
     PlexSettingsInput,
     PlexStatusResponse,
 )
-from app.services.plex_service import PlexError, PlexService
+from app.services.plex_service import STREAM_HEADERS, PlexError, PlexService
 
 router = APIRouter(prefix="/plex", tags=["plex"])
 
@@ -73,6 +75,35 @@ async def start_plex_match(request: Request) -> PlexStatusResponse:
 async def update_plex_settings(payload: PlexSettingsInput, request: Request) -> PlexStatusResponse:
     _plex(request).set_public_links(payload.public_links)
     return _status(request)
+
+
+@router.get("/tracks/{release_id}/{track_index}/stream")
+async def stream_plex_track(release_id: int, track_index: int, request: Request):
+    """Relay one matched track's audio, so the Plex token never reaches the browser."""
+    try:
+        upstream, client = await _plex(request).open_track_stream(
+            release_id, track_index, request.headers.get("range")
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="This track isn't on your Plex server") from exc
+    except (PlexError, httpx.HTTPError) as exc:
+        raise HTTPException(status_code=502, detail="Couldn't stream this track from Plex") from exc
+
+    async def body():
+        # Close here rather than in a background task: Starlette skips those when the
+        # browser hangs up, which audio players do on every seek.
+        try:
+            async for chunk in upstream.aiter_bytes():
+                yield chunk
+        finally:
+            await upstream.aclose()
+            await client.aclose()
+
+    headers = {name: upstream.headers[name] for name in STREAM_HEADERS if name in upstream.headers}
+    if "content-encoding" in upstream.headers:
+        # The body is decoded on the way through, so the encoded length no longer applies.
+        headers.pop("content-length", None)
+    return StreamingResponse(body(), status_code=upstream.status_code, headers=headers)
 
 
 @router.delete("", response_model=PlexStatusResponse)
