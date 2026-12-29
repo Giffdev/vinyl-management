@@ -142,6 +142,13 @@ _AI_MAX_ANCHOR_CANDIDATES = 6
 _AI_ANCHOR_AUTO_SCORE = 0.78
 _AI_MAX_LOGS = 40
 _AI_CONFIDENCE_SCORES = {"high": 0.92, "medium": 0.80}
+# Calls kept back from anchoring so the discography pass can run: one lookup to
+# learn the matched tracks' artistId, then the artist's albums and their songs.
+_AI_DISCOGRAPHY_RESERVE = 3
+_AI_MAX_DISCOGRAPHY_ARTISTS = 2
+_AI_MAX_ARTIST_ID_TRACKS = 50
+_AI_MAX_DISCOGRAPHY_COLLECTIONS = 40
+_AI_DISCOGRAPHY_SINGLE_MAX_TRACKS = 6
 _EXTERNAL_LISTEN_HOST_LABELS = {
     "open.spotify.com": "Spotify",
     "music.youtube.com": "YouTube Music",
@@ -2327,6 +2334,89 @@ class PreviewService:
             data = resp.json()
             return data if isinstance(data, dict) else {}
 
+    async def _matched_artist_ids(
+        self,
+        client: httpx.AsyncClient,
+        track_ids: list[int],
+        storefront: str,
+    ) -> list[int]:
+        """Artist ids behind already-matched tracks, most frequent first."""
+        self.ai_assist.itunes_calls += 1
+        data = await self._itunes_get_json(
+            client,
+            ITUNES_LOOKUP_URL,
+            {
+                "id": ",".join(str(t) for t in track_ids[:_AI_MAX_ARTIST_ID_TRACKS]),
+                "country": storefront,
+            },
+        )
+        counts: dict[int, int] = {}
+        for row in data.get("results") or []:
+            if not isinstance(row, dict) or row.get("wrapperType") != "track":
+                continue
+            artist_id = _parse_positive_int(row.get("artistId"))
+            if artist_id is not None:
+                counts[artist_id] = counts.get(artist_id, 0) + 1
+        ranked = sorted(counts, key=lambda a: -counts[a])
+        return ranked[:_AI_MAX_DISCOGRAPHY_ARTISTS]
+
+    async def _discography_single_tracks(
+        self,
+        client: httpx.AsyncClient,
+        rel: dict[str, Any],
+        artist_id: int,
+        storefront: str,
+        skip_collections: set[int],
+        max_itunes_calls: int,
+    ) -> list[dict[str, Any]]:
+        """Songs from an artist's singles and EPs, whatever script their titles use."""
+        self.ai_assist.itunes_calls += 1
+        albums = await self._itunes_get_json(
+            client,
+            ITUNES_LOOKUP_URL,
+            {"id": artist_id, "entity": "album", "limit": 200, "country": storefront},
+        )
+        rel_title = str(rel.get("title") or "")
+        collection_ids: list[int] = []
+        for row in albums.get("results") or []:
+            if not isinstance(row, dict) or row.get("wrapperType") != "collection":
+                continue
+            cid = _parse_positive_int(row.get("collectionId"))
+            track_count = _parse_positive_int(row.get("trackCount")) or 0
+            if cid is None or cid in skip_collections or cid in collection_ids:
+                continue
+            if not 0 < track_count <= _AI_DISCOGRAPHY_SINGLE_MAX_TRACKS:
+                continue
+            if _has_noise_mismatch(str(row.get("collectionName") or ""), rel_title):
+                continue
+            collection_ids.append(cid)
+            if len(collection_ids) >= _AI_MAX_DISCOGRAPHY_COLLECTIONS:
+                break
+        if not collection_ids or self.ai_assist.itunes_calls >= max_itunes_calls:
+            return []
+
+        self.ai_assist.itunes_calls += 1
+        songs = await self._itunes_get_json(
+            client,
+            ITUNES_LOOKUP_URL,
+            {
+                "id": ",".join(str(c) for c in collection_ids),
+                "entity": "song",
+                "limit": 200,
+                "country": storefront,
+            },
+        )
+        tracks: list[dict[str, Any]] = []
+        for row in songs.get("results") or []:
+            if not isinstance(row, dict) or row.get("wrapperType") != "track":
+                continue
+            if _parse_positive_int(row.get("trackId")) is None:
+                continue
+            if not is_valid_preview_url(row.get("previewUrl")):
+                continue
+            tracks.append(row)
+        return tracks
+
     async def _apple_music_web_get_html(
         self,
         client: httpx.AsyncClient,
@@ -3922,6 +4012,13 @@ class PreviewService:
             non_various_artists = _non_various_artists(rel.get("artists"))
             rel_title_ctx = str(rel.get("title") or "")
 
+            def _anchor_call_limit() -> int:
+                # Once something is matched, keep enough calls back for the
+                # artist discography pass that runs after anchoring.
+                if non_various_artists and matched_by_index:
+                    return max_itunes_calls - _AI_DISCOGRAPHY_RESERVE
+                return max_itunes_calls
+
             async with httpx.AsyncClient(
                 transport=self._transport,
                 timeout=self._timeout,
@@ -4047,7 +4144,7 @@ class PreviewService:
                     if anchor_idx in matched_by_index:
                         continue
                     rem = _remaining()
-                    if not rem or self.ai_assist.itunes_calls >= max_itunes_calls:
+                    if not rem or self.ai_assist.itunes_calls >= _anchor_call_limit():
                         break
 
                     tr = playable_map[anchor_idx]
@@ -4120,7 +4217,7 @@ class PreviewService:
                     if (
                         not valid_songs
                         and alt_pair is not None
-                        and self.ai_assist.itunes_calls < max_itunes_calls
+                        and self.ai_assist.itunes_calls < _anchor_call_limit()
                     ):
                         alt_q, alt_sf = alt_pair
                         self.ai_assist.itunes_calls += 1
@@ -4202,7 +4299,7 @@ class PreviewService:
                         cid is not None
                         and cid not in visited_collections
                         and len(_remaining()) > 1
-                        and self.ai_assist.itunes_calls < max_itunes_calls
+                        and self.ai_assist.itunes_calls < _anchor_call_limit()
                     ):
                         visited_collections.add(cid)
                         is_relevant = _is_album_relevant_to_release(
@@ -4346,6 +4443,101 @@ class PreviewService:
                                 f"'{anchor_row['matched_title']}' "
                                 f"({len(matched_by_index)}/{total_tracks})"
                             )
+
+                # Phase D: the matched artist's own singles and EPs, which often
+                # carry titles in another script than the Discogs tracklist.
+                if (
+                    non_various_artists
+                    and matched_by_index
+                    and _remaining()
+                    and self.ai_assist.itunes_calls < max_itunes_calls
+                ):
+                    self.ai_assist.phase = "discography"
+                    self.ai_assist.step_message = "Checking the artist's singles and EPs..."
+                    proposal_sfs = [str(p["storefront"]) for p in proposed_by_index.values()]
+                    if proposal_sfs:
+                        disco_sf = max(set(proposal_sfs), key=proposal_sfs.count)
+                    else:
+                        meta = self.store.get_release_preview_meta(release_id) or {}
+                        disco_sf = _normalize_storefront(
+                            meta.get("storefront") or (default_sfs[0] if default_sfs else "us")
+                        )
+                    try:
+                        artist_ids = await self._matched_artist_ids(
+                            client, sorted(_used_tids()), disco_sf
+                        )
+                    except httpx.HTTPError as exc:
+                        self._append_ai_log(f"Artist lookup failed: {exc}")
+                        artist_ids = []
+                    for artist_id in artist_ids:
+                        rem = _remaining()
+                        if not rem or self.ai_assist.itunes_calls >= max_itunes_calls:
+                            break
+                        try:
+                            tracks = await self._discography_single_tracks(
+                                client,
+                                rel,
+                                artist_id,
+                                disco_sf,
+                                visited_collections,
+                                max_itunes_calls,
+                            )
+                        except httpx.HTTPError as exc:
+                            self._append_ai_log(f"Discography lookup failed ({artist_id}): {exc}")
+                            continue
+                        if not tracks:
+                            self._append_ai_log(f"Discography {artist_id}: no singles or EPs")
+                            continue
+
+                        found = match_tracks_to_itunes(
+                            rel,
+                            tracks,
+                            threshold=_SONG_FALLBACK_THRESHOLD,
+                            target_playable=rem,
+                            excluded_track_ids=_used_tids(),
+                        )
+                        for m in found:
+                            m["match_source"] = "deterministic"
+                        found_idx = {int(m["track_index"]) for m in found}
+                        still_remaining = [(i, t) for i, t in rem if i not in found_idx]
+                        if still_remaining and self._llm_configured:
+                            found.extend(
+                                await self._llm_align_album_tracks(
+                                    rel,
+                                    still_remaining,
+                                    tracks,
+                                    excluded_track_ids=_used_tids()
+                                    | {int(m["itunes_track_id"]) for m in found},
+                                )
+                            )
+
+                        by_tid = {int(t["trackId"]): t for t in tracks}
+                        added = 0
+                        for row in sorted(found, key=lambda m: int(m["track_index"])):
+                            tid = row.get("itunes_track_id")
+                            if int(row["track_index"]) in matched_by_index or tid is None:
+                                continue
+                            if int(tid) in _used_tids():
+                                continue
+                            cand = by_tid.get(int(tid), {})
+                            single_name = str(cand.get("collectionName") or "").strip() or None
+                            _add_proposal(
+                                row,
+                                source_album_id=_parse_positive_int(cand.get("collectionId")),
+                                source_album_name=single_name,
+                                source_artist_name=_clean_matched_artist(cand.get("artistName")),
+                                storefront=disco_sf,
+                                match_source=str(row.get("match_source") or "deterministic"),
+                            )
+                            _record_album_name(single_name)
+                            added += 1
+                        if added > 0:
+                            _sync_proposals()
+                        self._append_ai_log(
+                            f"Discography {artist_id}: +{added} draft track(s) from "
+                            f"{len(tracks)} single/EP track(s) "
+                            f"({len(matched_by_index)}/{total_tracks})"
+                        )
 
             draft_count = len(proposed_by_index)
             final_count = self.ai_assist.matched_before + draft_count
