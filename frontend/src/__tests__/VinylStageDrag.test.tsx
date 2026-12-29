@@ -1332,4 +1332,32 @@ describe("VinylStage drag pull-out", () => {
       container.querySelector(`[data-disc-idx="${i}"]`)?.getAttribute("data-packed");
     expect([packed(0), packed(1), packed(2)]).toEqual([null, "CD", "DVD"]);
   });
+
+  it("shows a tape shell per cassette instead of an LP's gatefold edge", () => {
+    const stage = (formats: Parameters<typeof parseVinylPressing>[0]) => {
+      const spec = parseVinylPressing(formats);
+      // The detail pages hand cassettes to the stage without discs to pull out.
+      const pressing = spec.hasDisc ? spec : { ...spec, discs: [] };
+      const { container, unmount } = render(<Harness pressing={pressing} />);
+      const result = {
+        shells: container.querySelectorAll(".cassette-shell").length,
+        lpEdge: container.querySelector(".pkg-edge-right") !== null,
+        stageClass: container.querySelector(".sleeve-stage")?.className ?? "",
+      };
+      unmount();
+      return result;
+    };
+    const tape = { name: "Cassette", qty: "2", text: "", descriptions: ["Album"] };
+    expect(stage([tape])).toMatchObject({ shells: 2, lpEdge: false });
+    expect(stage([tape]).stageClass).toContain("has-cassette");
+    expect(stage([{ ...tape, qty: "5" }]).shells).toBe(3);
+    expect(stage([{ name: "Vinyl", qty: "2", text: "", descriptions: ["LP"] }])).toMatchObject({
+      shells: 0,
+      lpEdge: true,
+    });
+    expect(stage([{ name: "File", qty: "2", text: "", descriptions: ["FLAC"] }])).toMatchObject({
+      shells: 0,
+      lpEdge: false,
+    });
+  });
 });

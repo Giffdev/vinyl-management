@@ -50,7 +50,7 @@ export const ReleaseCard = memo(function ReleaseCard({
     <button
       type="button"
       data-release-card={item.release_id}
-      data-vinyl-size={cdCase ? undefined : shelfSize}
+      data-vinyl-size={shelfSize === "cd" || shelfSize === "cassette" ? undefined : shelfSize}
       data-cd-case={cdCase}
       aria-label={item.title}
       aria-disabled={disabled || undefined}
@@ -74,6 +74,7 @@ export const ReleaseCard = memo(function ReleaseCard({
             />
           </div>
         </div>
+        {shelfSize === "cassette" && <span className="cassette-jcard" aria-hidden="true" />}
       </div>
     </button>
   );
