@@ -1583,6 +1583,199 @@ def test_ai_anchor_pipeline_multi_album_expansion_and_cross_script(tmp_path: Pat
     assert previews[2]["preview_url"].endswith("/a2.m4a")
 
 
+def test_ai_assist_finds_cross_script_singles_via_artist_discography(tmp_path: Path) -> None:
+    store = VinylStore(tmp_path / "vinyl.db")
+    store.upsert_release(
+        {
+            "instance_id": 41,
+            "release_id": 4101,
+            "folder_id": 1,
+            "date_added": "2026-01-01T00:00:00Z",
+            "rating": 0,
+            "title": "Northern Lights Songbook",
+            "artists": ["Aurora Fields"],
+            "year": 2022,
+            "genres": ["Pop"],
+            "styles": ["J-pop"],
+            "labels": [{"name": "Tiny Press", "catno": "TP-41"}],
+            "formats": [{"name": "Vinyl", "qty": "1", "text": "Black", "descriptions": ["LP"]}],
+            "cover_image": None,
+            "thumb": None,
+            "tracklist": [
+                {"position": "A1", "title": "Moonlit Road", "duration": "3:30", "type": "track"},
+                {"position": "A2", "title": "Summer Snow", "duration": "4:10", "type": "track"},
+                {
+                    "position": "A3",
+                    "title": "Starlight Promise",
+                    "duration": "3:50",
+                    "type": "track",
+                },
+                {"position": "B1", "title": "Paper Lanterns", "duration": "3:05", "type": "track"},
+            ],
+            "videos": [],
+        }
+    )
+    store.replace_release_track_previews(
+        4101,
+        {
+            "release_id": 4101,
+            "status": "partial",
+            "provider": "itunes",
+            "itunes_collection_id": 9001,
+            "itunes_collection_name": "Northern Lights Songbook",
+            "storefront": "jp",
+            "matched_tracks": 1,
+            "total_tracks": 4,
+            "manual": False,
+            "checked_at": "2026-12-23T00:00:00Z",
+        },
+        [
+            {
+                "track_index": 0,
+                "position": "A1",
+                "track_title": "Moonlit Road",
+                "preview_url": "https://audio-ssl.itunes.apple.com/m1.m4a",
+                "itunes_track_id": 301,
+                "matched_title": "Moonlit Road",
+                "match_score": 1.0,
+            }
+        ],
+    )
+
+    def _song(tid: int, cid: int, collection: str, title: str, ms: int) -> dict:
+        return {
+            "wrapperType": "track",
+            "kind": "song",
+            "trackId": tid,
+            "artistId": 77,
+            "artistName": "Aurora Fields",
+            "collectionId": cid,
+            "collectionName": collection,
+            "trackName": title,
+            "trackTimeMillis": ms,
+            "previewUrl": f"https://audio-ssl.itunes.apple.com/{tid}.m4a",
+        }
+
+    def _collection(cid: int, name: str, count: int) -> dict:
+        return {
+            "wrapperType": "collection",
+            "collectionId": cid,
+            "collectionName": name,
+            "artistId": 77,
+            "artistName": "Aurora Fields",
+            "trackCount": count,
+        }
+
+    song_search_terms: list[str] = []
+    lookups: list[tuple[str, str | None, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        if request.url.path == "/search":
+            song_search_terms.append(params.get("term") or "")
+            return httpx.Response(200, json={"results": []})
+        if request.url.path == "/lookup":
+            ids = params.get("id") or ""
+            lookups.append((ids, params.get("entity"), params.get("country")))
+            if ids == "301":
+                return httpx.Response(
+                    200,
+                    json={"results": [_song(301, 9001, "Northern Lights", "Moonlit Road", 210000)]},
+                )
+            if ids == "77" and params.get("entity") == "album":
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {"wrapperType": "artist", "artistId": 77, "artistName": "Aurora"},
+                            _collection(9001, "Northern Lights", 12),
+                            _collection(9101, "夏の雪 - Single", 2),
+                            _collection(9102, "星の約束 - Single", 1),
+                            _collection(9103, "夏の雪 (Karaoke Version) - Single", 1),
+                            _collection(9104, "Paper Lanterns - EP", 4),
+                        ]
+                    },
+                )
+            if ids == "9101,9102,9104" and params.get("entity") == "song":
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            _collection(9101, "夏の雪 - Single", 2),
+                            _song(401, 9101, "夏の雪 - Single", "夏の雪", 251000),
+                            _song(402, 9102, "星の約束 - Single", "星の約束", 229000),
+                            _song(403, 9104, "Paper Lanterns - EP", "Paper Lanterns", 185000),
+                            _song(
+                                404,
+                                9104,
+                                "Paper Lanterns - EP",
+                                "Paper Lanterns (Instrumental)",
+                                185000,
+                            ),
+                        ]
+                    },
+                )
+        return httpx.Response(200, json={"results": []})
+
+    def llm_handler(system_prompt: str, user_payload: dict):
+        if "seed_albums" in system_prompt:
+            return {"seed_albums": [], "anchor_order": [], "track_queries": []}, {}
+        if "Align Discogs vinyl tracks" in system_prompt:
+            return (
+                {
+                    "matches": [
+                        {"i": 1, "tid": 401, "mt": "translation", "c": "high"},
+                        {"i": 2, "tid": 402, "mt": "translation", "c": "high"},
+                    ]
+                },
+                {},
+            )
+        return {}, {}
+
+    fake_llm = _FakeLLMClient(llm_handler)
+    service = PreviewService(
+        store,
+        llm_client=fake_llm,  # type: ignore[arg-type]
+        transport=httpx.MockTransport(handler),
+        min_interval_seconds=0.0,
+    )
+
+    async def _run() -> dict:
+        service.start_ai_assist(4101, merge=True, max_itunes_calls=5)
+        assert service._ai_assist_task is not None
+        await service._ai_assist_task
+        return service.get_ai_assist_status()
+
+    final = asyncio.run(_run())
+    assert final["phase"] == "done"
+    assert final["matched_now"] == 4
+    # Anchoring stops early so the three discography calls still fit the budget.
+    assert final["itunes_calls"] == 5
+    assert len(song_search_terms) <= 2
+    assert lookups == [
+        ("301", None, "jp"),
+        ("77", "album", "jp"),
+        # Full albums and karaoke singles are left out of the songs lookup.
+        ("9101,9102,9104", "song", "jp"),
+    ]
+    align_call = next(c for c in fake_llm.calls if "Align Discogs" in c["system"])
+    assert [d["i"] for d in align_call["user"]["discogs"]] == [1, 2]
+    assert {c["tid"] for c in align_call["user"]["itunes"]} == {401, 402, 404}
+
+    by_idx = {p["track_index"]: p for p in final["proposed_matches"]}
+    assert sorted(by_idx) == [1, 2, 3]
+    assert by_idx[1]["itunes_track_id"] == 401
+    assert by_idx[1]["source_album_name"] == "夏の雪 - Single"
+    assert by_idx[1]["match_source"] == "ai"
+    assert by_idx[2]["source_album_id"] == 9102
+    assert by_idx[3]["itunes_track_id"] == 403
+    assert by_idx[3]["source_album_name"] == "Paper Lanterns - EP"
+    assert by_idx[3]["match_source"] == "deterministic"
+    assert all(p["storefront"] == "jp" for p in by_idx.values())
+    # Still only drafts for review; nothing written until applied.
+    assert list(store.get_release_track_previews(4101)) == [0]
+
+
 def test_apply_album_ai_mode_rejects_hallucinated_ids_and_unconfigured_503(tmp_path: Path) -> None:
     store = VinylStore(tmp_path / "vinyl.db")
     store.upsert_release(
