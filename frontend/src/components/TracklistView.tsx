@@ -1,4 +1,4 @@
-import { Loader2, Pause, Play } from "lucide-react";
+import { Loader2, Music2, Pause, Play } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { DiscSideGroup } from "../lib/vinylPressing";
 import {
@@ -369,5 +369,48 @@ export function TracklistView({
         ),
       )}
     </ul>
+  );
+}
+
+const PLACEHOLDER_ROWS = 6;
+
+/** Stand-in tracklist while a release's details load: its titles when known, else shimmer rows. */
+export function TracklistLoading({ titles }: { titles: string[] }) {
+  const rows = titles.length > 0 ? titles : Array.from({ length: PLACEHOLDER_ROWS }, () => "");
+  return (
+    <section className="space-y-3" aria-busy="true" data-testid="tracklist-loading">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(246,241,232,0.10)] pb-2">
+        <h2 className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent,var(--accent))]">
+          <Music2 className="h-3.5 w-3.5" />
+          Tracklist{titles.length > 0 ? ` (${titles.length})` : ""}
+        </h2>
+        <span
+          role="status"
+          className="inline-flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.56)]"
+        >
+          <Loader2 className="h-3 w-3 animate-spin" />
+          Loading track details…
+        </span>
+      </div>
+      <ul className="divide-y divide-[rgba(246,241,232,0.06)] text-[13.5px]">
+        {rows.map((title, i) => (
+          <li
+            key={i}
+            className="grid grid-cols-[26px_minmax(0,1fr)_auto] items-center gap-2 py-1.5 text-[rgba(246,241,232,0.62)]"
+          >
+            <span className="h-6 w-6 rounded-full border border-[rgba(246,241,232,0.12)]" />
+            {title ? (
+              <span className="truncate">{title}</span>
+            ) : (
+              <span
+                className="h-3 animate-pulse rounded-[2px] bg-[rgba(246,241,232,0.08)]"
+                style={{ width: `${45 + ((i * 23) % 40)}%` }}
+              />
+            )}
+            <span className="h-2.5 w-7 animate-pulse rounded-[2px] bg-[rgba(246,241,232,0.08)]" />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
