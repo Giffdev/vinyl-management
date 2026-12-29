@@ -52,8 +52,13 @@ export const WalnutShelfGrid = memo(function WalnutShelfGrid({
   captionMode = "full",
   formatCoverSrc,
 }: WalnutShelfGridProps) {
-  const isCdOnlyShelf =
-    items.length > 0 && items.every((item) => inferShelfSize(item.formats) === "cd");
+  const shelfSizes = items.map((item) => inferShelfSize(item.formats));
+  const shelfScale =
+    shelfSizes.length > 0 && shelfSizes.every((s) => s === "cd")
+      ? "cd-only"
+      : shelfSizes.length > 0 && shelfSizes.every((s) => s === "cassette")
+        ? "cassette-only"
+        : undefined;
   const chunks: WalnutShelfItem[][] = [];
   for (let i = 0; i < items.length; i += cols) {
     chunks.push(items.slice(i, i + cols));
@@ -62,7 +67,7 @@ export const WalnutShelfGrid = memo(function WalnutShelfGrid({
   return (
     <div
       className="flex flex-col gap-7 sm:gap-8"
-      data-shelf-scale={isCdOnlyShelf ? "cd-only" : undefined}
+      data-shelf-scale={shelfScale}
       style={{ "--shelf-cols": cols } as CSSProperties}
     >
       {chunks.map((row, rowIdx) => (
@@ -72,7 +77,7 @@ export const WalnutShelfGrid = memo(function WalnutShelfGrid({
         >
           <div
             className="shelf-row"
-            data-shelf-scale={isCdOnlyShelf ? "cd-only" : undefined}
+            data-shelf-scale={shelfScale}
           >
             {row.map((item) => (
               <ReleaseCard

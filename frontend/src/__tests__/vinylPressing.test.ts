@@ -998,6 +998,37 @@ describe("vinylPressing", () => {
     expect(empty.firstElementChild?.hasAttribute("data-shelf-scale")).toBe(false);
   });
 
+  it("stands cassettes in a cassette case and scales cassette-only shelves up", () => {
+    const tape: FormatInfo = { name: "Cassette", qty: "1", text: "", descriptions: ["Album"] };
+    const lp: FormatInfo = { name: "Vinyl", qty: "1", text: "", descriptions: ["LP"] };
+    expect(inferShelfSize([tape])).toBe("cassette");
+    expect(inferShelfSize([{ ...tape, qty: "2" }, { name: "Box Set", qty: "1", text: "", descriptions: [] }])).toBe(
+      "cassette",
+    );
+    expect(inferShelfSize([lp, tape])).toBe("12in");
+
+    const mkItem = (releaseId: number, formats: FormatInfo[]): WalnutShelfItem => ({
+      release_id: releaseId,
+      title: `Release ${releaseId}`,
+      cover_image: null,
+      thumb: null,
+      formats,
+    });
+    const grid = (items: WalnutShelfItem[]) =>
+      render(createElement(WalnutShelfGrid, { items, cols: 2, onSelect: () => {} })).container;
+
+    const tapes = grid([mkItem(1, [tape]), mkItem(2, [{ ...tape, qty: "2" }])]);
+    const card = tapes.querySelector("button[data-release-card='1']");
+    expect(card?.className).toContain("sleeve-size-cassette");
+    expect(card?.hasAttribute("data-vinyl-size")).toBe(false);
+    expect(card?.querySelector(".cassette-jcard")).not.toBeNull();
+    expect(tapes.querySelector(".shelf-row")?.getAttribute("data-shelf-scale")).toBe("cassette-only");
+
+    const mixed = grid([mkItem(3, [tape]), mkItem(4, [lp])]);
+    expect(mixed.querySelector(".shelf-row")?.hasAttribute("data-shelf-scale")).toBe(false);
+    expect(mixed.querySelector("button[data-release-card='4'] .cassette-jcard")).toBeNull();
+  });
+
   it("derives front/back side labels from discSides with A/B/C/D/E/F fallbacks", () => {
     expect(getDiscSideLabels([], 0)).toEqual({ front: "Side A", back: "Side B" });
     expect(getDiscSideLabels([], 1)).toEqual({ front: "Side C", back: "Side D" });

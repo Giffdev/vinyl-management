@@ -28,6 +28,7 @@ import {
   type VinylPressingSpec,
 } from "../lib/vinylPressing";
 import { CoverArt } from "./CoverArt";
+import { CassetteShells } from "./CassetteShell";
 import { VinylDiscSvg } from "./VinylDiscSvg";
 
 export interface VinylStageHandle {
@@ -315,6 +316,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   ref,
 ) {
   const phys = PKG_PHYSICS[pressing.packaging];
+  const isCassette = !pressing.hasDisc && pressing.unit === "Cassette";
   const layout = useMemo(
     () => computeDiscLayout(pressing.packaging, pressing.discs.length),
     [pressing.packaging, pressing.discs.length],
@@ -2253,7 +2255,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           ref={stageRef}
           className={`sleeve-stage pkg-${pressing.packaging}${
             pressing.discs.length === 0 ? " no-discs" : ""
-          }`}
+          }${isCassette ? " has-cassette" : ""}`}
           style={{ isolation: "isolate" }}
         >
           {Array.from({ length: pressing.discs.length }, (_, k) => {
@@ -2320,6 +2322,14 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               </div>
             );
           })}
+          {isCassette && (
+            <CassetteShells
+              count={pressing.discCount}
+              enterDelayMs={enterDelayMs ?? phys.discDelay}
+              holdForFlight={holdForFlight}
+              isClosing={isClosing}
+            />
+          )}
           <div
             ref={heroCoverRef}
             data-testid="release-hero-cover"
@@ -2329,7 +2339,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               onSelectDisc(-1);
             }}
           >
-            <PackagingThickness packaging={pressing.packaging} />
+            {/* Gatefold edges and the box spine are vinyl/CD packaging; a stack of tapes has none. */}
+            {(pressing.hasDisc || pressing.isBoxSet) && (
+              <PackagingThickness packaging={pressing.packaging} />
+            )}
             <div className="hero-cover-clip">
               <CoverArt eager src={coverSrc} title={title} className="h-full w-full" />
             </div>
