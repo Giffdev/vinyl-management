@@ -2644,6 +2644,7 @@ class VinylStore:
         return {int(r["release_id"]): str(r["image_url"]) for r in rows}
 
     def get_back_cover(self, release_id: int) -> str | None:
+        """The owner's pick: a photo URL, "" when they removed it, None when never chosen."""
         with self.connect() as conn:
             row = conn.execute(
                 "SELECT image_url FROM back_covers WHERE release_id = ?", (release_id,)
@@ -2651,11 +2652,8 @@ class VinylStore:
         return str(row["image_url"]) if row else None
 
     def set_back_cover(self, release_id: int, image_url: str | None) -> None:
-        """Remembers the photo of the release's back cover; None forgets it."""
+        """Remembers the photo of the release's back cover; None remembers there is none."""
         with self.connect() as conn:
-            if image_url is None:
-                conn.execute("DELETE FROM back_covers WHERE release_id = ?", (release_id,))
-                return
             conn.execute(
                 """
                 INSERT INTO back_covers (release_id, image_url, updated_at) VALUES (?, ?, ?)
@@ -2663,7 +2661,7 @@ class VinylStore:
                     image_url = excluded.image_url,
                     updated_at = excluded.updated_at
                 """,
-                (release_id, image_url, utc_now_iso()),
+                (release_id, image_url or "", utc_now_iso()),
             )
 
     # ── Numbered Release Editions ────────────────────────────────────────────
@@ -2859,10 +2857,12 @@ class VinylStore:
         for key in ("labels", "discs", "shells"):
             value = raw.get(key)
             art[key] = [n for n in value if isinstance(n, str)] if isinstance(value, list) else []
+        back_cover = raw.get("back_cover")
         return {
             "release_id": int(row["release_id"]),
             "source_key": str(row["source_key"]),
             "art": art,
+            "back_cover": back_cover if isinstance(back_cover, str) and back_cover else None,
             "updated_at": str(row["updated_at"]),
             "hidden": bool(row["hidden"]),
         }
@@ -2880,8 +2880,14 @@ class VinylStore:
         return {int(r["release_id"]): self._row_to_media_art(r) for r in rows}
 
     def upsert_media_art(
-        self, release_id: int, *, source_key: str, art: dict[str, list[str]]
+        self,
+        release_id: int,
+        *,
+        source_key: str,
+        art: dict[str, list[str]],
+        back_cover: str | None = None,
     ) -> None:
+        stored: dict[str, Any] = {**art, "back_cover": back_cover} if back_cover else dict(art)
         with self.connect() as conn:
             conn.execute(
                 """
@@ -2892,7 +2898,7 @@ class VinylStore:
                     art_json = excluded.art_json,
                     updated_at = excluded.updated_at
                 """,
-                (release_id, source_key, json.dumps(art), utc_now_iso()),
+                (release_id, source_key, json.dumps(stored), utc_now_iso()),
             )
 
     def delete_media_art(self, release_id: int) -> None:

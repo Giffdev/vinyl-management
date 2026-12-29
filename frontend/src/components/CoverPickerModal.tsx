@@ -16,6 +16,8 @@ interface CoverPickerModalProps {
   /** With this, the modal also picks the Discogs photo shown when the cover is flipped over. */
   onBackCoverChange?: (url: string | null) => void;
   backCoverImage?: string | null;
+  /** The back cover was found by its barcode rather than picked. */
+  backCoverAutomatic?: boolean;
 }
 
 function sourceLabel(source: string, storefront?: string | null): string {
@@ -44,6 +46,7 @@ export function CoverPickerModal({
   onClose,
   onBackCoverChange,
   backCoverImage = null,
+  backCoverAutomatic = false,
 }: CoverPickerModalProps) {
   const [data, setData] = useState<CoverCandidatesResponse | null>(null);
   const [query, setQuery] = useState("");
@@ -394,7 +397,9 @@ export function CoverPickerModal({
                 )}
               </div>
               <p className="text-[11px] text-dim">
-                Pick the photo of the back to let the cover flip over, here and in the showcase.
+                {backCoverImage && backCoverAutomatic
+                  ? "Found automatically: this Discogs photo shows the barcode. Pick another to change it."
+                  : "Pick the photo of the back to let the cover flip over, here and in the showcase."}
               </p>
               <div className="flex items-start gap-3">
                 {backCoverImage && (
