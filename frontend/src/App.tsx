@@ -11,7 +11,7 @@ import {
   readSavedPuckDocked,
   writeSavedPuckDocked,
 } from "./components/FloatingVinylPuck";
-import { api, setUnauthorizedHandler } from "./lib/api";
+import { api, ApiError, setUnauthorizedHandler } from "./lib/api";
 import { formatUsd } from "./lib/format";
 import {
   buildPresetReleases,
@@ -264,6 +264,8 @@ export function App() {
   const wantlistCountRef = useRef<number>(0);
   const lastCheckedRef = useRef<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  const syncStatusRef = useRef<SyncStatus | null>(syncStatus);
+  syncStatusRef.current = syncStatus;
   const [syncRuns, setSyncRuns] = useState<SyncRunRecord[]>([]);
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -1177,15 +1179,52 @@ export function App() {
     };
   }, [authChecked, authRequired, processFreshWantlistAlerts]);
 
-  const handleTriggerSync = useCallback(async (jobType: JobType) => {
-    try {
-      await api.triggerSync(jobType);
-      const next = await api.getSyncStatus();
-      setSyncStatus(next);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not start sync");
+  // Syncs started by the scheduler or another tab are not watched by this page: follow one
+  // that is running, and reload once one has finished so its changes show.
+  const refreshSyncStatus = useCallback(async () => {
+    const knownRunId = syncStatusRef.current?.last_run?.id;
+    const next = await api.getSyncStatus();
+    setSyncStatus(next);
+    if (!next.progress.running && next.last_run && next.last_run.id !== knownRunId) {
+      await loadAll();
     }
-  }, []);
+  }, [loadAll]);
+
+  useEffect(() => {
+    if (!authChecked || authRequired) return;
+    const onVisibility = () => {
+      const known = syncStatusRef.current;
+      if (document.visibilityState !== "visible" || !known || known.progress.running) return;
+      refreshSyncStatus().catch(() => {
+        // retry when the tab is shown again
+      });
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [authChecked, authRequired, refreshSyncStatus]);
+
+  const handleTriggerSync = useCallback(
+    async (jobType: JobType) => {
+      let startError: unknown = null;
+      try {
+        await api.triggerSync(jobType);
+      } catch (err) {
+        startError = err;
+      }
+      // Refused as busy: the sync already under way is followed instead.
+      const busy = startError instanceof ApiError && startError.status === 409;
+      try {
+        await refreshSyncStatus();
+        if (busy) return;
+      } catch {
+        // keep the last known status
+      }
+      if (startError) {
+        setError(startError instanceof Error ? startError.message : "Could not start sync");
+      }
+    },
+    [refreshSyncStatus],
+  );
 
   const handleQuickSync = useCallback(() => {
     void handleTriggerSync("light");
@@ -1443,8 +1482,19 @@ export function App() {
       topBanner={sandboxBanner}
     >
       {error && (
-        <div className="mb-4 rounded-[2px] border border-[#d98276]/40 bg-[#d98276]/10 px-4 py-3 text-xs text-[#f2ece1]">
-          {error}
+        <div
+          role="alert"
+          className="sticky top-2 z-[16] mb-4 flex items-start gap-3 rounded-[2px] border border-[#d98276]/40 bg-[#2a1f1b] py-3 pl-4 pr-2 text-xs text-[#f2ece1] shadow-[0_10px_26px_rgba(0,0,0,0.5)]"
+        >
+          <span className="min-w-0 flex-1 self-center">{error}</span>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={() => setError(null)}
+            className="shrink-0 rounded-[2px] p-1 text-[#f2ece1]/60 transition hover:text-[#f2ece1]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
