@@ -1216,16 +1216,17 @@ describe("ShowcaseApp", () => {
     expect(screen.getByRole("button", { name: "Filters (1 active)" })).toBeInTheDocument();
     expect(window.location.hash).toBe("#/?artist=Keiichi+Okabe&artist=Lorien+Testard");
 
-    const soundtrack = screen.getByRole("button", { name: "Soundtrack" });
+    await user.click(screen.getByRole("button", { name: "Filter by style" }));
+    const soundtrack = screen.getByRole("checkbox", { name: "Soundtrack (1)" });
     await user.click(soundtrack);
-    expect(soundtrack).toHaveAttribute("aria-pressed", "true");
+    expect(soundtrack).toBeChecked();
     expect(shownIds()).toEqual(["302"]);
-    await user.click(screen.getByRole("button", { name: "Video Game Music" }));
+    await user.click(screen.getByRole("checkbox", { name: "Video Game Music (1)" }));
     expect(shownIds()).toEqual(["301", "302"]);
     expect(screen.getByRole("button", { name: "Filters (2 active)" })).toBeInTheDocument();
 
     await user.click(soundtrack);
-    expect(soundtrack).toHaveAttribute("aria-pressed", "false");
+    expect(soundtrack).not.toBeChecked();
     expect(shownIds()).toEqual(["301"]);
 
     // A shared link repeats the key for each value; older single-value links still work
