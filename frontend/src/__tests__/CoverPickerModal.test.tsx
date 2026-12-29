@@ -107,6 +107,53 @@ describe("CoverPickerModal", () => {
     expect(apply).toHaveBeenCalledWith(500, { source: "custom_url", source_url: url });
   });
 
+  it("saves and removes the back cover from the pressing's Discogs photos", async () => {
+    const url = "https://i.discogs.com/back.jpg";
+    vi.spyOn(api, "getCoverCandidates").mockResolvedValue(CANDIDATES);
+    vi.spyOn(api, "getReleaseImages").mockResolvedValue([
+      { url, thumbnail: "https://i.discogs.com/small.jpg" },
+    ]);
+    const setBack = vi
+      .spyOn(api, "setBackCover")
+      .mockImplementation(async (release_id, image_url) => ({
+        release_id,
+        back_cover_image: image_url,
+      }));
+    const apply = vi.spyOn(api, "applyCover");
+    const onBackCoverChange = vi.fn();
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <CoverPickerModal
+        open
+        release={RELEASE}
+        onUpdated={vi.fn()}
+        onClose={onClose}
+        onBackCoverChange={onBackCoverChange}
+      />,
+    );
+    await user.click(await screen.findByRole("button", { name: /Choose the back cover/ }));
+    await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+    expect(setBack).toHaveBeenCalledWith(500, url);
+    expect(apply).not.toHaveBeenCalled();
+    expect(onBackCoverChange).toHaveBeenCalledWith(url);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <CoverPickerModal
+        open
+        release={RELEASE}
+        onUpdated={vi.fn()}
+        onClose={onClose}
+        onBackCoverChange={onBackCoverChange}
+        backCoverImage={url}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /Remove Back Cover/ }));
+    expect(setBack).toHaveBeenLastCalledWith(500, null);
+    expect(onBackCoverChange).toHaveBeenLastCalledWith(null);
+  });
+
   it("loads candidates, searches, applies candidate/custom URL, and resets cover", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);

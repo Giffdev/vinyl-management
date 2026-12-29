@@ -390,6 +390,24 @@ class MediaArtStateResponse(BaseModel):
     media_art_hidden: bool = False
 
 
+class BackCoverInput(BaseModel):
+    """A Discogs photo of the release's back cover, or None to forget it."""
+
+    image_url: str | None = Field(default=None, max_length=2048)
+
+    @field_validator("image_url")
+    @classmethod
+    def _validate_image(cls, value: str | None) -> str | None:
+        if value is not None and not discogs_image_url(value):
+            raise ValueError("Choose a public Discogs release image")
+        return value
+
+
+class BackCoverResponse(BaseModel):
+    release_id: int
+    back_cover_image: str | None = None
+
+
 class ReleaseDetail(ReleaseSummary):
     tracklist: list[TrackItem]
     identifiers: list[IdentifierItem]
@@ -407,6 +425,7 @@ class ReleaseDetail(ReleaseSummary):
     edition_hint: EditionHint | None = None
     media_art: MediaArtInfo | None = None
     media_art_hidden: bool = False
+    back_cover_image: str | None = None
 
 
 class FolderInfo(BaseModel):

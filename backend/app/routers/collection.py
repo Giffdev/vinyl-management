@@ -652,6 +652,7 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         edition_hint=EditionHint(**edition_hint) if edition_hint else None,
         media_art=MediaArtInfo(**media_art) if media_art else None,
         media_art_hidden=media_art_hidden,
+        back_cover_image=store.get_back_cover(release_id),
     )
 
 

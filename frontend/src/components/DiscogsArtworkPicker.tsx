@@ -6,10 +6,12 @@ interface DiscogsArtworkPickerProps {
   disabled: boolean;
   onSelect: (url: string) => void;
   selected?: string | null;
+  browseLabel?: string;
 }
 
 export function DiscogsArtworkPicker({
   releaseId, disabled, onSelect, selected,
+  browseLabel = "Browse this pressing's Discogs photos",
 }: DiscogsArtworkPickerProps) {
   const [photos, setPhotos] = useState<Awaited<ReturnType<typeof api.getReleaseImages>>>();
   const [loading, setLoading] = useState(false);
@@ -40,7 +42,7 @@ export function DiscogsArtworkPicker({
         onClick={toggle}
         className="text-xs text-accent underline underline-offset-4 transition hover:text-ink disabled:opacity-50"
       >
-        {loading ? "Loading photos..." : open ? "Hide Discogs photos" : "Browse this pressing's Discogs photos"}
+        {loading ? "Loading photos..." : open ? "Hide Discogs photos" : browseLabel}
       </button>
       {error && <p role="alert" className="text-xs text-loss">{error}</p>}
       {open && photos && (

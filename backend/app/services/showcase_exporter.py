@@ -445,6 +445,7 @@ def build_showcase_payload(
     purchases = store.list_purchases()
     cover_overrides = store.list_cover_overrides()
     pressing_overrides = store.list_pressing_overrides()
+    back_covers = store.list_back_covers()
     editions_map = store.list_release_editions()
     series_map = store.list_release_series()
     palettes = store.list_cover_palettes()
@@ -639,6 +640,7 @@ def build_showcase_payload(
                 "labels": labels,
                 "formats": formats,
                 "cover_image": cover_url,
+                "back_cover_image": discogs_image_url(back_covers.get(rid)),
                 "thumb": thumb_url,
                 "cover_thumb_512": cover_thumb_512,
                 "cover_thumb_160": cover_thumb_160,

@@ -131,6 +131,7 @@ function Harness({
   stageHandleRef,
   releaseId = 31049534,
   pressing = PRESSING_3LP,
+  backCoverSrc = null,
 }: {
   initialActive?: number;
   initialFace?: DiscFace;
@@ -142,6 +143,7 @@ function Harness({
   stageHandleRef?: React.RefObject<VinylStageHandle | null>;
   releaseId?: number;
   pressing?: VinylPressingSpec;
+  backCoverSrc?: string | null;
 }) {
   const [active, setActive] = useState(initialActive);
   const [face, setFace] = useState<DiscFace>(initialFace);
@@ -203,6 +205,7 @@ function Harness({
         releaseId={releaseId}
         title="Test 3LP"
         coverSrc={null}
+        backCoverSrc={backCoverSrc}
         pressing={pressing}
         activeDiscIdx={active}
         activeDiscFace={face}
@@ -1319,6 +1322,28 @@ describe("VinylStage drag pull-out", () => {
       vi.advanceTimersByTime(200);
     });
     expect(screen.queryByTestId("vinyl-interact-hint")).toBeNull();
+  });
+
+  it("turns the cover over to its back photo without putting the pulled-out disc away", () => {
+    const onSelect = vi.fn();
+    const back = "https://i.discogs.com/back.jpg";
+    const { rerender } = render(<Harness initialActive={0} onSelectSpy={onSelect} />);
+    expect(screen.queryByRole("button", { name: "Show back cover" })).toBeNull();
+
+    rerender(<Harness initialActive={0} onSelectSpy={onSelect} backCoverSrc={back} />);
+    const flipper = screen.getByTestId("hero-cover-flipper");
+    expect(flipper).toHaveAttribute("data-cover-face", "front");
+    expect(screen.getByAltText("Test 3LP (back cover)")).toHaveAttribute("src", back);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show back cover" }));
+    expect(flipper).toHaveAttribute("data-cover-face", "back");
+    expect(screen.getByRole("button", { name: "Show front cover" })).toHaveAttribute("aria-pressed", "true");
+    expect(onSelect).not.toHaveBeenCalled();
+
+    rerender(
+      <Harness initialActive={0} onSelectSpy={onSelect} backCoverSrc={back} releaseId={42} />,
+    );
+    expect(screen.getByTestId("hero-cover-flipper")).toHaveAttribute("data-cover-face", "front");
   });
 
   it("marks the CDs and DVDs packed with the vinyl so they draw smaller than the LP", () => {

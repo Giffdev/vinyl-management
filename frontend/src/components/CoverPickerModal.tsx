@@ -1,4 +1,4 @@
-import { Check, ExternalLink, Link2, RotateCcw, Search, Sparkles, Upload, X } from "lucide-react";
+import { Check, ExternalLink, Link2, RotateCcw, RotateCw, Search, Sparkles, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
@@ -13,6 +13,9 @@ interface CoverPickerModalProps {
   release: ReleaseSummary | null;
   onUpdated: () => void;
   onClose: () => void;
+  /** With this, the modal also picks the Discogs photo shown when the cover is flipped over. */
+  onBackCoverChange?: (url: string | null) => void;
+  backCoverImage?: string | null;
 }
 
 function sourceLabel(source: string, storefront?: string | null): string {
@@ -39,6 +42,8 @@ export function CoverPickerModal({
   release,
   onUpdated,
   onClose,
+  onBackCoverChange,
+  backCoverImage = null,
 }: CoverPickerModalProps) {
   const [data, setData] = useState<CoverCandidatesResponse | null>(null);
   const [query, setQuery] = useState("");
@@ -177,6 +182,20 @@ export function CoverPickerModal({
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to reset cover");
+    } finally {
+      setApplying(null);
+    }
+  };
+
+  const handleBackCover = async (url: string | null) => {
+    setApplying(url ?? "back-reset");
+    setError(null);
+    try {
+      const res = await api.setBackCover(displayRelease.release_id, url);
+      onBackCoverChange?.(res.back_cover_image);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save back cover");
     } finally {
       setApplying(null);
     }
@@ -351,6 +370,54 @@ export function CoverPickerModal({
             disabled={applying !== null}
             onSelect={(url) => handleApplyCandidate({ source: "custom_url", source_url: url })}
           />
+
+          {onBackCoverChange && (
+            <div
+              data-testid="back-cover-picker"
+              className="space-y-2 border-y border-ink/[0.1] py-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
+                  <RotateCw className="h-3.5 w-3.5 text-accent" />
+                  Back Cover
+                </span>
+                {backCoverImage && (
+                  <button
+                    type="button"
+                    disabled={applying !== null}
+                    onClick={() => handleBackCover(null)}
+                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
+                  >
+                    <X className="h-3 w-3" />
+                    {applying === "back-reset" ? "Removing..." : "Remove Back Cover"}
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-dim">
+                Pick the photo of the back to let the cover flip over, here and in the showcase.
+              </p>
+              <div className="flex items-start gap-3">
+                {backCoverImage && (
+                  <img
+                    src={backCoverImage}
+                    alt="Current back cover"
+                    referrerPolicy="no-referrer"
+                    className="h-16 w-16 shrink-0 rounded-[1.5px] bg-canvas-deep object-contain ring-1 ring-ink/10"
+                  />
+                )}
+                <div className="min-w-0 flex-1">
+                  <DiscogsArtworkPicker
+                    key={`back-${displayRelease.release_id}`}
+                    releaseId={displayRelease.release_id}
+                    disabled={applying !== null}
+                    selected={backCoverImage}
+                    browseLabel="Choose the back cover from this pressing's Discogs photos"
+                    onSelect={(url) => handleBackCover(url)}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Search bar */}
           <form onSubmit={handleSearch} className="flex gap-2">

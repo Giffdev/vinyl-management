@@ -1,4 +1,4 @@
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, RotateCw } from "lucide-react";
 import {
   type CSSProperties,
   forwardRef,
@@ -46,6 +46,8 @@ interface VinylStageProps {
   releaseId: number;
   title: string;
   coverSrc: string | null;
+  /** A photo of the back cover; when set, the cover gets a button that flips it over. */
+  backCoverSrc?: string | null;
   pressing: VinylPressingSpec;
   activeDiscIdx: number;
   activeDiscFace?: DiscFace;
@@ -334,6 +336,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     releaseId,
     title,
     coverSrc,
+    backCoverSrc = null,
     pressing,
     activeDiscIdx,
     activeDiscFace = "front",
@@ -354,6 +357,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   ref,
 ) {
   const phys = PKG_PHYSICS[pressing.packaging];
+  // Keyed by release so the next record opens on its front; closing turns the cover back over.
+  const backCoverKey = backCoverSrc ? `${releaseId}:${backCoverSrc}` : null;
+  const [flippedCoverKey, setFlippedCoverKey] = useState<string | null>(null);
+  const showingBackCover = backCoverKey !== null && flippedCoverKey === backCoverKey && !isClosing;
   const isCassette = !pressing.hasDisc && pressing.unit === "Cassette";
   const cassette = useMemo(
     () =>
@@ -2510,8 +2517,41 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               )
             )}
             <div className="hero-cover-clip">
-              <CoverArt eager src={coverSrc} title={title} className="h-full w-full" />
+              {backCoverSrc ? (
+                <div
+                  data-testid="hero-cover-flipper"
+                  data-cover-face={showingBackCover ? "back" : "front"}
+                  className="hero-cover-flipper"
+                >
+                  <CoverArt eager src={coverSrc} title={title} className="hero-cover-face h-full w-full" />
+                  <img
+                    src={backCoverSrc}
+                    alt={`${title} (back cover)`}
+                    draggable={false}
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    className="hero-cover-face hero-cover-back h-full w-full object-contain"
+                  />
+                </div>
+              ) : (
+                <CoverArt eager src={coverSrc} title={title} className="h-full w-full" />
+              )}
             </div>
+            {backCoverKey && !holdForFlight && !isClosing && (
+              <button
+                type="button"
+                aria-pressed={showingBackCover}
+                aria-label={showingBackCover ? "Show front cover" : "Show back cover"}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setFlippedCoverKey(showingBackCover ? null : backCoverKey);
+                }}
+                className="hero-cover-flip inline-flex items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.62)] px-2 py-1 font-mono text-[9px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.86)] transition hover:border-[var(--detail-accent,var(--accent))] hover:text-[#f6f1e8]"
+              >
+                <RotateCw aria-hidden="true" className="h-2.5 w-2.5" />
+                {showingBackCover ? "Front" : "Back"}
+              </button>
+            )}
           </div>
         </div>
         {hintMounted && (
