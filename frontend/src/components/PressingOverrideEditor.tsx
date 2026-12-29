@@ -48,14 +48,16 @@ function normalizeHex(raw: string | null | undefined, fallback: string): string 
 
 function seedFromDiscogs(formats: FormatInfo[]): PressingDiscOverride[] {
   const parsed = parseVinylPressing(formats);
-  return parsed.discs.map((d) => ({
-    label: d.label,
-    finish: d.finish,
-    base: normalizeHex(d.base, "#151619"),
-    secondary: normalizeHex(d.secondary, "#2a2d33"),
-    tertiary: d.tertiary ? normalizeHex(d.tertiary, "#e0dbd0") : null,
-    label_color: null,
-  }));
+  return parsed.discs
+    .filter((d) => !d.medium)
+    .map((d) => ({
+      label: d.label,
+      finish: d.finish,
+      base: normalizeHex(d.base, "#151619"),
+      secondary: normalizeHex(d.secondary, "#2a2d33"),
+      tertiary: d.tertiary ? normalizeHex(d.tertiary, "#e0dbd0") : null,
+      label_color: null,
+    }));
 }
 
 function cloneDisc(d: PressingDiscOverride): PressingDiscOverride {

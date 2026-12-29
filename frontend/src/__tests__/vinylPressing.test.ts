@@ -8,7 +8,10 @@ import { WalnutShelfGrid, type WalnutShelfItem } from "../components/WalnutShelf
 import { extractMediaTypes } from "../lib/format";
 import { buildPackagingThemeVars } from "../lib/releaseGradient";
 import {
+  allDiscsLabel,
   computeDiscLayout,
+  discName,
+  discOfTotal,
   formatDiscCount,
   getDiscSideLabels,
   inferShelfSize,
@@ -81,7 +84,8 @@ describe("vinylPressing", () => {
     ]);
     expect(mixed).toMatchObject({ isVinyl: true, hasDisc: true, unit: "LP", discCount: 1 });
     expect(mixed.discs[0].optical).toBeUndefined();
-    expect(formatDiscCount(mixed)).toBe("1 Vinyl");
+    expect(mixed.discs[1]).toMatchObject({ optical: true, medium: "CD", label: "Compact Disc" });
+    expect(formatDiscCount(mixed)).toBe("1 Vinyl + 1 CD");
 
     const overridden = resolveVinylPressing([{ name: "CD", qty: "1", text: "", descriptions: [] }], {
       release_id: 1,
@@ -1235,4 +1239,57 @@ describe("vinylPressing", () => {
     );
     expect(stdMini.container.textContent).not.toContain("SIDE A");
   });
+
+  it("shows the CDs and DVDs packed with the vinyl as their own discs", () => {
+    const formats: FormatInfo[] = [
+      { name: "Box Set", qty: "1", text: "", descriptions: [] },
+      { name: "Vinyl", qty: "2", text: "Black", descriptions: ["LP", "Album"] },
+      { name: "CD", qty: "2", text: "", descriptions: ["Album"] },
+      { name: "DVD", qty: "1", text: "", descriptions: ["NTSC"] },
+    ];
+    const box = parseVinylPressing(formats);
+    expect(box.discs.map((d) => d.medium ?? "LP")).toEqual(["LP", "LP", "CD", "CD", "DVD"]);
+    expect(box.discs[4]).toMatchObject({ optical: true, label: "DVD" });
+    expect(box).toMatchObject({ discCount: 2, shortPkg: "2LP BOX", label: "2LP Box Set" });
+    expect(formatDiscCount(box)).toBe("2 Vinyls + 2 CDs + 1 DVD");
+    expect([0, 2, 3, 4].map((i) => discName(box, i))).toEqual(["LP 1", "CD 1", "CD 2", "DVD"]);
+    expect(discOfTotal(box, 1)).toBe("LP 2 of 2");
+    expect(discOfTotal(box, 4)).toBe("DVD");
+    expect(allDiscsLabel(box)).toBe("All 5 Discs");
+    expect(allDiscsLabel(parseVinylPressing([formats[1]]))).toBe("All 2 LPs");
+
+    const mk = (position: string) => ({ position, title: `Track ${position}`, duration: "", type: "track" });
+    const tracks = ["LP-A1", "LP-B1", "LP-C1", "LP-D1", "CD1-1", "CD2-1", "CD2-2", "DVD-1", "VHS-1"].map(mk);
+    const sides = partitionTracksByDisc(tracks, box.discs.length, { isVinyl: true, discs: box.discs });
+    expect(sides).toEqual([
+      [
+        { side: "Side A", tracks: [tracks[0]] },
+        { side: "Side B", tracks: [tracks[1]] },
+      ],
+      [
+        { side: "Side C", tracks: [tracks[2]] },
+        { side: "Side D", tracks: [tracks[3]] },
+      ],
+      [{ side: "CD 1", tracks: [tracks[4]] }],
+      [{ side: "CD 2", tracks: [tracks[5], tracks[6]] }],
+      [{ side: "DVD", tracks: [tracks[7]] }],
+    ]);
+    expect(partitionOtherMediaTracks(tracks, sides)).toEqual([{ side: "VHS", tracks: [tracks[8]] }]);
+    expect(resolveTrackDiscAndSide(tracks[6], box.discs.length, true, sides)).toEqual({
+      discIdx: 3,
+      face: "front",
+      sideLabel: "CD 2",
+    });
+    expect(resolveTrackDiscAndSide(tracks[2], box.discs.length, true, sides)).toMatchObject({ discIdx: 1 });
+
+    // An override recolors the vinyl and keeps the packed discs after it.
+    const overridden = resolveVinylPressing(formats, {
+      release_id: 1,
+      packaging: null,
+      discs: [{ label: "Red", finish: "solid", base: "#a82d31", secondary: "#dc625e" }],
+      updated_at: "",
+    });
+    expect(overridden.discs.map((d) => d.medium ?? d.label)).toEqual(["Red", "CD", "CD", "DVD"]);
+  });
+
 });

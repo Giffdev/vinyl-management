@@ -214,6 +214,8 @@ export interface VinylDiscSpec {
   backImage?: string;
   /** CDs, DVDs and Blu-rays: drawn as a grooveless optical disc instead of vinyl. */
   optical?: boolean;
+  /** A CD, DVD or Blu-ray packed with the vinyl ("CD", "DVD"), named by medium instead of "LP n". */
+  medium?: string;
 }
 
 export interface VinylPressingSpec {
@@ -902,11 +904,64 @@ function buildPressingSpec(
   };
 }
 
-/** "1 Vinyl", "2 Vinyls", "1 CD", "3 Cassettes". */
+/** "1 Vinyl", "2 Vinyls", "1 CD", "3 Cassettes", "1 Vinyl + 1 CD + 1 DVD". */
 export function formatDiscCount(spec: VinylPressingSpec): string {
   const n = spec.discCount;
-  if (spec.isVinyl) return `${n} ${n === 1 ? "Vinyl" : "Vinyls"}`;
-  return `${n} ${spec.unit}${n === 1 ? "" : "s"}`;
+  if (!spec.isVinyl) return `${n} ${spec.unit}${n === 1 ? "" : "s"}`;
+  const parts = [`${n} ${n === 1 ? "Vinyl" : "Vinyls"}`];
+  const packed = new Map<string, number>();
+  for (const d of spec.discs) {
+    if (d.medium) packed.set(d.medium, (packed.get(d.medium) ?? 0) + 1);
+  }
+  for (const [medium, count] of packed) parts.push(`${count} ${medium}${count === 1 ? "" : "s"}`);
+  return parts.join(" + ");
+}
+
+function nameAmong(discs: VinylDiscSpec[], idx: number, unit: string): string {
+  const medium = discs[idx]?.medium;
+  if (!medium) return `${unit} ${idx + 1}`;
+  const same = discs.flatMap((d, i) => (d.medium === medium ? [i] : []));
+  return same.length > 1 ? `${medium} ${same.indexOf(idx) + 1}` : medium;
+}
+
+/** "LP 2", or "CD" / "DVD 2" for a disc packed with the vinyl. */
+export function discName(spec: VinylPressingSpec, idx: number): string {
+  return nameAmong(spec.discs, idx, spec.unit);
+}
+
+/** "LP 2 of 3"; a disc packed with the vinyl is just named ("CD"). */
+export function discOfTotal(spec: VinylPressingSpec, idx: number): string {
+  return spec.discs[idx]?.medium
+    ? discName(spec, idx)
+    : `${discName(spec, idx)} of ${spec.discCount}`;
+}
+
+/** "All 3 LPs", or "All 3 Discs" when CDs or DVDs come with the vinyl. */
+export function allDiscsLabel(spec: VinylPressingSpec): string {
+  const n = spec.discs.length;
+  return spec.discs.some((d) => d.medium) ? `All ${n} Discs` : `All ${n} ${spec.unit}s`;
+}
+
+/** CDs, DVDs and Blu-rays listed next to the vinyl, so a mixed box shows every disc. */
+function packedOpticalDiscs(formats: FormatInfo[], room: number): VinylDiscSpec[] {
+  const discs: VinylDiscSpec[] = [];
+  for (const f of formats) {
+    if (isVinylFormat(f)) continue;
+    const media = mediumOfFormat(f.name);
+    if (!media?.optical) continue;
+    const qtyRaw = Number.parseInt(f.qty || "1", 10);
+    const qty = Number.isFinite(qtyRaw) && qtyRaw > 0 ? qtyRaw : 1;
+    for (let i = 0; i < qty && discs.length < room; i++) {
+      discs.push({ label: media.name, ...OPTICAL_DISC_COLORS, optical: true, medium: media.unit });
+    }
+  }
+  return discs;
+}
+
+function withPackedDiscs(spec: VinylPressingSpec, formats: FormatInfo[]): VinylPressingSpec {
+  if (!spec.isVinyl) return spec;
+  const packed = packedOpticalDiscs(formats, 8 - spec.discs.length);
+  return packed.length > 0 ? { ...spec, discs: [...spec.discs, ...packed] } : spec;
 }
 
 export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
@@ -949,7 +1004,7 @@ export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {
   const discs =
     expanded.length > 0 ? expanded.slice(0, 8) : [{ ...CLASSIC_BLACK_DISC }];
   const packaging = inferPackaging(discs.length, isBoxSet);
-  return buildPressingSpec(packaging, discs, size);
+  return withPackedDiscs(buildPressingSpec(packaging, discs, size), formats);
 }
 
 export function resolveVinylPressing(
@@ -972,7 +1027,7 @@ export function resolveVinylPressing(
     ...(media?.optical ? { optical: true } : {}),
   }));
   const packaging = override.packaging ?? inferPackaging(discs.length, hasBoxSetHint(formats));
-  return buildPressingSpec(packaging, discs, inferVinylSize(formats), media);
+  return withPackedDiscs(buildPressingSpec(packaging, discs, inferVinylSize(formats), media), formats);
 }
 
 const VINYL_MEDIUM_PREFIXES = new Set(["LP", "EP", "VINYL"]);
@@ -1057,16 +1112,40 @@ function classifyTrackPosition(position: string | undefined): TrackPositionKind 
   return m ? { kind: "side", letter: m[1] } : null;
 }
 
+const TRACK_MEDIUM_UNITS: Record<string, string> = {
+  CD: "CD",
+  CDR: "CD",
+  HDCD: "CD",
+  SACD: "SACD",
+  DVD: "DVD",
+  BD: "Blu-ray",
+  "BLU-RAY": "Blu-ray",
+  MD: "MiniDisc",
+};
+
+/** The packed disc a "CD-3" / "CD2-1" / "DVD-1" track plays from, or -1. */
+function packedDiscIndex(discs: VinylDiscSpec[], trackMedium: string): number {
+  const m = trackMedium.match(/^(.+?)(?: (\d+))?$/);
+  const unit = TRACK_MEDIUM_UNITS[(m?.[1] ?? "").toUpperCase()];
+  const matches = discs.flatMap((d, i) => (unit && d.medium === unit ? [i] : []));
+  if (matches.length === 0) return -1;
+  const n = Number.parseInt(m?.[2] ?? "1", 10);
+  return matches[Math.min(matches.length, Math.max(1, n)) - 1];
+}
+
 export function partitionTracksByDisc(
   tracklist: TrackItem[],
   discCount: number,
-  options?: { isVinyl?: boolean; unit?: string },
+  options?: { isVinyl?: boolean; unit?: string; discs?: VinylDiscSpec[] },
 ): DiscSideGroup[][] {
-  const count = Math.max(1, discCount);
   const isVinyl = options?.isVinyl ?? true;
+  const discs = isVinyl ? (options?.discs ?? []) : [];
+  const firstPacked = discs.findIndex((d) => d.medium);
+  // Side letters and disc numbers only count the vinyl; packed CDs/DVDs follow it.
+  const count = Math.max(1, firstPacked > 0 ? firstPacked : discCount);
   const unit = options?.unit || (isVinyl ? "LP" : "Disc");
   const sideBuckets: Map<string, TrackItem[]>[] = Array.from(
-    { length: count },
+    { length: firstPacked > 0 ? discs.length : count },
     () => new Map<string, TrackItem[]>(),
   );
   let matchedAny = false;
@@ -1074,6 +1153,15 @@ export function partitionTracksByDisc(
   for (const t of tracklist) {
     if (t.type === "heading") continue;
     const parsed = classifyTrackPosition(t.position);
+    if (parsed?.kind === "medium" && firstPacked > 0) {
+      const idx = packedDiscIndex(discs, parsed.medium);
+      if (idx < 0) continue;
+      const key = nameAmong(discs, idx, unit);
+      const map = sideBuckets[idx];
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(t);
+      continue;
+    }
     if (parsed?.kind !== "side") continue;
     const letterIdx = parsed.letter.charCodeAt(0) - 65; // A=0, B=1, C=2, ...
     const discIdx = Math.min(count - 1, Math.floor(letterIdx / 2));
@@ -1089,6 +1177,7 @@ export function partitionTracksByDisc(
       Array.from(map.entries()).map(([side, tracks]) => ({ side, tracks })),
     );
   }
+  if (firstPacked > 0) sideBuckets.length = count;
 
   if (count <= 1) return [];
 
@@ -1131,11 +1220,15 @@ export function partitionTracksByDisc(
   );
 }
 
-/** Tracks on a non-vinyl medium in a mixed set ("CD-1", "DVD-2"), grouped by medium. */
-export function partitionOtherMediaTracks(tracklist: TrackItem[]): DiscSideGroup[] {
+/** Tracks on a non-vinyl medium in a mixed set ("CD-1", "DVD-2") not already on a disc, grouped by medium. */
+export function partitionOtherMediaTracks(
+  tracklist: TrackItem[],
+  placed: DiscSideGroup[][] = [],
+): DiscSideGroup[] {
+  const onDisc = new Set(placed.flat().flatMap((g) => g.tracks));
   const groups = new Map<string, TrackItem[]>();
   for (const t of tracklist) {
-    if (t.type === "heading") continue;
+    if (t.type === "heading" || onDisc.has(t)) continue;
     const parsed = classifyTrackPosition(t.position);
     if (parsed?.kind !== "medium") continue;
     if (!groups.has(parsed.medium)) groups.set(parsed.medium, []);
@@ -1177,6 +1270,11 @@ export function resolveTrackDiscAndSide(
     return { discIdx, face, sideLabel: `Side ${parsed.letter}` };
   }
   if (parsed?.kind === "medium") {
+    if (isVinyl && discSides) {
+      const d = discSides.findIndex((groups) => groups.some((g) => g.tracks.includes(track)));
+      const group = d >= 0 ? discSides[d].find((g) => g.tracks.includes(track)) : undefined;
+      if (group) return { discIdx: Math.min(count - 1, d), face: "front", sideLabel: group.side };
+    }
     if (!isVinyl && count > 1) {
       const explicitDisc = parseExplicitDiscNumber(track.position, isVinyl);
       if (explicitDisc !== null) {

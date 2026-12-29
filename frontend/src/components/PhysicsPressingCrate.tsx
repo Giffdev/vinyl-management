@@ -261,7 +261,8 @@ export function PhysicsPressingCrate({
     const all: CrateDiscEntry[] = [];
     for (const item of items) {
       const spec = resolveVinylPressing(item.formats, item.pressing_override);
-      const discs = spec.discs;
+      // The crate holds records; CDs and DVDs packed with them stay out.
+      const discs = spec.discs.filter((d) => !d.medium);
       if (discs.length === 0) continue;
       let bestIdx = 0;
       let bestPrio = 99;

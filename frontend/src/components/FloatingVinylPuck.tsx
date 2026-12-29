@@ -924,7 +924,9 @@ export function FloatingVinylPuck({
   const trackTitle = activeMeta.title || preview.playingTitle || activeMeta.disc.label;
   const trackLine = pos ? `${pos} · ${trackTitle}` : trackTitle;
   const unitLabel = activeMeta.unit || "LP";
-  const discTag = `${unitLabel} ${activeMeta.discIdx + 1}`;
+  const discTag = activeMeta.disc.medium
+    ? activeMeta.sideLabel || activeMeta.disc.medium
+    : `${unitLabel} ${activeMeta.discIdx + 1}`;
   const metaLabel =
     activeMeta.discCount > 1
       ? activeMeta.sideLabel && activeMeta.sideLabel !== discTag

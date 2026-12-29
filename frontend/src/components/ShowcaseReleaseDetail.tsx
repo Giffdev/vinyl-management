@@ -54,7 +54,10 @@ import {
   useTrackPreviewAudio,
 } from "../lib/useTrackPreviewAudio";
 import {
+  allDiscsLabel,
   type DiscFace,
+  discName,
+  discOfTotal,
   formatDiscCount,
   getDiscSideLabels,
   partitionOtherMediaTracks,
@@ -289,14 +292,18 @@ export function ShowcaseReleaseDetail({
       partitionTracksByDisc(release.tracklist, pressing.discs.length, {
         isVinyl: pressing.isVinyl,
         unit: pressing.unit,
+        discs: pressing.discs,
       }),
-    [release.tracklist, pressing.discs.length, pressing.isVinyl, pressing.unit],
+    [release.tracklist, pressing.discs, pressing.isVinyl, pressing.unit],
   );
   const allSides = useMemo(
     () =>
       discSides.length > 0
         ? pressing.isVinyl
-          ? [...discSides.flat(), ...partitionOtherMediaTracks(release.tracklist)]
+          ? [
+              ...discSides.flat(),
+              ...partitionOtherMediaTracks(release.tracklist, discSides),
+            ]
           : discSides.flat()
         : [],
     [discSides, release.tracklist, pressing.isVinyl],
@@ -424,7 +431,11 @@ export function ShowcaseReleaseDetail({
     shownSides.length > 0 && shownSides.some((s) => s.side.startsWith("Side "))
       ? shownSides.map((s) => s.side.replace("Side ", "")).join(" & ")
       : "";
-  const activeDiscSideLabels = getDiscSideLabels(discSides, shownDiscIdx, pressing.isVinyl);
+  const activeDiscSideLabels = getDiscSideLabels(
+    discSides,
+    shownDiscIdx,
+    pressing.isVinyl && !pressing.discs[shownDiscIdx]?.medium,
+  );
   const otherFace: DiscFace = discFace === "front" ? "back" : "front";
   const otherSideLabel =
     otherFace === "back" ? activeDiscSideLabels.back : activeDiscSideLabels.front;
@@ -1435,7 +1446,7 @@ export function ShowcaseReleaseDetail({
               ) : (
                 renderDiscSwatchDot(disc)
               )}
-              <span>{pressing.unit} {idx + 1}</span>
+              <span>{discName(pressing, idx)}</span>
             </button>
           );
         })}
@@ -1468,7 +1479,7 @@ export function ShowcaseReleaseDetail({
     if (discSides.length > 0 && shownDisc && !showAllTracks && activeSides.length === 0) {
       return (
         <p className="py-4 text-xs text-[rgba(246,241,232,0.56)]">
-          No tracks mapped to {pressing.unit} {shownDiscIdx + 1}.{" "}
+          No tracks mapped to {discName(pressing, shownDiscIdx)}.{" "}
           <button
             type="button"
             onClick={() => setShowAllTracks(true)}
@@ -1776,7 +1787,7 @@ export function ShowcaseReleaseDetail({
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex min-w-0 items-center gap-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--detail-accent)]">
-                          <span className="shrink-0">{pressing.unit} {shownDiscIdx + 1}</span>
+                          <span className="shrink-0">{discName(pressing, shownDiscIdx)}</span>
                           {shownSidesLabel && (
                             <span className="shrink-0">· Side {shownSidesLabel}</span>
                           )}
@@ -1810,9 +1821,9 @@ export function ShowcaseReleaseDetail({
                           {showAllTracks ? (
                             <>
                               <div className="flex min-w-0 items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[var(--detail-accent)]">
-                                <span className="shrink-0">All {pressing.discs.length} {pressing.unit}s</span>
+                                <span className="shrink-0">{allDiscsLabel(pressing)}</span>
                                 <span className="truncate normal-case tracking-[0.01em] text-[rgba(246,241,232,0.56)]">
-                                  · Inspecting {pressing.unit} {shownDiscIdx + 1}
+                                  · Inspecting {discName(pressing, shownDiscIdx)}
                                 </span>
                               </div>
                               <div className="truncate font-serif text-[15px] leading-tight text-[#f6f1e8]">
@@ -1822,7 +1833,7 @@ export function ShowcaseReleaseDetail({
                           ) : (
                             <>
                               <div className="flex min-w-0 items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[var(--detail-accent)]">
-                                <span className="shrink-0">{pressing.unit} {shownDiscIdx + 1}</span>
+                                <span className="shrink-0">{discName(pressing, shownDiscIdx)}</span>
                                 {shownSidesLabel && (
                                   <span className="shrink-0">· Side {shownSidesLabel}</span>
                                 )}
@@ -1922,9 +1933,9 @@ export function ShowcaseReleaseDetail({
                     {showAllTracks && pressing.discs.length > 1 ? (
                       <>
                         <div className="flex flex-wrap items-center gap-2 font-mono text-[9.8px] uppercase tracking-[0.09em] text-[var(--detail-accent)]">
-                          <span>All {pressing.discs.length} {pressing.unit}s</span>
+                          <span>{allDiscsLabel(pressing)}</span>
                           <span className="rounded-[2px] border border-[rgba(246,241,232,0.2)] bg-[rgba(15,12,10,0.28)] px-1.5 py-px text-[9px] text-[rgba(246,241,232,0.72)]">
-                            Inspecting {pressing.unit} {shownDiscIdx + 1}
+                            Inspecting {discName(pressing, shownDiscIdx)}
                           </span>
                         </div>
                         <h2 className="truncate font-serif text-[26px] font-medium leading-tight text-[#f6f1e8]">
@@ -1935,7 +1946,7 @@ export function ShowcaseReleaseDetail({
                       <>
                         <div className="flex flex-wrap items-center gap-2 font-mono text-[9.8px] uppercase tracking-[0.09em] text-[var(--detail-accent)]">
                           <span>
-                            {pressing.unit} {shownDiscIdx + 1} of {pressing.discs.length}
+                            {discOfTotal(pressing, shownDiscIdx)}
                           </span>
                           {shownSidesLabel && (
                             <span className="rounded-[2px] border border-[var(--detail-accent)]/40 bg-[var(--detail-accent)]/12 px-1.5 py-px text-[9px]">
@@ -2068,7 +2079,7 @@ export function ShowcaseReleaseDetail({
                       <span className="inline-flex min-w-0 items-center gap-2 font-mono text-[9.8px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.74)]">
                         {pressing.hasDisc && renderDiscSwatchDot(shownDisc)}
                         <span className="truncate">
-                          {pressing.unit} {shownDiscIdx + 1}
+                          {discName(pressing, shownDiscIdx)}
                           {pressing.hasDisc && ` · ${shownDisc.label}`}
                         </span>
                         {shownSidesLabel && (
@@ -2109,7 +2120,7 @@ export function ShowcaseReleaseDetail({
                           onClick={() => handleSelectDisc(0)}
                           className="font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.62)] hover:text-[#f6f1e8]"
                         >
-                          {pressing.unit} {shownDiscIdx + 1} only
+                          {discName(pressing, shownDiscIdx)} only
                         </button>
                       )}
                     </div>

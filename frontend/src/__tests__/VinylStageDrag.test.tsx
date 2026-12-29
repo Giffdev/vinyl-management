@@ -3,7 +3,12 @@ import { createRef, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetStageHintSeenForTest, VinylStage, type VinylStageHandle } from "../components/VinylStage";
 import * as liquidSim from "../lib/liquidSim";
-import type { DiscFace, DiscSideGroup, VinylPressingSpec } from "../lib/vinylPressing";
+import {
+  parseVinylPressing,
+  type DiscFace,
+  type DiscSideGroup,
+  type VinylPressingSpec,
+} from "../lib/vinylPressing";
 
 const PRESSING_3LP: VinylPressingSpec = {
   packaging: "3lp",
@@ -1313,5 +1318,18 @@ describe("VinylStage drag pull-out", () => {
       vi.advanceTimersByTime(200);
     });
     expect(screen.queryByTestId("vinyl-interact-hint")).toBeNull();
+  });
+
+  it("marks the CDs and DVDs packed with the vinyl so they draw smaller than the LP", () => {
+    const boxSet = parseVinylPressing([
+      { name: "Box Set", qty: "1", text: "", descriptions: ["Deluxe Edition"] },
+      { name: "Vinyl", qty: "1", text: "White", descriptions: ["LP", "Album"] },
+      { name: "CD", qty: "1", text: "", descriptions: ["Album"] },
+      { name: "DVD", qty: "1", text: "", descriptions: [] },
+    ]);
+    const { container } = render(<Harness pressing={boxSet} />);
+    const packed = (i: number) =>
+      container.querySelector(`[data-disc-idx="${i}"]`)?.getAttribute("data-packed");
+    expect([packed(0), packed(1), packed(2)]).toEqual([null, "CD", "DVD"]);
   });
 });
