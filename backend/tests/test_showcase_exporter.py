@@ -222,6 +222,105 @@ def test_showcase_payload_strict_allowlist(tmp_path: Path) -> None:
         assert canary not in raw
 
 
+def test_showcase_total_discs_counts_only_vinyl_releases(tmp_path: Path) -> None:
+    covers_dir = tmp_path / "data" / "covers"
+    covers_dir.mkdir(parents=True)
+    store = VinylStore(tmp_path / "data" / "vinyl.db")
+    base = {"folder_id": 1, "date_added": "2026-01-01T00:00:00Z", "artists": ["A"]}
+    store.upsert_releases_bulk(
+        [
+            {
+                **base,
+                "instance_id": 1,
+                "release_id": 1,
+                "title": "Double LP",
+                "formats": [{"name": "Vinyl", "qty": "2", "descriptions": ["LP"]}],
+            },
+            {
+                **base,
+                "instance_id": 2,
+                "release_id": 2,
+                "title": "CD Album",
+                "formats": [{"name": "CD", "qty": "1", "descriptions": ["Album"]}],
+            },
+            {
+                **base,
+                "instance_id": 3,
+                "release_id": 3,
+                "title": "Mixed Box",
+                "formats": [
+                    {"name": "Box Set", "qty": "1"},
+                    {"name": "CD", "qty": "1"},
+                    {"name": "Vinyl", "qty": "1", "descriptions": ["LP"]},
+                ],
+            },
+        ]
+    )
+
+    payload, _ = build_showcase_payload(store, covers_dir=covers_dir)
+    assert {it["title"] for it in payload["items"]} == {"Double LP", "Mixed Box"}
+    assert payload["total_records"] == 2
+
+    store.update_settings({"show_non_vinyl": True})
+    payload, _ = build_showcase_payload(store, covers_dir=covers_dir)
+    by_title = {it["title"]: it for it in payload["items"]}
+    assert by_title["CD Album"]["disc_count"] == 1
+    assert by_title["Mixed Box"]["disc_count"] == 1
+    assert payload["total_discs"] == 3
+
+
+def test_showcase_counts_multi_cd_sets_and_lathe_cuts(tmp_path: Path) -> None:
+    store, covers_dir, dist_dir, export_dir = _seed_store(tmp_path)
+    base = {"folder_id": 1, "date_added": "2026-01-01T00:00:00Z", "artists": ["A"]}
+    store.upsert_releases_bulk(
+        [
+            {
+                **base,
+                "instance_id": 11,
+                "release_id": 11,
+                "title": "Double CD",
+                "formats": [{"name": "CD", "qty": "2", "descriptions": ["Album"]}],
+            },
+            {
+                **base,
+                "instance_id": 12,
+                "release_id": 12,
+                "title": "Lathe Single",
+                "formats": [
+                    {"name": "Lathe Cut", "qty": "2", "descriptions": ["Single", "45 RPM"]}
+                ],
+            },
+            {
+                **base,
+                "instance_id": 13,
+                "release_id": 13,
+                "title": "Download",
+                "formats": [{"name": "File", "qty": "1", "descriptions": ["FLAC"]}],
+            },
+        ]
+    )
+
+    store.update_settings({"show_non_vinyl": True})
+    payload, _ = build_showcase_payload(store, covers_dir=covers_dir)
+    by_title = {it["title"]: it for it in payload["items"]}
+    assert by_title["Double CD"]["disc_count"] == 2
+    assert by_title["Lathe Single"]["disc_count"] == 2
+    assert by_title["Download"]["disc_count"] == 1
+    vinyl_discs = sum(
+        it["disc_count"] for it in payload["items"] if it["title"] not in {"Double CD", "Download"}
+    )
+    assert payload["total_discs"] == vinyl_discs
+
+    ShowcaseExporter(
+        store, covers_dir=covers_dir, dist_dir=dist_dir, export_dir=export_dir
+    ).export_now()
+    def stub(rid: int) -> str:
+        return (export_dir / "release" / str(rid) / "index.html").read_text("utf-8")
+
+    assert 'name="description" content="2×CD' in stub(11)
+    assert 'name="description" content="2×LP' in stub(12)
+    assert 'name="description" content="Digital' in stub(13)
+
 def test_showcase_exporter_syncs_and_prunes_stale_files(tmp_path: Path) -> None:
     store, covers_dir, dist_dir, export_dir = _seed_store(tmp_path)
     (export_dir / "covers").mkdir(parents=True)

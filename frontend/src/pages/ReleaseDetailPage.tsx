@@ -36,8 +36,9 @@ import { CoverPickerModal } from "../components/CoverPickerModal";
 import { DiscogsLinksMenu } from "../components/DiscogsLinksMenu";
 import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
+import { PlexListenLink } from "../components/PlexListenLink";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
-import { TracklistView } from "../components/TracklistView";
+import { TracklistLoading, TracklistView } from "../components/TracklistView";
 import { mediaTypeLabel } from "../lib/mediaType";
 import { pickRandomReleaseId, rememberRandomPick } from "../lib/randomSpin";
 import {
@@ -59,6 +60,7 @@ import {
   formatPct,
   formatUsd,
   isDiscogsNumberedFormat,
+  pickArtistWebsite,
   valueSourceLabel,
 } from "../lib/format";
 import {
@@ -78,11 +80,17 @@ import {
   type GlobalTrackPreviewController,
   type NowPlayingMeta,
   type PreviewQueueItem,
+  trackAudioUrl,
   useTrackPreviewAudio,
 } from "../lib/useTrackPreviewAudio";
 import {
+  allDiscsLabel,
   type DiscFace,
+  discName,
+  discOfTotal,
+  formatDiscCount,
   getDiscSideLabels,
+  partitionOtherMediaTracks,
   partitionTracksByDisc,
   PKG_PHYSICS,
   resolveTrackDiscAndSide,
@@ -231,9 +239,12 @@ interface ReleaseDetailPageProps {
   onChanged: () => void;
   onFilterSeries?: (seriesName: string) => void;
   onFilterArtist?: (artistName: string) => void;
+  artistWebsites?: Record<string, string>;
   globalPreview?: GlobalTrackPreviewController;
   focusPlayingDiscSeq?: number;
   onPlayingDiscFocusedChange?: (focused: boolean) => void;
+  sandboxDetail?: ReleaseDetail | null;
+  onRemoveSandboxItem?: (releaseId: number) => void;
 }
 
 const DEFAULT_MEDIA_OPTS = [
@@ -272,10 +283,14 @@ export function ReleaseDetailPage({
   onChanged,
   onFilterSeries,
   onFilterArtist,
+  artistWebsites,
   globalPreview,
   focusPlayingDiscSeq,
   onPlayingDiscFocusedChange,
+  sandboxDetail = null,
+  onRemoveSandboxItem,
 }: ReleaseDetailPageProps) {
+  const isSandbox = Boolean(sandboxDetail && sandboxDetail.release_id === releaseId);
   const [detail, setDetail] = useState<ReleaseDetail | null>(null);
   const [palette, setPalette] = useState<CoverPaletteInfo | null>(null);
   const [activeTab, setActiveTab] = useState<"overview" | "manage">("overview");
@@ -285,7 +300,6 @@ export function ReleaseDetailPage({
   });
   const [draftPressingOverride, setDraftPressingOverride] =
     useState<PressingOverrideRecord | null>(null);
-  const activeDiscIdx = discSelection.releaseId === releaseId ? discSelection.idx : -1;
   const [previewDiscIdx, setPreviewDiscIdx] = useState(0);
   const [showAllTracks, setShowAllTracks] = useState(true);
   const [discFace, setDiscFace] = useState<DiscFace>("front");
@@ -376,7 +390,12 @@ export function ReleaseDetailPage({
     const idx = queue.findIndex((item) => item.key === endedKey);
     if (idx >= 0 && idx + 1 < queue.length) {
       const nextItem = queue[idx + 1];
-      return { key: nextItem.key, url: nextItem.url, title: nextItem.title };
+      return {
+        key: nextItem.key,
+        url: nextItem.url,
+        title: nextItem.title,
+        duration: nextItem.duration,
+      };
     }
     return null;
   }, []);
@@ -414,12 +433,18 @@ export function ReleaseDetailPage({
   );
   const previewAudio = globalPreview ? globalPreview.preview : localPreviewAudio;
   const hasAnyPreview = useMemo(
-    () => Boolean(activeDetail?.tracklist.some((t) => Boolean(t.preview_url))),
+    () => Boolean(activeDetail?.tracklist.some((t) => Boolean(trackAudioUrl(t)))),
     [activeDetail?.tracklist],
   );
+  const audioLabel = activeDetail?.tracklist.some((t) => Boolean(t.plex_stream_url))
+    ? "Plays from Plex"
+    : "Audio Preview";
   const heroItem: ReleaseSummary | null =
     activeDetail ??
     (initialSummary && initialSummary.release_id === releaseId ? initialSummary : null);
+  const heroWebsite = heroItem
+    ? pickArtistWebsite(extractCleanArtists(heroItem.artists), artistWebsites)
+    : null;
 
   const activeDraftPressing =
     draftPressingOverride && draftPressingOverride.release_id === releaseId
@@ -439,12 +464,35 @@ export function ReleaseDetailPage({
   physRef.current = phys;
   const packagingRef = useRef(pressing.packaging);
   packagingRef.current = pressing.packaging;
+  // Cassettes and digital files have no disc to pull out, so they never enter disc focus.
+  const activeDiscIdx =
+    pressing.hasDisc && discSelection.releaseId === releaseId ? discSelection.idx : -1;
+  const stagePressing = useMemo(
+    () => (pressing.hasDisc ? pressing : { ...pressing, discs: [] }),
+    [pressing],
+  );
 
   const discSides = useMemo(
-    () => partitionTracksByDisc(activeDetail?.tracklist ?? [], pressing.discs.length),
-    [activeDetail?.tracklist, pressing.discs.length],
+    () =>
+      partitionTracksByDisc(activeDetail?.tracklist ?? [], pressing.discs.length, {
+        isVinyl: pressing.isVinyl,
+        unit: pressing.unit,
+        discs: pressing.discs,
+      }),
+    [activeDetail?.tracklist, pressing.discs, pressing.isVinyl, pressing.unit],
   );
-  const allSides = useMemo(() => discSides.flat(), [discSides]);
+  const allSides = useMemo(
+    () =>
+      discSides.length > 0
+        ? pressing.isVinyl
+          ? [
+              ...discSides.flat(),
+              ...partitionOtherMediaTracks(activeDetail?.tracklist ?? [], discSides),
+            ]
+          : discSides.flat()
+        : [],
+    [discSides, activeDetail?.tracklist, pressing.isVinyl],
+  );
 
   useEffect(() => {
     if (!globalPreview && localPreviewAudio.playingKey === null) {
@@ -866,6 +914,37 @@ export function ReleaseDetailPage({
       setPalette(null);
     }
 
+    if (isSandbox && sandboxDetail) {
+      setDetail(sandboxDetail);
+      setPalette(sandboxDetail.cover_palette ?? null);
+      setActiveTab("overview");
+      setPaidUsd(sandboxDetail.purchase ? String(sandboxDetail.purchase.price_usd) : "");
+      setRetailer(sandboxDetail.purchase?.retailer ?? "");
+      setPurchaseDate(sandboxDetail.purchase?.purchase_date ?? "");
+      setPurchaseNotes(sandboxDetail.purchase?.notes ?? "");
+      setPurchaseCurrency(sandboxDetail.purchase?.currency ?? "USD");
+      setOrigAmount(sandboxDetail.purchase?.original_amount ?? null);
+      setNoReceipt(Boolean(sandboxDetail.purchase?.no_receipt));
+      setRating(sandboxDetail.rating || 0);
+      setFolderId(sandboxDetail.folder_id || 1);
+      setMediaCond(sandboxDetail.media_condition ?? "");
+      setSleeveCond(sandboxDetail.sleeve_condition ?? "");
+      setNotesText(sandboxDetail.notes_text ?? "");
+      setSeriesDraftName(sandboxDetail.series?.name ?? "");
+      setSeriesDraftMedia(sandboxDetail.series?.media_type ?? "other");
+      setEditionNumberDraft(sandboxDetail.edition?.edition_number ?? "");
+      setEditionTotalDraft(
+        sandboxDetail.edition?.edition_total != null
+          ? String(sandboxDetail.edition.edition_total)
+          : "",
+      );
+      setEditionNoteDraft(sandboxDetail.edition?.edition_note ?? "");
+      setLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
     api
       .getRelease(releaseId)
       .then((data) => {
@@ -920,7 +999,7 @@ export function ReleaseDetailPage({
     return () => {
       cancelled = true;
     };
-  }, [releaseId]);
+  }, [releaseId, isSandbox, sandboxDetail]);
 
   const prevSyncRunningRef = useRef(syncRunning);
   const needsDetailRefresh = Boolean(activeDetail && !activeDetail.details_fetched_at);
@@ -936,7 +1015,7 @@ export function ReleaseDetailPage({
   useEffect(() => {
     const syncEnded = prevSyncRunningRef.current && !syncRunning;
     prevSyncRunningRef.current = syncRunning;
-    if (!needsDetailRefresh) return undefined;
+    if (isSandbox || !needsDetailRefresh) return undefined;
 
     let cancelled = false;
     let inFlight = false;
@@ -981,7 +1060,7 @@ export function ReleaseDetailPage({
       cancelled = true;
       stopPolling();
     };
-  }, [releaseId, syncRunning, needsDetailRefresh, hasDetailTracks, summaryHasNewTracks]);
+  }, [releaseId, syncRunning, isSandbox, needsDetailRefresh, hasDetailTracks, summaryHasNewTracks]);
 
   useEffect(() => {
     if (isClosing) {
@@ -1166,8 +1245,14 @@ export function ReleaseDetailPage({
       : [];
   const shownSides = discSides.length > 0 && !showAllTracks ? discSides[shownDiscIdx] ?? [] : [];
   const shownSidesLabel =
-    shownSides.length > 0 ? shownSides.map((s) => s.side.replace("Side ", "")).join(" & ") : "";
-  const activeDiscSideLabels = getDiscSideLabels(discSides, shownDiscIdx);
+    shownSides.length > 0 && shownSides.some((s) => s.side.startsWith("Side "))
+      ? shownSides.map((s) => s.side.replace("Side ", "")).join(" & ")
+      : "";
+  const activeDiscSideLabels = getDiscSideLabels(
+    discSides,
+    shownDiscIdx,
+    pressing.isVinyl && !pressing.discs[shownDiscIdx]?.medium,
+  );
   const otherFace: DiscFace = discFace === "front" ? "back" : "front";
   const otherSideLabel =
     otherFace === "back" ? activeDiscSideLabels.back : activeDiscSideLabels.front;
@@ -1189,6 +1274,8 @@ export function ReleaseDetailPage({
           title: playingTrackLoc.title,
           coverSrc: earlyCoverSrc,
           accentColor: earlyAccentColor,
+          hasDisc: pressing.hasDisc,
+          unit: pressing.unit,
         }
       : null;
 
@@ -1297,6 +1384,10 @@ export function ReleaseDetailPage({
         coverSrc: earlyCoverSrc,
         accentColor: earlyAccentColor,
         keyScope: releaseId,
+        isVinyl: pressing.isVinyl,
+        hasDisc: pressing.hasDisc,
+        unit: pressing.unit,
+        discSides,
       }),
     [
       releaseId,
@@ -1304,6 +1395,10 @@ export function ReleaseDetailPage({
       allSides,
       activeDetail?.tracklist,
       pressing.discs,
+      pressing.isVinyl,
+      pressing.hasDisc,
+      pressing.unit,
+      discSides,
       earlyCoverSrc,
       earlyAccentColor,
     ],
@@ -1314,7 +1409,12 @@ export function ReleaseDetailPage({
       autoFocusDoneForReleaseRef.current = releaseId;
       setAutoFocusReleaseId(null);
       captureMobileStackSnapshot();
-      const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(track, pressing.discs.length);
+      const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(
+        track,
+        pressing.discs.length,
+        pressing.isVinyl,
+        discSides,
+      );
       const disc = pressing.discs[discIdx] ?? pressing.discs[0];
       const nextMeta: NowPlayingMeta = {
         releaseId,
@@ -1328,6 +1428,8 @@ export function ReleaseDetailPage({
         title: track.title,
         coverSrc: earlyCoverSrc,
         accentColor: earlyAccentColor,
+        hasDisc: pressing.hasDisc,
+        unit: pressing.unit,
       };
       if (globalPreview) {
         globalPreview.setQueue?.(albumPreviewQueue);
@@ -1352,6 +1454,10 @@ export function ReleaseDetailPage({
     [
       captureMobileStackSnapshot,
       pressing.discs,
+      pressing.isVinyl,
+      pressing.hasDisc,
+      pressing.unit,
+      discSides,
       releaseId,
       heroItem?.title,
       earlyCoverSrc,
@@ -2144,7 +2250,7 @@ export function ReleaseDetailPage({
                     : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
               }`}
             >
-              {isLoadedPlaying ? (
+              {!pressing.hasDisc ? null : isLoadedPlaying ? (
                 <span
                   className={`${disc.finish === "liquid" ? "" : "now-playing-mini-spin "}h-3.5 w-3.5 shrink-0 overflow-hidden rounded-full ring-1 ring-[var(--detail-accent)] [&_svg]:block [&_svg]:h-full [&_svg]:w-full`}
                   data-spin-state={isSpinningPlaying ? "running" : "paused"}
@@ -2162,7 +2268,7 @@ export function ReleaseDetailPage({
               ) : (
                 renderDiscSwatchDot(disc)
               )}
-              <span>LP {idx + 1}</span>
+              <span>{discName(pressing, idx)}</span>
             </button>
           );
         })}
@@ -2191,12 +2297,31 @@ export function ReleaseDetailPage({
     );
   };
 
+  const renderListenLinks = () =>
+    activeDetail ? (
+      <>
+        {activeDetail.external_listen_url && (
+          <a
+            href={activeDetail.external_listen_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.2)] px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.78)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+          >
+            <span>Listen on {activeDetail.external_listen_label || "External"}</span>
+            <ExternalLink className="h-2.5 w-2.5" />
+          </a>
+        )}
+        <PlexListenLink webUrl={activeDetail.plex_url} appUrl={activeDetail.plex_app_url} />
+      </>
+    ) : null;
+  const hasListenLinks = Boolean(activeDetail?.external_listen_url || activeDetail?.plex_url);
+
   const renderTracklistBody = () => {
     if (!activeDetail) return null;
     if (discSides.length > 0 && shownDisc && !showAllTracks && activeSides.length === 0) {
       return (
         <p className="py-4 text-xs text-[rgba(246,241,232,0.56)]">
-          No tracks mapped to LP {shownDiscIdx + 1}.{" "}
+          No tracks mapped to {discName(pressing, shownDiscIdx)}.{" "}
           <button
             type="button"
             onClick={() => setShowAllTracks(true)}
@@ -2208,16 +2333,29 @@ export function ReleaseDetailPage({
       );
     }
 
+    const showUnmappedDiscNote =
+      isDiscFocused &&
+      discSides.length === 0 &&
+      pressing.discs.length > 1 &&
+      activeDetail.tracklist.length > 0;
+
     return (
-      <TracklistView
-        mode={activeSides.length > 0 ? "sides" : "flat"}
-        keyScope={releaseId}
-        sides={activeSides}
-        tracklist={activeDetail.tracklist}
-        preview={previewAudio}
-        onTrackPlay={handleTrackPlay}
-        emptyText="No tracklist metadata synced yet."
-      />
+      <>
+        {showUnmappedDiscNote && (
+          <p className="mb-2 font-mono text-[10px] tracking-[0.04em] text-[rgba(246,241,232,0.56)]">
+            Full tracklist · tracks aren&apos;t split by disc
+          </p>
+        )}
+        <TracklistView
+          mode={activeSides.length > 0 ? "sides" : "flat"}
+          keyScope={releaseId}
+          sides={activeSides}
+          tracklist={activeDetail.tracklist}
+          preview={previewAudio}
+          onTrackPlay={handleTrackPlay}
+          emptyText="No tracklist metadata synced yet."
+        />
+      </>
     );
   };
 
@@ -2343,6 +2481,14 @@ export function ReleaseDetailPage({
                 <span className="font-mono text-[10px] tracking-[0.06em] text-[rgba(246,241,232,0.48)]">
                   #{releaseId}
                 </span>
+                {isSandbox && (
+                  <span
+                    data-testid="sandbox-detail-badge"
+                    className="rounded-[2px] border border-[#d6a054]/55 bg-[#d6a054]/15 px-2 py-0.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.08em] text-[#d6a054]"
+                  >
+                    Sandbox · Local Only
+                  </span>
+                )}
                 {toast && (
                   <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#85c299]/35 bg-[#85c299]/10 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#85c299]">
                     <Check className="h-3 w-3" />
@@ -2387,7 +2533,29 @@ export function ReleaseDetailPage({
                     </button>
                   </div>
                 )}
-                {heroItem && <DiscogsLinksMenu releaseId={heroItem.release_id} variant="subtle" />}
+                {isSandbox && onRemoveSandboxItem && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveSandboxItem(releaseId)}
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-[#d98276]/45 bg-[#d98276]/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f0b4ab] transition hover:bg-[#d98276]/20"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Remove Mock
+                  </button>
+                )}
+                {heroItem && !isSandbox && <DiscogsLinksMenu releaseId={heroItem.release_id} variant="subtle" />}
+                {heroWebsite && !isSandbox && (
+                  <a
+                    href={heroWebsite.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`${heroWebsite.artist} official website`}
+                    title={`${heroWebsite.artist} official website`}
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.18)] px-2 py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.82)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+                  >
+                    Website <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
               </div>
             </div>
           </div>
@@ -2425,7 +2593,7 @@ export function ReleaseDetailPage({
                 releaseId={releaseId}
                 title={heroItem.title}
                 coverSrc={heroItem.cover_image || heroItem.thumb}
-                pressing={pressing}
+                pressing={stagePressing}
                 activeDiscIdx={activeDiscIdx}
                 activeDiscFace={discFace}
                 playingDiscIdx={playingDiscIdx}
@@ -2453,30 +2621,32 @@ export function ReleaseDetailPage({
                 className="mobile-focus-collapse"
               >
                 <div className="collapse-inner">
-                  <div
-                    aria-hidden={hideOverviewForFocus || undefined}
-                    className={`flex items-center gap-2 ${metaAnimClass}`}
-                  >
-                    <button
-                      type="button"
-                      disabled={!activeDetail}
-                      onClick={() => setCoverPickerOpen(true)}
-                      className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.20)] bg-[rgba(15,12,10,0.35)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.84)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
+                  {!isSandbox && (
+                    <div
+                      aria-hidden={hideOverviewForFocus || undefined}
+                      className={`flex items-center gap-2 ${metaAnimClass}`}
                     >
-                      <ImagePlus className="h-3 w-3" />
-                      Change Cover
-                    </button>
-                    {heroItem.cover_audit?.status === "flagged" && (
-                      <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]">
-                        Flag
-                      </span>
-                    )}
-                    {heroItem.cover_source && heroItem.cover_source !== "discogs" && (
-                      <span className="rounded-[2px] border border-[#85c299]/40 bg-[#85c299]/12 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]">
-                        HD
-                      </span>
-                    )}
-                  </div>
+                      <button
+                        type="button"
+                        disabled={!activeDetail}
+                        onClick={() => setCoverPickerOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.20)] bg-[rgba(15,12,10,0.35)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.84)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <ImagePlus className="h-3 w-3" />
+                        Change Cover
+                      </button>
+                      {heroItem.cover_audit?.status === "flagged" && (
+                        <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]">
+                          Flag
+                        </span>
+                      )}
+                      {heroItem.cover_source && heroItem.cover_source !== "discogs" && (
+                        <span className="rounded-[2px] border border-[#85c299]/40 bg-[#85c299]/12 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]">
+                          HD
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -2513,7 +2683,7 @@ export function ReleaseDetailPage({
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex min-w-0 items-center gap-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--detail-accent)]">
-                            <span className="shrink-0">LP {shownDiscIdx + 1}</span>
+                            <span className="shrink-0">{discName(pressing, shownDiscIdx)}</span>
                             {shownSidesLabel && (
                               <span className="shrink-0">· Side {shownSidesLabel}</span>
                             )}
@@ -2547,9 +2717,9 @@ export function ReleaseDetailPage({
                             {showAllTracks ? (
                               <>
                                 <div className="flex min-w-0 items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[var(--detail-accent)]">
-                                  <span className="shrink-0">All {pressing.discs.length} LPs</span>
+                                  <span className="shrink-0">{allDiscsLabel(pressing)}</span>
                                   <span className="truncate normal-case tracking-[0.01em] text-[rgba(246,241,232,0.56)]">
-                                    · Inspecting LP {shownDiscIdx + 1}
+                                    · Inspecting {discName(pressing, shownDiscIdx)}
                                   </span>
                                 </div>
                                 <div className="truncate font-serif text-[15px] leading-tight text-[#f6f1e8]">
@@ -2559,7 +2729,7 @@ export function ReleaseDetailPage({
                             ) : (
                               <>
                                 <div className="flex min-w-0 items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[var(--detail-accent)]">
-                                  <span className="shrink-0">LP {shownDiscIdx + 1}</span>
+                                  <span className="shrink-0">{discName(pressing, shownDiscIdx)}</span>
                                   {shownSidesLabel && (
                                     <span className="shrink-0">· Side {shownSidesLabel}</span>
                                   )}
@@ -2574,12 +2744,12 @@ export function ReleaseDetailPage({
                             )}
                           </div>
                         </div>
-                        {mobileCloseButton}
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {mobileFlipButton}
+                          {mobileCloseButton}
+                        </div>
                       </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0 flex-1">{renderDiscSwitcher("focused")}</div>
-                        {mobileFlipButton}
-                      </div>
+                      <div className="min-w-0">{renderDiscSwitcher("focused")}</div>
                     </>
                   )}
                 </div>
@@ -2659,9 +2829,9 @@ export function ReleaseDetailPage({
                       {showAllTracks && pressing.discs.length > 1 ? (
                         <>
                           <div className="flex flex-wrap items-center gap-2 font-mono text-[9.8px] uppercase tracking-[0.09em] text-[var(--detail-accent)]">
-                            <span>All {pressing.discs.length} LPs</span>
+                            <span>{allDiscsLabel(pressing)}</span>
                             <span className="rounded-[2px] border border-[rgba(246,241,232,0.2)] bg-[rgba(15,12,10,0.28)] px-1.5 py-px text-[9px] text-[rgba(246,241,232,0.72)]">
-                              Inspecting LP {shownDiscIdx + 1}
+                              Inspecting {discName(pressing, shownDiscIdx)}
                             </span>
                           </div>
                           <h2 className="truncate font-serif text-[26px] font-medium leading-tight text-[#f6f1e8]">
@@ -2672,7 +2842,7 @@ export function ReleaseDetailPage({
                         <>
                           <div className="flex flex-wrap items-center gap-2 font-mono text-[9.8px] uppercase tracking-[0.09em] text-[var(--detail-accent)]">
                             <span>
-                              LP {shownDiscIdx + 1} of {pressing.discs.length}
+                              {discOfTotal(pressing, shownDiscIdx)}
                             </span>
                             {shownSidesLabel && (
                               <span className="rounded-[2px] border border-[var(--detail-accent)]/40 bg-[var(--detail-accent)]/12 px-1.5 py-px text-[9px]">
@@ -2690,9 +2860,14 @@ export function ReleaseDetailPage({
 
                   {renderDiscSwitcher("focused")}
 
-                  {hasAnyPreview && (
-                    <div className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.5)]">
-                      Audio Preview
+                  {(hasAnyPreview || hasListenLinks) && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {hasAnyPreview && (
+                        <div className="mr-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.5)]">
+                          {audioLabel}
+                        </div>
+                      )}
+                      {renderListenLinks()}
                     </div>
                   )}
 
@@ -2709,17 +2884,19 @@ export function ReleaseDetailPage({
                       <ArrowLeft className="h-3 w-3" />
                       Full Album Overview
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        autoFocusDoneForReleaseRef.current = releaseId;
-                        setAutoFocusReleaseId(null);
-                        setActiveTab("manage");
-                      }}
-                      className="text-[var(--detail-accent)] hover:underline"
-                    >
-                      Manage &amp; Ledger →
-                    </button>
+                    {!isSandbox && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          autoFocusDoneForReleaseRef.current = releaseId;
+                          setAutoFocusReleaseId(null);
+                          setActiveTab("manage");
+                        }}
+                        className="text-[var(--detail-accent)] hover:underline"
+                      >
+                        Manage &amp; Ledger →
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -2731,8 +2908,7 @@ export function ReleaseDetailPage({
                 className={`space-y-3 ${metaAnimClass}`}
               >
                 <div className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-[var(--detail-accent)]">
-                  {pressing.label} · {pressing.discCount}{" "}
-                  {pressing.discCount === 1 ? "Vinyl" : "Vinyls"}
+                  {pressing.label} · {formatDiscCount(pressing)}
                 </div>
 
                 <h1 className="font-serif text-[30px] font-medium leading-[1.08] tracking-[-0.015em] text-[#f6f1e8] sm:text-[38px]">
@@ -2859,21 +3035,23 @@ export function ReleaseDetailPage({
                           </span>
                         </span>
                       )}
-                      <button
-                        type="button"
-                        aria-label="Edit franchise"
-                        disabled={!activeDetail}
-                        onClick={() => {
-                          setSeriesDraftName(heroItem.series?.name ?? "");
-                          setSeriesDraftMedia(heroItem.series?.media_type ?? "other");
-                          setEditingSeries(true);
-                        }}
-                        className="rounded-[2px] border border-[rgba(246,241,232,0.16)] p-1 text-[rgba(246,241,232,0.65)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-40"
-                      >
-                        <Pencil className="h-3 w-3" />
-                      </button>
+                      {!isSandbox && (
+                        <button
+                          type="button"
+                          aria-label="Edit franchise"
+                          disabled={!activeDetail}
+                          onClick={() => {
+                            setSeriesDraftName(heroItem.series?.name ?? "");
+                            setSeriesDraftMedia(heroItem.series?.media_type ?? "other");
+                            setEditingSeries(true);
+                          }}
+                          className="rounded-[2px] border border-[rgba(246,241,232,0.16)] p-1 text-[rgba(246,241,232,0.65)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:opacity-40"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                      )}
                     </div>
-                  ) : (
+                  ) : !isSandbox ? (
                     <button
                       type="button"
                       disabled={!activeDetail}
@@ -2886,20 +3064,31 @@ export function ReleaseDetailPage({
                     >
                       + Add Franchise
                     </button>
-                  )}
+                  ) : null}
 
                   {formatEditionStamp(heroItem.edition) ? (
-                    <button
-                      type="button"
-                      data-testid="release-edition-badge"
-                      title="Edit numbered edition"
-                      onClick={jumpToEditionEditor}
-                      className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2.5 py-1 font-mono text-[10px] tracking-[0.06em] text-[#f6f1e8] transition hover:border-[#d6a054] tabular-nums"
-                    >
-                      <span className="uppercase tracking-[0.08em] text-[#d6a054]">Edition</span>
-                      <span>{formatEditionStamp(heroItem.edition)}</span>
-                    </button>
-                  ) : activeDetail &&
+                    isSandbox ? (
+                      <span
+                        data-testid="release-edition-badge"
+                        className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2.5 py-1 font-mono text-[10px] tracking-[0.06em] text-[#f6f1e8] tabular-nums"
+                      >
+                        <span className="uppercase tracking-[0.08em] text-[#d6a054]">Edition</span>
+                        <span>{formatEditionStamp(heroItem.edition)}</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="release-edition-badge"
+                        title="Edit numbered edition"
+                        onClick={jumpToEditionEditor}
+                        className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2.5 py-1 font-mono text-[10px] tracking-[0.06em] text-[#f6f1e8] transition hover:border-[#d6a054] tabular-nums"
+                      >
+                        <span className="uppercase tracking-[0.08em] text-[#d6a054]">Edition</span>
+                        <span>{formatEditionStamp(heroItem.edition)}</span>
+                      </button>
+                    )
+                  ) : !isSandbox &&
+                    activeDetail &&
                     (isDiscogsNumberedFormat(heroItem.formats) || activeDetail.edition_hint) ? (
                     <button
                       type="button"
@@ -3001,35 +3190,41 @@ export function ReleaseDetailPage({
                   >
                     Overview
                   </button>
-                  <button
-                    ref={setDetailTabItemRef("manage")}
-                    type="button"
-                    onClick={() => {
-                      autoFocusDoneForReleaseRef.current = releaseId;
-                      setAutoFocusReleaseId(null);
-                      setActiveTab("manage");
-                    }}
-                    className={`relative z-10 inline-flex items-center gap-2 pb-2.5 pt-1 font-mono text-[10px] uppercase tracking-[0.09em] transition ${
-                      activeTab === "manage"
-                        ? "text-[#f6f1e8]"
-                        : "text-[rgba(246,241,232,0.56)] hover:text-[rgba(246,241,232,0.9)]"
-                    }`}
-                  >
-                    <span>Manage &amp; Ledger</span>
-                    {receiptsCount > 0 ? (
-                      <span className="rounded-[2px] bg-[rgba(246,241,232,0.12)] px-1.5 py-px font-mono text-[9.5px] text-[#f6f1e8] tabular-nums">
-                        {receiptsCount}
-                      </span>
-                    ) : !heroItem.purchase ? (
-                      <span
-                        className="h-1.5 w-1.5 rounded-full bg-[#d6a054]"
-                        title="Purchase details missing"
-                      />
-                    ) : null}
-                  </button>
+                  {!isSandbox && (
+                    <button
+                      ref={setDetailTabItemRef("manage")}
+                      type="button"
+                      onClick={() => {
+                        autoFocusDoneForReleaseRef.current = releaseId;
+                        setAutoFocusReleaseId(null);
+                        setActiveTab("manage");
+                      }}
+                      className={`relative z-10 inline-flex items-center gap-2 pb-2.5 pt-1 font-mono text-[10px] uppercase tracking-[0.09em] transition ${
+                        activeTab === "manage"
+                          ? "text-[#f6f1e8]"
+                          : "text-[rgba(246,241,232,0.56)] hover:text-[rgba(246,241,232,0.9)]"
+                      }`}
+                    >
+                      <span>Manage &amp; Ledger</span>
+                      {receiptsCount > 0 ? (
+                        <span className="rounded-[2px] bg-[rgba(246,241,232,0.12)] px-1.5 py-px font-mono text-[9.5px] text-[#f6f1e8] tabular-nums">
+                          {receiptsCount}
+                        </span>
+                      ) : !heroItem.purchase ? (
+                        <span
+                          className="h-1.5 w-1.5 rounded-full bg-[#d6a054]"
+                          title="Purchase details missing"
+                        />
+                      ) : null}
+                    </button>
+                  )}
                 </div>
 
-                {!activeDetail && loading && <div className="min-h-[240px]" aria-busy="true" />}
+                {!activeDetail && loading && (
+                  <div className="mt-5 min-h-[240px]">
+                    <TracklistLoading titles={heroItem?.track_titles ?? []} />
+                  </div>
+                )}
 
                 {/* OVERVIEW PANE */}
                 {activeDetail && activeTab === "overview" && (
@@ -3039,12 +3234,14 @@ export function ReleaseDetailPage({
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(246,241,232,0.10)] pb-2">
                         {discSides.length > 0 && shownDisc && !showAllTracks ? (
                           <span className="inline-flex min-w-0 items-center gap-2 font-mono text-[9.8px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.74)]">
-                            {renderDiscSwatchDot(shownDisc)}
+                            {pressing.hasDisc && renderDiscSwatchDot(shownDisc)}
                             <span className="truncate">
-                              LP {shownDiscIdx + 1} · {shownDisc.label}
+                              {discName(pressing, shownDiscIdx)}
+                              {pressing.hasDisc && ` · ${shownDisc.label}`}
                             </span>
                             {shownSidesLabel && (
                               <span className="shrink-0 text-[var(--detail-accent)]">
+                                {!pressing.hasDisc && "Side "}
                                 {shownSidesLabel}
                               </span>
                             )}
@@ -3059,29 +3256,17 @@ export function ReleaseDetailPage({
                         <div className="flex flex-wrap items-center gap-2">
                           {hasAnyPreview && (
                             <span className="rounded-[2px] border border-[rgba(246,241,232,0.14)] px-1.5 py-px font-mono text-[8.8px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.56)]">
-                              Audio Preview
+                              {audioLabel}
                             </span>
                           )}
-                          {activeDetail.external_listen_url && (
-                            <a
-                              href={activeDetail.external_listen_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.2)] px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.78)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
-                            >
-                              <span>
-                                Listen on {activeDetail.external_listen_label || "External"}
-                              </span>
-                              <ExternalLink className="h-2.5 w-2.5" />
-                            </a>
-                          )}
-                          {discSides.length > 0 && showAllTracks && pressing.discs.length === 1 && (
+                          {renderListenLinks()}
+                          {pressing.hasDisc && discSides.length > 0 && showAllTracks && pressing.discs.length === 1 && (
                             <button
                               type="button"
                               onClick={() => handleSelectDisc(0)}
                               className="font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.62)] hover:text-[#f6f1e8]"
                             >
-                              LP {shownDiscIdx + 1} only
+                              {discName(pressing, shownDiscIdx)} only
                             </button>
                           )}
                         </div>
@@ -3099,14 +3284,16 @@ export function ReleaseDetailPage({
                           <span>
                             {chartData.length} snapshot{chartData.length === 1 ? "" : "s"}
                           </span>
-                          <a
-                            href={`https://www.discogs.com/sell/history/${heroItem.release_id}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[var(--detail-accent)] transition hover:underline"
-                          >
-                            Sales History <ExternalLink className="h-3 w-3" />
-                          </a>
+                          {!isSandbox && (
+                            <a
+                              href={`https://www.discogs.com/sell/history/${heroItem.release_id}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[var(--detail-accent)] transition hover:underline"
+                            >
+                              Sales History <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
                         </span>
                       </div>
                       {chartData.length >= 2 ? (
@@ -3135,17 +3322,19 @@ export function ReleaseDetailPage({
                         <span className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.56)]">
                           Pressing &amp; Ownership
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            autoFocusDoneForReleaseRef.current = releaseId;
-                            setAutoFocusReleaseId(null);
-                            setActiveTab("manage");
-                          }}
-                          className="font-mono text-[10px] uppercase tracking-[0.07em] text-[var(--detail-accent)] hover:underline"
-                        >
-                          Edit Ledger →
-                        </button>
+                        {!isSandbox && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              autoFocusDoneForReleaseRef.current = releaseId;
+                              setAutoFocusReleaseId(null);
+                              setActiveTab("manage");
+                            }}
+                            className="font-mono text-[10px] uppercase tracking-[0.07em] text-[var(--detail-accent)] hover:underline"
+                          >
+                            Edit Ledger →
+                          </button>
+                        )}
                       </div>
                       <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-xs">
                         <div>
@@ -3290,7 +3479,7 @@ export function ReleaseDetailPage({
                 )}
 
                 {/* MANAGE & LEDGER PANE */}
-                {activeDetail && activeTab === "manage" && (
+                {activeDetail && !isSandbox && activeTab === "manage" && (
                   <div key="manage" className={`mt-5 space-y-7 ${subTabAnimClass}`}>
                     <section>
                       <h2 className="mb-3 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
@@ -4032,36 +4221,38 @@ export function ReleaseDetailPage({
                       </form>
                     </section>
 
-                    <PressingOverrideEditor
-                      key={`pressing-${activeDetail.release_id}-${activeDetail.pressing_override?.updated_at ?? "none"}`}
-                      releaseId={activeDetail.release_id}
-                      formats={activeDetail.formats}
-                      coverSrc={coverSrc}
-                      savedOverride={activeDetail.pressing_override ?? null}
-                      draftOverride={activeDraftPressing}
-                      onDraftChange={handleDraftPressingChange}
-                      onSaved={(record) => {
-                        setDetail((cur) =>
-                          cur && cur.release_id === activeDetail.release_id
-                            ? { ...cur, pressing_override: record }
-                            : cur,
-                        );
-                        setDraftPressingOverride(null);
-                        onChanged();
-                        showToast("Pressing override saved");
-                      }}
-                      onReset={() => {
-                        setDetail((cur) =>
-                          cur && cur.release_id === activeDetail.release_id
-                            ? { ...cur, pressing_override: null }
-                            : cur,
-                        );
-                        setDraftPressingOverride(null);
-                        onChanged();
-                        showToast("Reset to Discogs metadata");
-                      }}
-                      onError={(msg) => setError(msg)}
-                    />
+                    {(pressing.hasDisc || Boolean(activeDetail.pressing_override)) && (
+                      <PressingOverrideEditor
+                        key={`pressing-${activeDetail.release_id}-${activeDetail.pressing_override?.updated_at ?? "none"}`}
+                        releaseId={activeDetail.release_id}
+                        formats={activeDetail.formats}
+                        coverSrc={coverSrc}
+                        savedOverride={activeDetail.pressing_override ?? null}
+                        draftOverride={activeDraftPressing}
+                        onDraftChange={handleDraftPressingChange}
+                        onSaved={(record) => {
+                          setDetail((cur) =>
+                            cur && cur.release_id === activeDetail.release_id
+                              ? { ...cur, pressing_override: record }
+                              : cur,
+                          );
+                          setDraftPressingOverride(null);
+                          onChanged();
+                          showToast("Pressing override saved");
+                        }}
+                        onReset={() => {
+                          setDetail((cur) =>
+                            cur && cur.release_id === activeDetail.release_id
+                              ? { ...cur, pressing_override: null }
+                              : cur,
+                          );
+                          setDraftPressingOverride(null);
+                          onChanged();
+                          showToast("Reset to Discogs metadata");
+                        }}
+                        onError={(msg) => setError(msg)}
+                      />
+                    )}
 
                     <section className="border-t border-[rgba(246,241,232,0.12)] pt-6">
                       <div className="mb-3 flex items-center justify-between">

@@ -24,7 +24,8 @@ export interface TrackPreviewState {
   currentTime: number;
   duration: number;
   errorKey: string | null;
-  toggleTrack: (key: string, url: string, title?: string) => void;
+  /** `duration` is the track's full length in seconds, when known before its audio loads. */
+  toggleTrack: (key: string, url: string, title?: string, duration?: number) => void;
   toggleCurrent: () => void;
   stop: () => void;
   subscribeTime?: (listener: () => void) => () => void;
@@ -88,6 +89,8 @@ export interface NowPlayingMeta {
   title: string;
   coverSrc: string | null;
   accentColor: string;
+  hasDisc?: boolean;
+  unit?: string;
 }
 
 export const AUTO_ADVANCE_GAP_MS = 500;
@@ -105,6 +108,7 @@ export interface PreviewQueueItem {
   key: string;
   url: string;
   title: string;
+  duration?: number;
   meta: NowPlayingMeta;
 }
 
@@ -128,7 +132,9 @@ export interface AutoAdvanceEvent {
 }
 
 export interface UseTrackPreviewAudioOptions {
-  onTrackEnded?: (endedKey: string) => { key: string; url: string; title?: string } | null;
+  onTrackEnded?: (
+    endedKey: string,
+  ) => { key: string; url: string; title?: string; duration?: number } | null;
   onAutoAdvanceStart?: (nextKey: string) => void;
   autoAdvanceGapMs?: number;
   initialPlayback?: {
@@ -233,7 +239,7 @@ export function readPersistedPlayback(): PersistedPlaybackSnapshot | null {
     snap.version === 1 &&
     typeof snap.key === "string" &&
     snap.key.trim().length > 0 &&
-    cleanUrl.startsWith("https://") &&
+    isPlayableAudioUrl(cleanUrl) &&
     (snap.title === null || typeof snap.title === "string") &&
     isValidNowPlayingMeta(snap.meta) &&
     typeof snap.currentTime === "number" &&
@@ -258,7 +264,7 @@ export function readPersistedPlayback(): PersistedPlaybackSnapshot | null {
       if (
         typeof entry.key === "string" &&
         entry.key.trim().length > 0 &&
-        entryUrl.startsWith("https://") &&
+        isPlayableAudioUrl(entryUrl) &&
         typeof entry.title === "string" &&
         isValidNowPlayingMeta(entry.meta)
       ) {
@@ -289,7 +295,7 @@ export function readPersistedPlayback(): PersistedPlaybackSnapshot | null {
 export function writePersistedPlayback(snapshot: PersistedPlaybackSnapshot): void {
   if (typeof window === "undefined") return;
   const cleanUrl = (snapshot.url || "").trim();
-  if (!snapshot.key.trim() || !cleanUrl.startsWith("https://")) return;
+  if (!snapshot.key.trim() || !isPlayableAudioUrl(cleanUrl)) return;
   try {
     window.sessionStorage.setItem(
       PLAYBACK_STORAGE_KEY,
@@ -639,6 +645,20 @@ export function formatPreviewTime(seconds: number): string {
   return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
+const PLEX_STREAM_PATH = /^\/api\/plex\/tracks\/\d+\/\d+\/stream$/;
+
+// Apple previews are https URLs; the owner's full tracks stream from Plex through the server.
+export function isPlayableAudioUrl(url: string | null | undefined): boolean {
+  const clean = (url || "").trim();
+  return clean.startsWith("https://") || PLEX_STREAM_PATH.test(clean);
+}
+
+export function trackAudioUrl(
+  t: Pick<TrackItem, "plex_stream_url" | "preview_url">,
+): string | null {
+  return t.plex_stream_url || t.preview_url || null;
+}
+
 export function isExtendedPreviewUrl(url: string | null | undefined): boolean {
   const clean = (url || "").trim();
   if (!clean.startsWith("https://")) return false;
@@ -649,7 +669,35 @@ export function isExtendedPreviewUrl(url: string | null | undefined): boolean {
   }
 }
 
-function initialPreviewDuration(url: string): number {
+/** "m:ss" or "h:mm:ss" from a tracklist, in seconds. */
+export function parseTrackLength(text: string | null | undefined): number | undefined {
+  const parts = (text || "").trim().split(":");
+  if (parts.length < 2 || parts.length > 3 || !parts.every((p) => /^\d+$/.test(p))) {
+    return undefined;
+  }
+  const seconds = parts.reduce((total, p) => total * 60 + Number(p), 0);
+  return seconds > 0 ? seconds : undefined;
+}
+
+/** The listed length of a track that plays in full from Plex; previews don't use it. */
+export function plexTrackDuration(
+  t: Pick<TrackItem, "plex_stream_url" | "duration">,
+): number | undefined {
+  return t.plex_stream_url ? parseTrackLength(t.duration) : undefined;
+}
+
+/** "0:12 / 4:05", or just "0:12" while a full track's length is still unknown. */
+export function formatPreviewTimer(currentTime: number, duration: number): string {
+  const elapsed = formatPreviewTime(currentTime);
+  return duration > 0 ? `${elapsed} / ${formatPreviewTime(duration)}` : elapsed;
+}
+
+// Apple previews are clips of a known length. A full track from Plex is as long as its
+// tracklist says until the audio reports its own length; 0 when the tracklist doesn't say.
+function initialPreviewDuration(url: string, knownDuration?: number): number {
+  if (PLEX_STREAM_PATH.test(url)) {
+    return knownDuration && knownDuration > 0 ? knownDuration : 0;
+  }
   return isExtendedPreviewUrl(url) ? 90 : 30;
 }
 
@@ -662,21 +710,43 @@ export function buildAlbumPreviewQueue(params: {
   coverSrc: string | null;
   accentColor: string;
   keyScope?: string | number;
+  isVinyl?: boolean;
+  hasDisc?: boolean;
+  unit?: string;
+  discSides?: DiscSideGroup[][];
 }): PreviewQueueItem[] {
-  const { releaseId, releaseTitle, sides, tracklist, discs, coverSrc, accentColor, keyScope } =
-    params;
+  const {
+    releaseId,
+    releaseTitle,
+    sides,
+    tracklist,
+    discs,
+    coverSrc,
+    accentColor,
+    keyScope,
+    discSides,
+  } = params;
+  const isVinyl = params.isVinyl ?? true;
+  const hasDisc = params.hasDisc ?? true;
+  const unit = params.unit ?? "LP";
   const queue: PreviewQueueItem[] = [];
   const pushIfPlayable = (prefix: string, t: TrackItem, idx: number) => {
     if (t.type === "heading") return;
-    const cleanUrl = (t.preview_url || "").trim();
-    if (!cleanUrl.startsWith("https://")) return;
-    const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(t, discs.length);
+    const cleanUrl = (trackAudioUrl(t) || "").trim();
+    if (!isPlayableAudioUrl(cleanUrl)) return;
+    const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(
+      t,
+      discs.length,
+      isVinyl,
+      discSides,
+    );
     const disc = discs[discIdx] ?? discs[0];
     if (!disc) return;
     queue.push({
       key: makeTrackPreviewKey(prefix, t, idx, keyScope),
       url: cleanUrl,
       title: t.title,
+      duration: plexTrackDuration(t),
       meta: {
         releaseId,
         releaseTitle,
@@ -689,6 +759,8 @@ export function buildAlbumPreviewQueue(params: {
         title: t.title,
         coverSrc,
         accentColor,
+        hasDisc,
+        unit,
       },
     });
   };
@@ -728,7 +800,7 @@ export function useTrackPreviewAudio(
       candidate &&
       typeof candidate.key === "string" &&
       candidate.key.trim().length > 0 &&
-      cleanUrl.startsWith("https://") &&
+      isPlayableAudioUrl(cleanUrl) &&
       Number.isFinite(candidate.currentTime) &&
       candidate.currentTime >= 0 &&
       Number.isFinite(candidate.duration) &&
@@ -1212,7 +1284,7 @@ export function useTrackPreviewAudio(
       const endedKey = activeKeyRef.current;
       const next = endedKey ? (onTrackEndedRef.current?.(endedKey) ?? null) : null;
       const cleanNextUrl = (next?.url || "").trim();
-      if (!next || !cleanNextUrl.startsWith("https://")) {
+      if (!next || !isPlayableAudioUrl(cleanNextUrl)) {
         userMutatedRef.current = true;
         if (activeInstanceStop === selfStop) {
           activeInstanceStop = null;
@@ -1230,7 +1302,7 @@ export function useTrackPreviewAudio(
         return;
       }
 
-      const nextDur = initialPreviewDuration(cleanNextUrl);
+      const nextDur = initialPreviewDuration(cleanNextUrl, next.duration);
       activeInstanceStop = selfStop;
       activeKeyRef.current = next.key;
       activeUrlRef.current = cleanNextUrl;
@@ -1315,9 +1387,9 @@ export function useTrackPreviewAudio(
   ]);
 
   const toggleTrack = useCallback(
-    (key: string, url: string, title?: string) => {
+    (key: string, url: string, title?: string, duration?: number) => {
       const cleanUrl = (url || "").trim();
-      if (!cleanUrl.startsWith("https://")) return;
+      if (!isPlayableAudioUrl(cleanUrl)) return;
       userMutatedRef.current = true;
       disarmGestureResume();
 
@@ -1441,7 +1513,7 @@ export function useTrackPreviewAudio(
       }
       if (!audio) return;
 
-      const nextDur = initialPreviewDuration(cleanUrl);
+      const nextDur = initialPreviewDuration(cleanUrl, duration);
       activeKeyRef.current = key;
       activeUrlRef.current = cleanUrl;
       activeTitleRef.current = title ?? null;
@@ -1494,7 +1566,12 @@ export function useTrackPreviewAudio(
 
   const toggleCurrent = useCallback(() => {
     if (!activeKeyRef.current || !activeUrlRef.current) return;
-    toggleTrack(activeKeyRef.current, activeUrlRef.current, activeTitleRef.current ?? undefined);
+    toggleTrack(
+      activeKeyRef.current,
+      activeUrlRef.current,
+      activeTitleRef.current ?? undefined,
+      activeDurationRef.current,
+    );
   }, [toggleTrack]);
 
   // Restore persisted playback once on mount (StrictMode-safe)
@@ -1743,7 +1820,12 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
     const idx = queue.findIndex((item) => item.key === endedKey);
     if (idx >= 0 && idx + 1 < queue.length) {
       const nextItem = queue[idx + 1];
-      return { key: nextItem.key, url: nextItem.url, title: nextItem.title };
+      return {
+        key: nextItem.key,
+        url: nextItem.url,
+        title: nextItem.title,
+        duration: nextItem.duration,
+      };
     }
     return null;
   }, []);
@@ -1793,7 +1875,7 @@ export function useGlobalTrackPreview(): GlobalTrackPreviewController {
       prevDiscIdx,
       next: nextItem.meta,
     });
-    preview.toggleTrack(nextItem.key, nextItem.url, nextItem.title);
+    preview.toggleTrack(nextItem.key, nextItem.url, nextItem.title, nextItem.duration);
   }, [preview.playingKey, preview.toggleTrack]);
 
   useEffect(() => {

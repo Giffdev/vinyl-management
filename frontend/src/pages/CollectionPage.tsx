@@ -28,6 +28,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { CoverAuditModal } from "../components/CoverAuditModal";
+import { MultiSelectFilter } from "../components/MultiSelectFilter";
 import { ReleaseTable } from "../components/ReleaseTable";
 import { SeriesManagerModal } from "../components/SeriesManagerModal";
 import { ShelfSortControls } from "../components/ShelfSortControls";
@@ -35,8 +36,10 @@ import { WalnutShelfGrid } from "../components/WalnutShelfGrid";
 import { mergeIdenticalArtistGroups } from "../lib/artistGroups";
 import { withCoverWidth } from "../lib/coverUrl";
 import {
+  countMediaTypes,
   extractCleanArtists,
   extractFormatTags,
+  extractMediaTypes,
   formatEditionStamp,
   formatUsd,
   isDiscogsNumberedFormat,
@@ -48,6 +51,7 @@ import {
   compareAlphabetically,
   compareArtistGroups,
   readShelfSort,
+  toArtistSortNames,
 } from "../lib/shelfSort";
 import { GROUP_MODES, VIEW_MODES, readViewPref, saveViewPref } from "../lib/viewPrefs";
 import {
@@ -82,12 +86,13 @@ import type {
 
 export const DEFAULT_COLLECTION_VIEW_STATE: CollectionViewState = {
   query: "",
-  styleFilter: "ALL",
-  genreFilter: "ALL",
-  retailerFilter: "ALL",
-  formatFilter: "ALL",
-  seriesFilter: "ALL",
-  artistFilter: "ALL",
+  styleFilter: [],
+  genreFilter: [],
+  retailerFilter: [],
+  formatFilter: [],
+  mediumFilter: [],
+  seriesFilter: [],
+  artistFilter: [],
   mediaTypeFilter: "ALL",
   groupBy: "none",
   onlyMultiGroups: true,
@@ -103,6 +108,8 @@ export const DEFAULT_COLLECTION_VIEW_STATE: CollectionViewState = {
 interface CollectionPageProps {
   items: ReleaseSummary[];
   facets: CollectionFacets;
+  /** Artist name -> MusicBrainz sort name, for "Last name" sorting. */
+  artistSortNames?: Record<string, string>;
   stats: PortfolioStats | null;
   inboxCount: number;
   loading: boolean;
@@ -119,6 +126,8 @@ interface CollectionPageProps {
   onPrepareTransition?: (origin: ReleaseTransitionOrigin) => void;
   onOpenInbox: () => void;
   onRefresh?: () => void;
+  sandboxReplaceEmpty?: boolean;
+  onOpenSandboxDrawer?: () => void;
 }
 
 const SORT_STORAGE_KEY = "vinyl-archive:collection-sort:v1";
@@ -129,6 +138,7 @@ const SORT_FIELDS: Record<CollectionSortKey, string> = {
   date_added: "Recently Added",
   title: "Title",
   artist: "Artist",
+  artist_last_name: "Artist Last Name",
   year: "Release Year",
   paid: "Price Paid",
   value: "Market Value",
@@ -191,6 +201,7 @@ function getIsMobileViewport(): boolean {
 export const CollectionPage = memo(function CollectionPage({
   items,
   facets,
+  artistSortNames: artistSortNameRecord,
   inboxCount,
   loading,
   archiveTitle = "Vinyl Archive",
@@ -206,13 +217,19 @@ export const CollectionPage = memo(function CollectionPage({
   onPrepareTransition,
   onOpenInbox,
   onRefresh,
+  sandboxReplaceEmpty = false,
+  onOpenSandboxDrawer,
 }: CollectionPageProps) {
   const [localViewState, setLocalViewState] = useState<CollectionViewState>(
     initialCollectionViewState,
   );
   const viewState = controlledViewState ?? localViewState;
   const [artistSort, setArtistSort] = useState(() =>
-    readShelfSort(ARTIST_SORT_KEY, ARTIST_SORT_FIELDS, "artist"),
+    readShelfSort(ARTIST_SORT_KEY, ARTIST_SORT_FIELDS, "last_name"),
+  );
+  const artistSortNames = useMemo(
+    () => toArtistSortNames(artistSortNameRecord),
+    [artistSortNameRecord],
   );
   const updateViewState = onViewStateChange ?? setLocalViewState;
 
@@ -222,6 +239,7 @@ export const CollectionPage = memo(function CollectionPage({
     genreFilter,
     retailerFilter,
     formatFilter,
+    mediumFilter,
     seriesFilter,
     artistFilter,
     mediaTypeFilter,
@@ -247,19 +265,22 @@ export const CollectionPage = memo(function CollectionPage({
       }
     }
   };
-  const setStyleFilter = (value: string | ((cur: string) => string)) =>
+  const setStyleFilter = (value: string[] | ((cur: string[]) => string[])) =>
     updateViewState((s) => ({
       ...s,
       styleFilter: typeof value === "function" ? value(s.styleFilter) : value,
     }));
-  const setGenreFilter = (value: string) => updateViewState((s) => ({ ...s, genreFilter: value }));
-  const setRetailerFilter = (value: string) =>
+  const setGenreFilter = (value: string[]) =>
+    updateViewState((s) => ({ ...s, genreFilter: value }));
+  const setRetailerFilter = (value: string[]) =>
     updateViewState((s) => ({ ...s, retailerFilter: value }));
-  const setFormatFilter = (value: string) =>
+  const setFormatFilter = (value: string[]) =>
     updateViewState((s) => ({ ...s, formatFilter: value }));
-  const setSeriesFilter = (value: string) =>
+  const setMediumFilter = (value: string[]) =>
+    updateViewState((s) => ({ ...s, mediumFilter: value }));
+  const setSeriesFilter = (value: string[]) =>
     updateViewState((s) => ({ ...s, seriesFilter: value }));
-  const setArtistFilter = (value: string) =>
+  const setArtistFilter = (value: string[]) =>
     updateViewState((s) => ({ ...s, artistFilter: value }));
   const setMediaTypeFilter = (value: "ALL" | SeriesMediaType) =>
     updateViewState((s) => ({ ...s, mediaTypeFilter: value }));
@@ -473,8 +494,8 @@ export const CollectionPage = memo(function CollectionPage({
     if (!externalFilter) return;
     updateViewState((s) => ({
       ...s,
-      seriesFilter: externalFilter.kind === "series" ? externalFilter.value : "ALL",
-      artistFilter: externalFilter.kind === "artist" ? externalFilter.value : "ALL",
+      seriesFilter: externalFilter.kind === "series" ? [externalFilter.value] : [],
+      artistFilter: externalFilter.kind === "artist" ? [externalFilter.value] : [],
       mediaTypeFilter: "ALL",
       groupBy: "none",
     }));
@@ -503,39 +524,43 @@ export const CollectionPage = memo(function CollectionPage({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const topStyles = useMemo(() => {
+  const styleCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const r of items) {
       for (const s of r.styles) counts.set(s, (counts.get(s) ?? 0) + 1);
     }
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 8)
-      .map(([name]) => name);
+    return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [items]);
+
+  const mediumCounts = useMemo(() => countMediaTypes(items), [items]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const artistKeys = new Set(artistFilter.map((a) => a.toLowerCase()));
     const list = items.filter((item) => {
-      if (styleFilter !== "ALL" && !item.styles.includes(styleFilter)) return false;
-      if (genreFilter !== "ALL" && !item.genres.includes(genreFilter)) return false;
-      if (retailerFilter !== "ALL" && item.purchase?.retailer !== retailerFilter) return false;
-      if (formatFilter !== "ALL" && !extractFormatTags(item.formats).includes(formatFilter)) {
+      if (styleFilter.length && !item.styles.some((s) => styleFilter.includes(s))) return false;
+      if (genreFilter.length && !item.genres.some((g) => genreFilter.includes(g))) return false;
+      if (retailerFilter.length && !retailerFilter.includes(item.purchase?.retailer ?? "")) {
         return false;
       }
-      if (seriesFilter === "__UNTAGGED__" && item.series?.name) return false;
       if (
-        seriesFilter !== "ALL" &&
-        seriesFilter !== "__UNTAGGED__" &&
-        item.series?.name !== seriesFilter
+        formatFilter.length &&
+        !extractFormatTags(item.formats).some((f) => formatFilter.includes(f))
       ) {
         return false;
       }
       if (
-        artistFilter !== "ALL" &&
-        !extractCleanArtists(item.artists).some(
-          (a) => a.toLowerCase() === artistFilter.toLowerCase(),
-        )
+        mediumFilter.length &&
+        !extractMediaTypes(item.formats).some((m) => mediumFilter.includes(m))
+      ) {
+        return false;
+      }
+      if (seriesFilter.length && !seriesFilter.includes(item.series?.name || "__UNTAGGED__")) {
+        return false;
+      }
+      if (
+        artistKeys.size &&
+        !extractCleanArtists(item.artists).some((a) => artistKeys.has(a.toLowerCase()))
       ) {
         return false;
       }
@@ -612,7 +637,8 @@ export const CollectionPage = memo(function CollectionPage({
       switch (sortBy) {
         case "title":
         case "artist":
-          return compareAlphabetically(a, b, sortBy) * dir;
+        case "artist_last_name":
+          return compareAlphabetically(a, b, sortBy, artistSortNames) * dir;
         case "year":
           return ((a.year ?? 0) - (b.year ?? 0)) * dir;
         case "paid":
@@ -637,6 +663,7 @@ export const CollectionPage = memo(function CollectionPage({
     genreFilter,
     retailerFilter,
     formatFilter,
+    mediumFilter,
     seriesFilter,
     artistFilter,
     mediaTypeFilter,
@@ -646,6 +673,7 @@ export const CollectionPage = memo(function CollectionPage({
     minRating,
     sortBy,
     sortDir,
+    artistSortNames,
   ]);
 
   const handleRandomSpin = useCallback(() => {
@@ -735,7 +763,7 @@ export const CollectionPage = memo(function CollectionPage({
     const mergedBuckets =
       groupBy === "artist" ? mergeIdenticalArtistGroups(buckets) : buckets;
     const allGroups = mergedBuckets.sort((a, b) => {
-      if (groupBy === "artist") return compareArtistGroups(a, b, artistSort);
+      if (groupBy === "artist") return compareArtistGroups(a, b, artistSort, artistSortNames);
       return (
         b.items.length - a.items.length ||
         b.totalValue - a.totalValue ||
@@ -744,7 +772,7 @@ export const CollectionPage = memo(function CollectionPage({
     });
     const hasMultiGroup = allGroups.some((g) => g.items.length >= 2);
     const hasFocusFilter =
-      query.trim() !== "" || seriesFilter !== "ALL" || artistFilter !== "ALL";
+      query.trim() !== "" || seriesFilter.length > 0 || artistFilter.length > 0;
     // Every franchise keeps its own shelf; only artist grouping can hide 1-record groups.
     const applyMultiFilter =
       groupBy === "artist" && onlyMultiGroups && !hasFocusFilter && hasMultiGroup;
@@ -760,7 +788,16 @@ export const CollectionPage = memo(function CollectionPage({
       otherLabel: groupBy === "series" ? "Standalone / Untagged" : "Various Artists",
       hasMultiGroup,
     };
-  }, [filtered, groupBy, onlyMultiGroups, query, seriesFilter, artistFilter, artistSort]);
+  }, [
+    filtered,
+    groupBy,
+    onlyMultiGroups,
+    query,
+    seriesFilter,
+    artistFilter,
+    artistSort,
+    artistSortNames,
+  ]);
 
   const totalSingletonGroups = useMemo(() => {
     if (groupBy !== "artist") return 0;
@@ -787,12 +824,13 @@ export const CollectionPage = memo(function CollectionPage({
   }, [filtered, groupBy]);
 
   const activeFilterCount =
-    (styleFilter !== "ALL" ? 1 : 0) +
-    (genreFilter !== "ALL" ? 1 : 0) +
-    (retailerFilter !== "ALL" ? 1 : 0) +
-    (formatFilter !== "ALL" ? 1 : 0) +
-    (seriesFilter !== "ALL" ? 1 : 0) +
-    (artistFilter !== "ALL" ? 1 : 0) +
+    (styleFilter.length ? 1 : 0) +
+    (genreFilter.length ? 1 : 0) +
+    (retailerFilter.length ? 1 : 0) +
+    (formatFilter.length ? 1 : 0) +
+    (mediumFilter.length ? 1 : 0) +
+    (seriesFilter.length ? 1 : 0) +
+    (artistFilter.length ? 1 : 0) +
     (mediaTypeFilter !== "ALL" ? 1 : 0) +
     (purchaseFilter !== "ALL" ? 1 : 0) +
     (editionFilter !== "ALL" ? 1 : 0) +
@@ -917,133 +955,75 @@ export const CollectionPage = memo(function CollectionPage({
       </div>
 
       <div className="filter-popover-body">
-        {groupBy === "none" && topStyles.length > 0 && (
-          <div>
-            <div className="mb-2 font-mono text-[9.5px] uppercase tracking-[0.1em] text-[#796d5e]">
-              Style
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => setStyleFilter("ALL")}
-                className={`rounded-[2px] border px-2 py-0.5 text-[11.5px] transition ${
-                  styleFilter === "ALL"
-                    ? "border-[#d6a054] bg-[#d6a054] font-medium text-[#161310]"
-                    : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
-                }`}
-              >
-                All Styles
-              </button>
-              {topStyles.map((style) => (
-                <button
-                  key={style}
-                  type="button"
-                  onClick={() => setStyleFilter((cur) => (cur === style ? "ALL" : style))}
-                  className={`rounded-[2px] border px-2 py-0.5 text-[11.5px] transition ${
-                    styleFilter === style
-                      ? "border-[#d6a054] bg-[#d6a054] font-medium text-[#161310]"
-                      : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
-                  }`}
-                >
-                  {style}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+        <div className="flex flex-col gap-2.5">
+          <MultiSelectFilter
+            label="Franchise"
+            ariaLabel="Filter by franchise"
+            allLabel="All Franchises"
+            options={[
+              { value: "__UNTAGGED__", label: "Standalone / Untagged" },
+              ...seriesCounts.map(([name, count]) => ({ value: name, label: name, count })),
+            ]}
+            selected={seriesFilter}
+            onChange={setSeriesFilter}
+          />
+          <MultiSelectFilter
+            label="Artist"
+            ariaLabel="Filter by artist"
+            allLabel="All Artists"
+            options={artistCounts.map((entry) => ({
+              value: entry.display,
+              label: entry.display,
+              count: entry.count,
+            }))}
+            selected={artistFilter}
+            onChange={setArtistFilter}
+          />
+          <MultiSelectFilter
+            label="Genre"
+            ariaLabel="Filter by genre"
+            allLabel="All Genres"
+            options={facets.genres.map((g) => ({ value: g, label: g }))}
+            selected={genreFilter}
+            onChange={setGenreFilter}
+          />
+          <MultiSelectFilter
+            label="Style"
+            ariaLabel="Filter by style"
+            allLabel="All Styles"
+            options={styleCounts.map(([name, count]) => ({ value: name, label: name, count }))}
+            selected={styleFilter}
+            onChange={setStyleFilter}
+          />
+          {(mediumCounts.length > 1 || mediumFilter.length > 0) && (
+            <MultiSelectFilter
+              label="Media"
+              ariaLabel="Filter by media"
+              allLabel="All Media"
+              options={mediumCounts.map(([name, count]) => ({ value: name, label: name, count }))}
+              selected={mediumFilter}
+              onChange={setMediumFilter}
+            />
+          )}
+          <MultiSelectFilter
+            label="Format"
+            ariaLabel="Filter by format"
+            allLabel="All Formats"
+            options={facets.formats.map((f) => ({ value: f, label: f }))}
+            selected={formatFilter}
+            onChange={setFormatFilter}
+          />
+          <MultiSelectFilter
+            label="Retailer"
+            ariaLabel="Filter by retailer"
+            allLabel="All Retailers"
+            options={facets.retailers.map((r) => ({ value: r, label: r }))}
+            selected={retailerFilter}
+            onChange={setRetailerFilter}
+          />
+        </div>
 
         <div className="grid grid-cols-2 gap-2.5">
-          <div className="min-w-0">
-            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-              Franchise
-            </div>
-            <select
-              aria-label="Filter by franchise"
-              value={seriesFilter}
-              onChange={(e) => setSeriesFilter(e.target.value)}
-              className={selectCls}
-            >
-              <option value="ALL">All Franchises</option>
-              <option value="__UNTAGGED__">Standalone / Untagged</option>
-              {seriesCounts.map(([name, count]) => (
-                <option key={name} value={name}>
-                  {name} ({count})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="min-w-0">
-            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-              Artist
-            </div>
-            <select
-              aria-label="Filter by artist"
-              value={artistFilter}
-              onChange={(e) => setArtistFilter(e.target.value)}
-              className={selectCls}
-            >
-              <option value="ALL">All Artists</option>
-              {artistCounts.map((entry) => (
-                <option key={entry.display} value={entry.display}>
-                  {entry.display} ({entry.count})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="min-w-0">
-            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-              Genre
-            </div>
-            <select
-              aria-label="Filter by genre"
-              value={genreFilter}
-              onChange={(e) => setGenreFilter(e.target.value)}
-              className={selectCls}
-            >
-              <option value="ALL">All Genres</option>
-              {facets.genres.map((g) => (
-                <option key={g} value={g}>
-                  {g}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="min-w-0">
-            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-              Format
-            </div>
-            <select
-              aria-label="Filter by format"
-              value={formatFilter}
-              onChange={(e) => setFormatFilter(e.target.value)}
-              className={selectCls}
-            >
-              <option value="ALL">All Formats</option>
-              {facets.formats.map((f) => (
-                <option key={f} value={f}>
-                  {f}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="min-w-0">
-            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-              Retailer
-            </div>
-            <select
-              aria-label="Filter by retailer"
-              value={retailerFilter}
-              onChange={(e) => setRetailerFilter(e.target.value)}
-              className={selectCls}
-            >
-              <option value="ALL">All Retailers</option>
-              {facets.retailers.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          </div>
           <div className="min-w-0">
             <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
               Rating
@@ -1060,9 +1040,6 @@ export const CollectionPage = memo(function CollectionPage({
               <option value={3}>3+ Stars</option>
             </select>
           </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2.5">
           <div className="min-w-0">
             <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
               Purchase Status
@@ -1137,14 +1114,14 @@ export const CollectionPage = memo(function CollectionPage({
       {/* Compact editorial utility bar (sticky for instant search while browsing) */}
       <div
         data-testid="collection-utility-bar"
-        className="sticky-utility-bar sticky top-0 z-10 -mx-4 -mt-3 flex flex-col gap-2 border-b border-[rgba(242,236,225,0.10)] px-4 pb-2 pt-2 sm:-mx-9 sm:-mt-5 sm:gap-2.5 sm:px-9 sm:pb-2.5 sm:pt-4 md:flex-row md:items-center md:justify-between md:gap-5"
+        className="sticky-utility-bar sticky top-0 z-10 -mx-4 -mt-3 flex flex-col gap-2 border-b border-[rgba(242,236,225,0.10)] px-4 pb-2 pt-2 sm:-mx-9 sm:-mt-5 sm:gap-2.5 sm:px-9 sm:pb-2.5 sm:pt-4"
       >
         <div
           ref={searchBarRef}
           data-testid="collection-search-box"
           className={`${
             mobileSearchOpen ? "flex" : "hidden sm:flex"
-          } h-[28px] flex-none items-center gap-2 border-b border-transparent transition focus-within:border-[#d6a054]/55 sm:h-auto sm:flex-1 sm:py-0.5 md:max-w-[340px]`}
+          } h-8 flex-none items-center gap-2 rounded-[2px] border border-[rgba(242,236,225,0.13)] px-2.5 transition focus-within:border-[#d6a054]/55`}
         >
           <button
             type="button"
@@ -1197,10 +1174,10 @@ export const CollectionPage = memo(function CollectionPage({
         <div
           className={`${
             mobileSearchOpen ? "hidden sm:flex" : "flex"
-          } flex-wrap items-center justify-between gap-x-1.5 gap-y-2 sm:gap-3 md:justify-end md:gap-5`}
+          } flex-wrap items-center justify-end gap-x-1.5 gap-y-2 sm:gap-3 md:gap-5`}
         >
           {/* Sliding brass underline group switcher */}
-          <div ref={groupPillRef} className="relative flex items-center gap-2 sm:gap-4">
+          <div ref={groupPillRef} className="relative mr-auto flex items-center gap-2 sm:gap-4">
             {groupPill.width > 0 && (
               <span
                 aria-hidden="true"
@@ -1306,7 +1283,7 @@ export const CollectionPage = memo(function CollectionPage({
               onClick={handleRandomSpin}
               aria-label="Random spin"
               title={hasActiveFilters ? "Random spin from filtered records" : "Random spin"}
-              className="inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.13)] p-0 font-mono text-[10px] uppercase tracking-[0.08em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 sm:h-auto sm:w-auto sm:px-2.5 sm:py-1"
+              className="inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.13)] p-0 font-mono text-[10px] uppercase tracking-[0.08em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto sm:px-2.5"
             >
               <Shuffle className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
               <span className="hidden sm:inline lg:hidden">Spin</span>
@@ -1321,7 +1298,7 @@ export const CollectionPage = memo(function CollectionPage({
                 setSeriesModalFocus(null);
                 setSeriesModalOpen(true);
               }}
-              className="relative inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.13)] p-0 font-mono text-[10px] uppercase tracking-[0.07em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] sm:h-auto sm:w-auto sm:px-2.5 sm:py-1"
+              className="relative inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.13)] p-0 font-mono text-[10px] uppercase tracking-[0.07em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] sm:w-auto sm:px-2.5"
             >
               <Layers className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
               <span className="hidden sm:inline">Franchises</span>
@@ -1339,7 +1316,7 @@ export const CollectionPage = memo(function CollectionPage({
               aria-label={flaggedCoversCount > 0 ? `Covers (${flaggedCoversCount} flagged)` : "Covers"}
               title="Cover audit"
               onClick={() => setCoverAuditOpen(true)}
-              className="relative inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.13)] p-0 font-mono text-[10px] uppercase tracking-[0.07em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] sm:h-auto sm:w-auto sm:px-2.5 sm:py-1"
+              className="relative inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.13)] p-0 font-mono text-[10px] uppercase tracking-[0.07em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] sm:w-auto sm:px-2.5"
             >
               <ImagePlus className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
               <span className="hidden sm:inline">Covers</span>
@@ -1367,7 +1344,7 @@ export const CollectionPage = memo(function CollectionPage({
                   e.stopPropagation();
                   setFilterOpen((cur) => !cur);
                 }}
-                className={`relative inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border p-0 font-mono text-[10px] uppercase tracking-[0.08em] transition sm:h-auto sm:w-auto sm:px-2.5 sm:py-1 ${
+                className={`relative inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border p-0 font-mono text-[10px] uppercase tracking-[0.08em] transition sm:w-auto sm:px-2.5 ${
                   filterOpen
                     ? "border-[#d6a054]/55 bg-[#d6a054]/10 text-[#f2ece1]"
                     : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
@@ -1473,6 +1450,31 @@ export const CollectionPage = memo(function CollectionPage({
           </div>
         ) : filtered.length === 0 ? (
           items.length === 0 ? (
+            sandboxReplaceEmpty ? (
+              <section
+                data-testid="sandbox-empty-shelf"
+                aria-label="Empty sandbox shelf"
+                className="shelf-empty-state border-b border-[rgba(242,236,225,0.08)] py-16 text-center"
+              >
+                <Layers className="mx-auto h-6 w-6 text-accent" />
+                <h2 className="mt-3 font-serif text-xl text-[#f2ece1]">
+                  Sandbox shelf is empty
+                </h2>
+                <p className="mx-auto mt-1 max-w-md text-xs text-[#a39686]">
+                  Hide-my-collection mode is active with no mock releases loaded yet. Add a preset pack, import a Discogs URL, or switch back to your collection.
+                </p>
+                {onOpenSandboxDrawer && (
+                  <button
+                    type="button"
+                    onClick={onOpenSandboxDrawer}
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-[2px] bg-[#d6a054] px-4 py-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#161310] transition hover:bg-[#e1ae64]"
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    Open Sandbox Drawer
+                  </button>
+                )}
+              </section>
+            ) : (
             <section
               data-testid="first-run-onboarding"
               aria-label="Getting started checklist"
@@ -1703,6 +1705,7 @@ export const CollectionPage = memo(function CollectionPage({
                 </li>
               </ol>
             </section>
+            )
           ) : (
             <div className="shelf-empty-state border-b border-[rgba(242,236,225,0.08)] py-16 text-center">
               <p className="font-serif text-xl text-[#f2ece1]">No matching pressings</p>
@@ -1786,16 +1789,16 @@ export const CollectionPage = memo(function CollectionPage({
                         type="button"
                         onClick={() => {
                           if (groupBy === "series") {
-                            setSeriesFilter(group.title);
-                            setArtistFilter("ALL");
+                            setSeriesFilter([group.title]);
+                            setArtistFilter([]);
                           } else {
                             const targetArtist = group.key.includes("|")
                               ? (extractCleanArtists(group.items[0]?.artists).find(
                                   (a) => a.toLowerCase() === group.key.split("|")[0],
                                 ) ?? group.title)
                               : group.title;
-                            setArtistFilter(targetArtist);
-                            setSeriesFilter("ALL");
+                            setArtistFilter([targetArtist]);
+                            setSeriesFilter([]);
                           }
                           setGroupBy("none");
                         }}
@@ -1948,8 +1951,8 @@ export const CollectionPage = memo(function CollectionPage({
         initialRenameSeries={seriesModalFocus}
         onRefresh={() => onRefresh?.()}
         onFilterSeries={(name) => {
-          setSeriesFilter(name);
-          setArtistFilter("ALL");
+          setSeriesFilter([name]);
+          setArtistFilter([]);
           setGroupBy("none");
         }}
         onClose={() => {

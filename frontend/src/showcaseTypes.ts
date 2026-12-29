@@ -8,7 +8,13 @@ import type {
   VideoItem,
 } from "./types";
 
-export type ShowcaseSortKey = "purchase_date" | "title" | "artist" | "year" | "disc_count";
+export type ShowcaseSortKey =
+  | "purchase_date"
+  | "title"
+  | "artist"
+  | "artist_last_name"
+  | "year"
+  | "disc_count";
 
 export interface ShowcaseSeriesTag {
   name: string;
@@ -43,6 +49,8 @@ export interface ShowcaseRelease {
   disc_count: number;
   external_listen_url?: string | null;
   external_listen_label?: string | null;
+  plex_url?: string | null;
+  plex_app_url?: string | null;
   purchase_date?: string | null;
 }
 
@@ -63,6 +71,10 @@ export interface ShowcaseCollectionData {
   total_discs: number;
   items: ShowcaseRelease[];
   facets: ShowcaseFacets;
+  /** Artist name -> MusicBrainz sort name ("Dylan, Bob"), for "Last name" sorting. */
+  artist_sort_names?: Record<string, string>;
+  /** Artist name -> official website (http/https) listed on MusicBrainz. */
+  artist_websites?: Record<string, string>;
 }
 
 export interface ShowcaseStatusResponse {

@@ -160,6 +160,8 @@ describe("CollectionPage", () => {
     await user.click(screen.getByRole("button", { name: /Include 1-Record/ }));
     const headings = () =>
       Array.from(container.querySelectorAll(".shelf-section-header h3"), (h) => h.textContent);
+    expect(screen.getByLabelText("Sort artists by")).toHaveValue("last_name");
+    await user.selectOptions(screen.getByLabelText("Sort artists by"), "artist");
     expect(headings()).toEqual(["An Albatross", "The Beatles", "Muse", "Thelonious Monk", "A Tribe Called Quest"]);
     await user.selectOptions(screen.getByLabelText("Sort artists by"), "count");
     expect(headings()).toEqual(["The Beatles", "An Albatross", "Muse", "Thelonious Monk", "A Tribe Called Quest"]);
@@ -203,7 +205,7 @@ describe("CollectionPage", () => {
     render(
       <CollectionPage
         items={[
-          { ...SAMPLE_ITEMS[0], artists: ["John Williams (4)", "LSD (53)"] },
+          { ...SAMPLE_ITEMS[0], artists: ["Tess Lowell (4)", "Northbound (53)"] },
           { ...SAMPLE_ITEMS[1], artists: [] },
         ]}
         facets={FACETS}
@@ -217,8 +219,141 @@ describe("CollectionPage", () => {
 
     await user.click(screen.getByLabelText("Table view"));
     const row = (title: string) => screen.getByText(title).closest("tr") as HTMLElement;
-    expect(within(row("The Odyssey OST")).getByText("John Williams, LSD")).toBeInTheDocument();
+    expect(within(row("The Odyssey OST")).getByText("Tess Lowell, Northbound")).toBeInTheDocument();
     expect(within(row("Nier Automata Vinyl")).getByText("Unknown")).toBeInTheDocument();
+  });
+
+  it("offers a Media filter only when the collection mixes media, and filters by it", async () => {
+    const user = userEvent.setup();
+    const props = {
+      facets: FACETS,
+      stats: null,
+      inboxCount: 0,
+      loading: false,
+      onSelectRelease: vi.fn(),
+      onOpenInbox: vi.fn(),
+    };
+    const { unmount } = render(<CollectionPage items={SAMPLE_ITEMS} {...props} />);
+    expect(screen.queryByLabelText("Filter by media")).not.toBeInTheDocument();
+    unmount();
+
+    const mixed: ReleaseSummary[] = [
+      ...SAMPLE_ITEMS,
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 3,
+        release_id: 303,
+        title: "Born To Die CD",
+        formats: [{ name: "CD", qty: "1", text: "", descriptions: ["Album"] }],
+      },
+    ];
+    render(<CollectionPage items={mixed} {...props} />);
+    await user.click(screen.getByRole("button", { name: "Filter by media" }));
+    const options = within(screen.getByRole("group", { name: "Media options" }));
+    expect(options.getByRole("checkbox", { name: "All Media" })).toBeChecked();
+    expect(
+      options
+        .getAllByRole("checkbox")
+        .slice(1)
+        .map((c) => c.getAttribute("aria-label")),
+    ).toEqual(["Vinyl (2)", "CD (1)"]);
+
+    await user.click(options.getByRole("checkbox", { name: "CD (1)" }));
+    expect(screen.getByText("Born To Die CD")).toBeInTheDocument();
+    expect(screen.queryByText("The Odyssey OST")).not.toBeInTheDocument();
+
+    await user.click(options.getByRole("checkbox", { name: "Vinyl (2)" }));
+    expect(screen.getByText("Born To Die CD")).toBeInTheDocument();
+    expect(screen.getByText("The Odyssey OST")).toBeInTheDocument();
+
+    await user.click(options.getByRole("checkbox", { name: "CD (1)" }));
+    expect(screen.queryByText("Born To Die CD")).not.toBeInTheDocument();
+    expect(screen.getByText("The Odyssey OST")).toBeInTheDocument();
+    expect(screen.getByText("Nier Automata Vinyl")).toBeInTheDocument();
+  });
+
+  it("toggles data-shelf-scale=cd-only for CD-filtered shelves and CD-only groups", async () => {
+    const user = userEvent.setup();
+    const cdFmt = [{ name: "CD", qty: "1", text: "", descriptions: ["Album"] }];
+    const mixedItems: ReleaseSummary[] = [
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 1,
+        release_id: 101,
+        title: "Mixed Vinyl LP",
+        artists: ["Mixed Artist"],
+        series: { name: "Mixed Franchise", media_type: "game", source: "manual", confidence: "high" },
+      },
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 2,
+        release_id: 102,
+        title: "Mixed Companion CD",
+        artists: ["Mixed Artist"],
+        formats: cdFmt,
+        series: { name: "Mixed Franchise", media_type: "game", source: "manual", confidence: "high" },
+      },
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 3,
+        release_id: 103,
+        title: "Compact Album One",
+        artists: ["CD Artist"],
+        formats: cdFmt,
+        series: { name: "CD Franchise", media_type: "other", source: "manual", confidence: "high" },
+      },
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 4,
+        release_id: 104,
+        title: "Compact Album Two",
+        artists: ["CD Artist"],
+        formats: [{ name: "CD", qty: "1", text: "Digipak", descriptions: ["Album"] }],
+        series: { name: "CD Franchise", media_type: "other", source: "manual", confidence: "high" },
+      },
+    ];
+
+    const { container } = render(
+      <CollectionPage
+        items={mixedItems}
+        facets={FACETS}
+        stats={null}
+        inboxCount={0}
+        loading={false}
+        onSelectRelease={vi.fn()}
+        onOpenInbox={vi.fn()}
+      />,
+    );
+
+    // Unfiltered mixed shelf omits cd-only
+    expect(container.querySelector('[data-shelf-scale="cd-only"]')).toBeNull();
+
+    // Filtering Media -> CD toggles cd-only on
+    await user.click(screen.getByRole("button", { name: "Filter by media" }));
+    const options = within(screen.getByRole("group", { name: "Media options" }));
+    await user.click(options.getByRole("checkbox", { name: "CD (3)" }));
+    expect(container.querySelectorAll('.shelf-row[data-shelf-scale="cd-only"]').length).toBeGreaterThan(0);
+
+    // Re-enabling Vinyl toggles cd-only off
+    await user.click(options.getByRole("checkbox", { name: "Vinyl (1)" }));
+    expect(container.querySelector('[data-shelf-scale="cd-only"]')).toBeNull();
+
+    // Reset media filter to All Media and inspect grouped shelves
+    await user.click(options.getByRole("checkbox", { name: "All Media" }));
+
+    // By Franchise: CD Franchise gets cd-only, Mixed Franchise omits it
+    await user.click(screen.getByRole("button", { name: "By Franchise" }));
+    const cdFranchiseSection = screen.getByRole("heading", { name: "CD Franchise" }).closest("section")!;
+    const mixedFranchiseSection = screen.getByRole("heading", { name: "Mixed Franchise" }).closest("section")!;
+    expect(cdFranchiseSection.querySelector('.shelf-row[data-shelf-scale="cd-only"]')).not.toBeNull();
+    expect(mixedFranchiseSection.querySelector('[data-shelf-scale="cd-only"]')).toBeNull();
+
+    // By Artist: CD Artist gets cd-only, Mixed Artist omits it
+    await user.click(screen.getByRole("button", { name: "By Artist" }));
+    const cdArtistSection = screen.getByRole("heading", { name: "CD Artist" }).closest("section")!;
+    const mixedArtistSection = screen.getByRole("heading", { name: "Mixed Artist" }).closest("section")!;
+    expect(cdArtistSection.querySelector('.shelf-row[data-shelf-scale="cd-only"]')).not.toBeNull();
+    expect(mixedArtistSection.querySelector('[data-shelf-scale="cd-only"]')).toBeNull();
   });
 
   it("filters by archived receipt and missing receipt status", async () => {
@@ -364,23 +499,38 @@ describe("CollectionPage", () => {
       />,
     );
 
-    // Cleaned artist dropdown collapses Lisa (68) -> Lisa (2)
-    const artistSelect = screen.getByLabelText("Filter by artist");
-    await user.selectOptions(artistSelect, "Lisa");
+    // Cleaned artist list collapses Lisa (68) -> Lisa (2)
+    const artistFilter = screen.getByRole("button", { name: "Filter by artist" });
+    await user.click(artistFilter);
+    await user.click(screen.getByRole("checkbox", { name: "Lisa (2)" }));
     expect(screen.getByText("Gurenge Single")).toBeInTheDocument();
     expect(screen.getByText("Second Lisa Single")).toBeInTheDocument();
     expect(screen.queryByText("Celeste OST")).not.toBeInTheDocument();
 
-    await user.selectOptions(artistSelect, "ALL");
+    // Picking a second artist widens the shelf to either artist
+    await user.click(screen.getByRole("checkbox", { name: "Lena Raine (1)" }));
+    expect(artistFilter).toHaveTextContent("Lisa +1");
+    expect(screen.getByText("Gurenge Single")).toBeInTheDocument();
+    expect(screen.getByText("Celeste OST")).toBeInTheDocument();
+    expect(screen.queryByText("Demon Slayer OST")).not.toBeInTheDocument();
 
-    // Franchise dropdown includes Standalone / Untagged
-    const seriesSelect = screen.getByLabelText("Filter by franchise");
-    await user.selectOptions(seriesSelect, "__UNTAGGED__");
+    await user.click(screen.getByRole("checkbox", { name: "All Artists" }));
+    expect(artistFilter).toHaveTextContent("All Artists");
+
+    // Franchise list includes Standalone / Untagged and combines with other franchises
+    await user.click(screen.getByRole("button", { name: "Filter by franchise" }));
+    await user.click(screen.getByRole("checkbox", { name: "Standalone / Untagged" }));
     expect(screen.getByText("Second Lisa Single")).toBeInTheDocument();
     expect(screen.getByText("Compilation LP")).toBeInTheDocument();
     expect(screen.queryByText("Demon Slayer OST")).not.toBeInTheDocument();
+    expect(screen.queryByText("Celeste OST")).not.toBeInTheDocument();
 
-    await user.selectOptions(seriesSelect, "ALL");
+    await user.click(screen.getByRole("checkbox", { name: "Celeste (1)" }));
+    expect(screen.getByText("Celeste OST")).toBeInTheDocument();
+    expect(screen.getByText("Compilation LP")).toBeInTheDocument();
+    expect(screen.queryByText("Demon Slayer OST")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: "All Franchises" }));
 
     // Group by Franchise shows every franchise, including 1-record Celeste, and collapses untagged
     await user.click(screen.getByRole("button", { name: "By Franchise" }));
@@ -658,7 +808,8 @@ describe("CollectionPage", () => {
       expect(backdrop).toHaveClass("is-open");
 
       // Interacting with a filter inside the portaled dialog keeps it open
-      await user.selectOptions(screen.getByLabelText("Filter by format"), "2×LP");
+      await user.click(screen.getByRole("button", { name: "Filter by format" }));
+      await user.click(screen.getByRole("checkbox", { name: "2×LP" }));
       expect(dialog).toHaveClass("is-open");
       expect(screen.getByText("1 / 2 shown")).toBeInTheDocument();
       expect(trigger).toHaveAttribute("aria-label", "Filters (1 active)");
@@ -778,6 +929,42 @@ describe("CollectionPage", () => {
     await user.clear(search);
     await user.type(search, "no-such-pressing-xyz");
     expect(spinBtn).toBeDisabled();
+  });
+
+  it("lists every style in the filter panel, including in grouped views", async () => {
+    const user = userEvent.setup();
+    const items = Array.from({ length: 10 }, (_, i) => ({
+      ...SAMPLE_ITEMS[0],
+      instance_id: 900 + i,
+      release_id: 900 + i,
+      title: `Demo Record ${i + 1}`,
+      styles: [`Test Style ${i + 1}`],
+    }));
+    const { container } = render(
+      <CollectionPage
+        items={items}
+        facets={FACETS}
+        stats={null}
+        inboxCount={0}
+        loading={false}
+        onSelectRelease={vi.fn()}
+        onOpenInbox={vi.fn()}
+      />,
+    );
+    const shown = () =>
+      Array.from(container.querySelectorAll("[data-release-card]"), (el) =>
+        el.getAttribute("data-release-card"),
+      );
+
+    await user.click(screen.getByRole("button", { name: "By Artist" }));
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    await user.click(screen.getByRole("button", { name: "Filter by style" }));
+    const styleOptions = within(screen.getByRole("group", { name: "Style options" }));
+    for (let i = 1; i <= 10; i++) {
+      expect(styleOptions.getByRole("checkbox", { name: `Test Style ${i} (1)` })).toBeInTheDocument();
+    }
+    await user.click(styleOptions.getByRole("checkbox", { name: "Test Style 10 (1)" }));
+    expect(shown()).toEqual(["909"]);
   });
 
   it("collapses and expands mobile search inline while preserving active query state", async () => {

@@ -1,4 +1,12 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -66,6 +74,44 @@ const DETAIL: ReleaseDetail = {
 describe("ReleaseDetailPage", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["a vinyl LP", DETAIL.formats, null, true],
+    ["a cassette", [{ name: "Cassette", qty: "1", text: "", descriptions: ["Album"] }], null, false],
+    [
+      "a cassette with a saved override, so it can still be reset",
+      [{ name: "Cassette", qty: "1", text: "", descriptions: ["Album"] }],
+      { release_id: 500, packaging: null, discs: [], updated_at: "2026-10-01T00:00:00Z" },
+      true,
+    ],
+  ])("offers the pressing editor in Manage & Ledger only where it applies: %s", async (_label, formats, override, shown) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input) === "/api/collection/500"
+          ? new Response(JSON.stringify({ ...DETAIL, formats, pressing_override: override }), { status: 200 })
+          : new Response("Not found", { status: 404 }),
+      ),
+    );
+    const user = userEvent.setup();
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(await screen.findByRole("heading", { name: "Aria OST" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+    expect(screen.queryByTestId("pressing-override-editor") !== null).toBe(shown);
   });
 
   it("loads release detail, fetches dynamic cover palette gradient, and falls back gracefully without backdrop blur", async () => {
@@ -619,12 +665,16 @@ describe("ReleaseDetailPage", () => {
     expect(screen.getByText("Choro Club")).toBeInTheDocument();
     expect(screen.getByText(/\$45\.00/)).toBeInTheDocument();
     expect(screen.queryByText("Loading release...")).not.toBeInTheDocument();
-    expect(screen.queryByText("Undine")).not.toBeInTheDocument();
+    // The summary's titles stand in for the tracklist, marked as loading, until the detail arrives
+    const loadingList = screen.getByTestId("tracklist-loading");
+    expect(within(loadingList).getByText("Undine")).toBeInTheDocument();
+    expect(within(loadingList).getByRole("status")).toHaveTextContent("Loading track details…");
     expect(screen.getByRole("button", { name: /Change Cover/i })).toBeDisabled();
 
     resolveDetail(new Response(JSON.stringify(DETAIL), { status: 200 }));
 
-    expect(await screen.findByText("Undine")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId("tracklist-loading")).not.toBeInTheDocument());
+    expect(screen.getByText("Undine")).toBeInTheDocument();
     await waitFor(() => {
       const heroBg = screen.getByTestId("release-hero-gradient");
       expect(heroBg.style.backgroundImage).toContain("#1e4b6b");
@@ -1896,6 +1946,8 @@ describe("ReleaseDetailPage", () => {
       thumb: null,
       external_listen_url: "https://open.spotify.com/album/demo123",
       external_listen_label: "Spotify",
+      plex_url: "https://app.plex.tv/desktop/#!/server/abc/details?key=%2Flibrary%2Fmetadata%2F7",
+      plex_app_url: "plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F7&server=abc",
     };
     vi.stubGlobal(
       "fetch",
@@ -1924,6 +1976,89 @@ describe("ReleaseDetailPage", () => {
       "href",
       "https://open.spotify.com/album/demo123",
     );
+
+    // iPhones and iPads open the album in the Plex app instead of Plex Web
+    const plexLink = screen.getByRole("link", { name: /Play on Plex/i });
+    expect(plexLink.getAttribute("href")).toMatch(/^https:\/\/app\.plex\.tv\//);
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone)");
+    cleanup();
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    const appLink = await screen.findByRole("link", { name: /Play on Plex/i });
+    expect(appLink).toHaveAttribute(
+      "href",
+      "plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F7&server=abc",
+    );
+    expect(appLink).not.toHaveAttribute("target");
+  });
+
+  it("keeps the listen links when one disc of a double LP is pulled out", async () => {
+    const doubleLpOnPlex: ReleaseDetail = {
+      ...DETAIL,
+      release_id: 778,
+      title: "Demo Double LP",
+      formats: [
+        { name: "Vinyl", qty: "1", text: "Black", descriptions: ["LP"] },
+        { name: "Vinyl", qty: "1", text: "White", descriptions: ["LP"] },
+      ],
+      tracklist: [
+        { position: "A1", title: "Harbor Lights", duration: "3:12", type: "track" },
+        { position: "B1", title: "Paper Kites", duration: "2:55", type: "track" },
+        { position: "C1", title: "Low Tide", duration: "4:01", type: "track" },
+        { position: "D1", title: "Night Ferry", duration: "3:44", type: "track" },
+      ],
+      price_history: [],
+      external_listen_url: "https://open.spotify.com/album/demo123",
+      external_listen_label: "Spotify",
+      plex_url: "https://app.plex.tv/desktop/#!/server/abc/details?key=%2Flibrary%2Fmetadata%2F7",
+      plex_app_url: "plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F7&server=abc",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(doubleLpOnPlex), { status: 200 })),
+    );
+    const user = userEvent.setup();
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
+    try {
+      render(
+        <ReleaseDetailPage
+          releaseId={778}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+        />,
+      );
+      expect(await screen.findByRole("heading", { name: "Demo Double LP" })).toBeInTheDocument();
+
+      const inlineSwitcher = screen.getByRole("group", { name: "Filter tracklist by disc" });
+      await user.click(inlineSwitcher.querySelector('[data-tracklist-lp="1"]')!);
+      const panel = await screen.findByTestId("disc-focus-panel");
+      expect(within(panel).getByRole("link", { name: /Play on Plex/i }).getAttribute("href")).toMatch(
+        /^https:\/\/app\.plex\.tv\//,
+      );
+      expect(within(panel).getByRole("link", { name: /Listen on Spotify/i })).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+    }
   });
 
   it("collapses Videos section by default, toggles open/closed, and resets when switching releases", async () => {
@@ -3321,6 +3456,40 @@ describe("ReleaseDetailPage", () => {
     expect(onBack).not.toHaveBeenCalled();
   });
 
+  it("links to the artist's official website beside the Discogs links", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/collection/500") {
+          return new Response(JSON.stringify(DETAIL), { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      }),
+    );
+
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+        artistWebsites={{ "Choro Club": "https://choroclub.example/" }}
+      />,
+    );
+
+    const link = await screen.findByRole("link", { name: "Choro Club official website" });
+    expect(link).toHaveAttribute("href", "https://choroclub.example/");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(link).toHaveTextContent("Website");
+  });
+
   it("shows hero edition hint, applies hint, saves, renders in overview, and clears local edition", async () => {
     const initialDetail: ReleaseDetail = {
       ...DETAIL,
@@ -3524,5 +3693,121 @@ describe("ReleaseDetailPage", () => {
 
     await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
     expect(screen.getByLabelText("Discogs Notes (Field 3)")).toHaveValue("My draft note");
+  });
+
+  it("partitions a 2xCD release tracklist, focuses CD 2 cleanly without 'Side CD 2', and targets discIdx 1 on play", async () => {
+    const playSpy = vi.fn(() => Promise.resolve());
+    class MockAudio {
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      addEventListener(evt: string, cb: () => void) {
+        (this.listeners[evt] ??= []).push(cb);
+      }
+      removeEventListener(evt: string, cb: () => void) {
+        const list = this.listeners[evt];
+        if (!list) return;
+        this.listeners[evt] = list.filter((fn) => fn !== cb);
+      }
+      play() {
+        this.paused = false;
+        for (const cb of this.listeners.playing ?? []) cb();
+        return playSpy();
+      }
+      pause() {
+        this.paused = true;
+        for (const cb of this.listeners.pause ?? []) cb();
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+    vi.stubGlobal("Audio", MockAudio);
+
+    const cdDetail: ReleaseDetail = {
+      ...DETAIL,
+      release_id: 701,
+      title: "Prism Sessions (Deluxe)",
+      formats: [{ name: "CD", qty: "2", text: "Double Jewel Case", descriptions: ["Album"] }],
+      cover_image: null,
+      thumb: null,
+      track_titles: ["Dawn", "Glass", "Midnight", "Horizon"],
+      tracklist: [
+        { position: "1-1", title: "Dawn", duration: "3:10", type: "track" },
+        { position: "1-2", title: "Glass", duration: "4:05", type: "track" },
+        {
+          position: "2-1",
+          title: "Midnight",
+          duration: "3:42",
+          type: "track",
+          preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/midnight.m4a",
+        },
+        { position: "2-2", title: "Horizon", duration: "4:28", type: "track" },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input) === "/api/collection/701"
+          ? new Response(JSON.stringify(cdDetail), { status: 200 })
+          : new Response("Not found", { status: 404 }),
+      ),
+    );
+
+    function Harness() {
+      const globalPreview = useGlobalTrackPreview();
+      return (
+        <ReleaseDetailPage
+          releaseId={701}
+          backLabel="Collection"
+          folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+          fields={[]}
+          retailers={["HMV Japan"]}
+          fxRates={{ USD: 1 }}
+          discogsConfigured
+          onBack={vi.fn()}
+          onSelectRelease={vi.fn()}
+          onChanged={vi.fn()}
+          globalPreview={globalPreview}
+        />
+      );
+    }
+
+    const user = userEvent.setup();
+    try {
+      const { container } = render(<Harness />);
+      expect(await screen.findByRole("heading", { name: "Prism Sessions (Deluxe)" })).toBeInTheDocument();
+
+      const inlineSwitcher = screen.getByRole("group", { name: "Filter tracklist by disc" });
+      expect(within(inlineSwitcher).getByRole("button", { name: "CD 1" })).toBeInTheDocument();
+      expect(within(inlineSwitcher).getByRole("button", { name: "CD 2" })).toBeInTheDocument();
+      expect(within(inlineSwitcher).getByRole("button", { name: "All" })).toBeInTheDocument();
+
+      await user.click(within(inlineSwitcher).getByRole("button", { name: "CD 2" }));
+      const focusPanel = await screen.findByTestId("disc-focus-panel");
+      expect(focusPanel).toHaveTextContent("CD 2 of 2");
+      expect(focusPanel).not.toHaveTextContent("Side CD 2");
+      expect(within(focusPanel).getByText("Midnight")).toBeInTheDocument();
+      expect(within(focusPanel).getByText("Horizon")).toBeInTheDocument();
+      expect(within(focusPanel).queryByText("Dawn")).not.toBeInTheDocument();
+
+      const mobileSheet = screen.getByTestId("mobile-disc-tracklist-sheet");
+      expect(mobileSheet).not.toHaveTextContent("Side CD 2");
+
+      await user.click(within(focusPanel).getByRole("button", { name: "Preview Midnight" }));
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('[data-disc-idx="1"]')).toHaveAttribute(
+        "data-disc-layer",
+        "foreground",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

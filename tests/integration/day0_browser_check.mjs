@@ -10,6 +10,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
+const EXTERNAL_FONT_ORIGIN_RE = /^https:\/\/fonts\.(googleapis|gstatic)\.com\//i;
+
 function parseArgs(argv) {
   const opts = {
     phase: null,
@@ -710,12 +712,34 @@ async function main() {
       const text = String(entry.text || "");
       const url = String(entry.url || "");
       if (text.includes("status of 404") && url.includes("favicon")) return;
+      if (EXTERNAL_FONT_ORIGIN_RE.test(url) && text.includes("ERR_")) return;
       jsErrors.push(`${text}${url ? ` (${url})` : ""}`);
+    });
+
+    cdp.on("Fetch.requestPaused", (params) => {
+      const reqUrl = String(params?.request?.url || "");
+      const contentType = reqUrl.includes("fonts.googleapis.com")
+        ? "text/css; charset=utf-8"
+        : "application/octet-stream";
+      void cdp
+        .send("Fetch.fulfillRequest", {
+          requestId: params.requestId,
+          responseCode: 200,
+          responseHeaders: [{ name: "Content-Type", value: contentType }],
+          body: "",
+        })
+        .catch(() => {});
     });
 
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("Log.enable");
+    await cdp.send("Fetch.enable", {
+      patterns: [
+        { urlPattern: "https://fonts.googleapis.com/*" },
+        { urlPattern: "https://fonts.gstatic.com/*" },
+      ],
+    });
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: 1280,
       height: 900,

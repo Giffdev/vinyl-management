@@ -23,7 +23,12 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { extractCleanArtists, extractFormatTags, formatEditionStamp } from "../lib/format";
+import {
+  extractCleanArtists,
+  extractFormatTags,
+  formatEditionStamp,
+  pickArtistWebsite,
+} from "../lib/format";
 import { mediaTypeLabel } from "../lib/mediaType";
 import {
   buildShowcaseShareUrl,
@@ -49,8 +54,13 @@ import {
   useTrackPreviewAudio,
 } from "../lib/useTrackPreviewAudio";
 import {
+  allDiscsLabel,
   type DiscFace,
+  discName,
+  discOfTotal,
+  formatDiscCount,
   getDiscSideLabels,
+  partitionOtherMediaTracks,
   partitionTracksByDisc,
   PKG_PHYSICS,
   resolveTrackDiscAndSide,
@@ -59,6 +69,7 @@ import {
 } from "../lib/vinylPressing";
 import type { ShowcaseRelease } from "../showcaseTypes";
 import type { ReleaseTransitionOrigin, TrackItem } from "../types";
+import { PlexListenLink } from "./PlexListenLink";
 import { TracklistView } from "./TracklistView";
 import { VinylDiscSvg } from "./VinylDiscSvg";
 import { getStageScale, VinylStage, type VinylStageHandle } from "./VinylStage";
@@ -176,6 +187,7 @@ interface ShowcaseReleaseDetailProps {
   onSelectRelease: (releaseId: number) => void;
   onFilterSeries?: (seriesName: string) => void;
   onFilterArtist?: (artistName: string) => void;
+  artistWebsites?: Record<string, string>;
   globalPreview?: GlobalTrackPreviewController;
   focusPlayingDiscSeq?: number;
   onPlayingDiscFocusedChange?: (focused: boolean) => void;
@@ -194,6 +206,7 @@ export function ShowcaseReleaseDetail({
   onSelectRelease,
   onFilterSeries,
   onFilterArtist,
+  artistWebsites,
   globalPreview,
   focusPlayingDiscSeq,
   onPlayingDiscFocusedChange,
@@ -203,7 +216,6 @@ export function ShowcaseReleaseDetail({
     releaseId,
     idx: -1,
   });
-  const activeDiscIdx = discSelection.releaseId === releaseId ? discSelection.idx : -1;
   const [previewDiscIdx, setPreviewDiscIdx] = useState(0);
   const [showAllTracks, setShowAllTracks] = useState(true);
   const [discFace, setDiscFace] = useState<DiscFace>("front");
@@ -267,12 +279,35 @@ export function ShowcaseReleaseDetail({
   physRef.current = phys;
   const packagingRef = useRef(pressing.packaging);
   packagingRef.current = pressing.packaging;
+  // Cassettes and digital files have no disc to pull out, so they never enter disc focus.
+  const activeDiscIdx =
+    pressing.hasDisc && discSelection.releaseId === releaseId ? discSelection.idx : -1;
+  const stagePressing = useMemo(
+    () => (pressing.hasDisc ? pressing : { ...pressing, discs: [] }),
+    [pressing],
+  );
 
   const discSides = useMemo(
-    () => partitionTracksByDisc(release.tracklist, pressing.discs.length),
-    [release.tracklist, pressing.discs.length],
+    () =>
+      partitionTracksByDisc(release.tracklist, pressing.discs.length, {
+        isVinyl: pressing.isVinyl,
+        unit: pressing.unit,
+        discs: pressing.discs,
+      }),
+    [release.tracklist, pressing.discs, pressing.isVinyl, pressing.unit],
   );
-  const allSides = useMemo(() => discSides.flat(), [discSides]);
+  const allSides = useMemo(
+    () =>
+      discSides.length > 0
+        ? pressing.isVinyl
+          ? [
+              ...discSides.flat(),
+              ...partitionOtherMediaTracks(release.tracklist, discSides),
+            ]
+          : discSides.flat()
+        : [],
+    [discSides, release.tracklist, pressing.isVinyl],
+  );
 
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== "undefined" ? window.innerWidth : 1024,
@@ -306,7 +341,12 @@ export function ShowcaseReleaseDetail({
     const idx = queue.findIndex((item) => item.key === endedKey);
     if (idx >= 0 && idx + 1 < queue.length) {
       const nextItem = queue[idx + 1];
-      return { key: nextItem.key, url: nextItem.url, title: nextItem.title };
+      return {
+        key: nextItem.key,
+        url: nextItem.url,
+        title: nextItem.title,
+        duration: nextItem.duration,
+      };
     }
     return null;
   }, []);
@@ -393,8 +433,14 @@ export function ShowcaseReleaseDetail({
       : [];
   const shownSides = discSides.length > 0 && !showAllTracks ? discSides[shownDiscIdx] ?? [] : [];
   const shownSidesLabel =
-    shownSides.length > 0 ? shownSides.map((s) => s.side.replace("Side ", "")).join(" & ") : "";
-  const activeDiscSideLabels = getDiscSideLabels(discSides, shownDiscIdx);
+    shownSides.length > 0 && shownSides.some((s) => s.side.startsWith("Side "))
+      ? shownSides.map((s) => s.side.replace("Side ", "")).join(" & ")
+      : "";
+  const activeDiscSideLabels = getDiscSideLabels(
+    discSides,
+    shownDiscIdx,
+    pressing.isVinyl && !pressing.discs[shownDiscIdx]?.medium,
+  );
   const otherFace: DiscFace = discFace === "front" ? "back" : "front";
   const otherSideLabel =
     otherFace === "back" ? activeDiscSideLabels.back : activeDiscSideLabels.front;
@@ -416,6 +462,8 @@ export function ShowcaseReleaseDetail({
           title: playingTrackLoc.title,
           coverSrc: earlyCoverSrc,
           accentColor: earlyAccentColor,
+          hasDisc: pressing.hasDisc,
+          unit: pressing.unit,
         }
       : null;
 
@@ -523,6 +571,10 @@ export function ShowcaseReleaseDetail({
         coverSrc: earlyCoverSrc,
         accentColor: earlyAccentColor,
         keyScope: releaseId,
+        isVinyl: pressing.isVinyl,
+        hasDisc: pressing.hasDisc,
+        unit: pressing.unit,
+        discSides,
       }),
     [
       releaseId,
@@ -530,6 +582,10 @@ export function ShowcaseReleaseDetail({
       allSides,
       release.tracklist,
       pressing.discs,
+      pressing.isVinyl,
+      pressing.hasDisc,
+      pressing.unit,
+      discSides,
       earlyCoverSrc,
       earlyAccentColor,
     ],
@@ -540,7 +596,12 @@ export function ShowcaseReleaseDetail({
       autoFocusDoneForReleaseRef.current = releaseId;
       setAutoFocusReleaseId(null);
       captureMobileStackSnapshot();
-      const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(track, pressing.discs.length);
+      const { discIdx, face, sideLabel } = resolveTrackDiscAndSide(
+        track,
+        pressing.discs.length,
+        pressing.isVinyl,
+        discSides,
+      );
       const disc = pressing.discs[discIdx] ?? pressing.discs[0];
       const nextMeta: NowPlayingMeta = {
         releaseId,
@@ -554,6 +615,8 @@ export function ShowcaseReleaseDetail({
         title: track.title,
         coverSrc: earlyCoverSrc,
         accentColor: earlyAccentColor,
+        hasDisc: pressing.hasDisc,
+        unit: pressing.unit,
       };
       if (globalPreview) {
         globalPreview.setQueue?.(albumPreviewQueue);
@@ -578,6 +641,10 @@ export function ShowcaseReleaseDetail({
     [
       captureMobileStackSnapshot,
       pressing.discs,
+      pressing.isVinyl,
+      pressing.hasDisc,
+      pressing.unit,
+      discSides,
       releaseId,
       release.title,
       earlyCoverSrc,
@@ -1267,6 +1334,7 @@ export function ShowcaseReleaseDetail({
   useEffect(() => () => applyDocumentThemeColor(DEFAULT_ROOM_THEME_COLOR), []);
   const coverSrc = release.cover_image || release.thumb;
   const cleanArtists = extractCleanArtists(release.artists);
+  const artistWebsite = pickArtistWebsite(cleanArtists, artistWebsites);
   const formatTags = extractFormatTags(release.formats);
 
   const contentExitClass = isClosing ? "release-exit-content" : "";
@@ -1365,7 +1433,7 @@ export function ShowcaseReleaseDetail({
                     : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
               }`}
             >
-              {isLoadedPlaying ? (
+              {!pressing.hasDisc ? null : isLoadedPlaying ? (
                 <span
                   className={`${disc.finish === "liquid" ? "" : "now-playing-mini-spin "}h-3.5 w-3.5 shrink-0 overflow-hidden rounded-full ring-1 ring-[var(--detail-accent)] [&_svg]:block [&_svg]:h-full [&_svg]:w-full`}
                   data-spin-state={isSpinningPlaying ? "running" : "paused"}
@@ -1383,7 +1451,7 @@ export function ShowcaseReleaseDetail({
               ) : (
                 renderDiscSwatchDot(disc)
               )}
-              <span>LP {idx + 1}</span>
+              <span>{discName(pressing, idx)}</span>
             </button>
           );
         })}
@@ -1412,11 +1480,29 @@ export function ShowcaseReleaseDetail({
     );
   };
 
+  const renderListenLinks = () => (
+    <>
+      {release.external_listen_url && (
+        <a
+          href={release.external_listen_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.2)] px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.78)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+        >
+          <span>Listen on {release.external_listen_label || "External"}</span>
+          <ExternalLink className="h-2.5 w-2.5" />
+        </a>
+      )}
+      <PlexListenLink webUrl={release.plex_url} appUrl={release.plex_app_url} />
+    </>
+  );
+  const hasListenLinks = Boolean(release.external_listen_url || release.plex_url);
+
   const renderTracklistBody = () => {
     if (discSides.length > 0 && shownDisc && !showAllTracks && activeSides.length === 0) {
       return (
         <p className="py-4 text-xs text-[rgba(246,241,232,0.56)]">
-          No tracks mapped to LP {shownDiscIdx + 1}.{" "}
+          No tracks mapped to {discName(pressing, shownDiscIdx)}.{" "}
           <button
             type="button"
             onClick={() => setShowAllTracks(true)}
@@ -1428,15 +1514,28 @@ export function ShowcaseReleaseDetail({
       );
     }
 
+    const showUnmappedDiscNote =
+      isDiscFocused &&
+      discSides.length === 0 &&
+      pressing.discs.length > 1 &&
+      release.tracklist.length > 0;
+
     return (
-      <TracklistView
-        mode={activeSides.length > 0 ? "sides" : "flat"}
-        keyScope={releaseId}
-        sides={activeSides}
-        tracklist={release.tracklist}
-        preview={previewAudio}
-        onTrackPlay={handleTrackPlay}
-      />
+      <>
+        {showUnmappedDiscNote && (
+          <p className="mb-2 font-mono text-[10px] tracking-[0.04em] text-[rgba(246,241,232,0.56)]">
+            Full tracklist · tracks aren&apos;t split by disc
+          </p>
+        )}
+        <TracklistView
+          mode={activeSides.length > 0 ? "sides" : "flat"}
+          keyScope={releaseId}
+          sides={activeSides}
+          tracklist={release.tracklist}
+          preview={previewAudio}
+          onTrackPlay={handleTrackPlay}
+        />
+      </>
     );
   };
 
@@ -1622,6 +1721,18 @@ export function ShowcaseReleaseDetail({
                 >
                   Discogs <ExternalLink className="h-3 w-3" />
                 </a>
+                {artistWebsite && (
+                  <a
+                    href={artistWebsite.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`${artistWebsite.artist} official website`}
+                    title={`${artistWebsite.artist} official website`}
+                    className="inline-flex items-center gap-1 border-b border-transparent py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.72)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+                  >
+                    Website <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
               </div>
             </div>
           </div>
@@ -1645,7 +1756,7 @@ export function ShowcaseReleaseDetail({
               releaseId={releaseId}
               title={release.title}
               coverSrc={coverSrc}
-              pressing={pressing}
+              pressing={stagePressing}
               activeDiscIdx={activeDiscIdx}
               activeDiscFace={discFace}
               playingDiscIdx={playingDiscIdx}
@@ -1699,7 +1810,7 @@ export function ShowcaseReleaseDetail({
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex min-w-0 items-center gap-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--detail-accent)]">
-                          <span className="shrink-0">LP {shownDiscIdx + 1}</span>
+                          <span className="shrink-0">{discName(pressing, shownDiscIdx)}</span>
                           {shownSidesLabel && (
                             <span className="shrink-0">· Side {shownSidesLabel}</span>
                           )}
@@ -1733,9 +1844,9 @@ export function ShowcaseReleaseDetail({
                           {showAllTracks ? (
                             <>
                               <div className="flex min-w-0 items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[var(--detail-accent)]">
-                                <span className="shrink-0">All {pressing.discs.length} LPs</span>
+                                <span className="shrink-0">{allDiscsLabel(pressing)}</span>
                                 <span className="truncate normal-case tracking-[0.01em] text-[rgba(246,241,232,0.56)]">
-                                  · Inspecting LP {shownDiscIdx + 1}
+                                  · Inspecting {discName(pressing, shownDiscIdx)}
                                 </span>
                               </div>
                               <div className="truncate font-serif text-[15px] leading-tight text-[#f6f1e8]">
@@ -1745,7 +1856,7 @@ export function ShowcaseReleaseDetail({
                           ) : (
                             <>
                               <div className="flex min-w-0 items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[var(--detail-accent)]">
-                                <span className="shrink-0">LP {shownDiscIdx + 1}</span>
+                                <span className="shrink-0">{discName(pressing, shownDiscIdx)}</span>
                                 {shownSidesLabel && (
                                   <span className="shrink-0">· Side {shownSidesLabel}</span>
                                 )}
@@ -1760,12 +1871,12 @@ export function ShowcaseReleaseDetail({
                           )}
                         </div>
                       </div>
-                      {mobileCloseButton}
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {mobileFlipButton}
+                        {mobileCloseButton}
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0 flex-1">{renderDiscSwitcher("focused")}</div>
-                      {mobileFlipButton}
-                    </div>
+                    <div className="min-w-0">{renderDiscSwitcher("focused")}</div>
                   </>
                 )}
               </div>
@@ -1845,9 +1956,9 @@ export function ShowcaseReleaseDetail({
                     {showAllTracks && pressing.discs.length > 1 ? (
                       <>
                         <div className="flex flex-wrap items-center gap-2 font-mono text-[9.8px] uppercase tracking-[0.09em] text-[var(--detail-accent)]">
-                          <span>All {pressing.discs.length} LPs</span>
+                          <span>{allDiscsLabel(pressing)}</span>
                           <span className="rounded-[2px] border border-[rgba(246,241,232,0.2)] bg-[rgba(15,12,10,0.28)] px-1.5 py-px text-[9px] text-[rgba(246,241,232,0.72)]">
-                            Inspecting LP {shownDiscIdx + 1}
+                            Inspecting {discName(pressing, shownDiscIdx)}
                           </span>
                         </div>
                         <h2 className="truncate font-serif text-[26px] font-medium leading-tight text-[#f6f1e8]">
@@ -1858,7 +1969,7 @@ export function ShowcaseReleaseDetail({
                       <>
                         <div className="flex flex-wrap items-center gap-2 font-mono text-[9.8px] uppercase tracking-[0.09em] text-[var(--detail-accent)]">
                           <span>
-                            LP {shownDiscIdx + 1} of {pressing.discs.length}
+                            {discOfTotal(pressing, shownDiscIdx)}
                           </span>
                           {shownSidesLabel && (
                             <span className="rounded-[2px] border border-[var(--detail-accent)]/40 bg-[var(--detail-accent)]/12 px-1.5 py-px text-[9px]">
@@ -1876,9 +1987,14 @@ export function ShowcaseReleaseDetail({
 
                 {renderDiscSwitcher("focused")}
 
-                {hasAnyPreview && (
-                  <div className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.5)]">
-                    Audio Preview
+                {(hasAnyPreview || hasListenLinks) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {hasAnyPreview && (
+                      <div className="mr-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[rgba(246,241,232,0.5)]">
+                        Audio Preview
+                      </div>
+                    )}
+                    {renderListenLinks()}
                   </div>
                 )}
 
@@ -1906,8 +2022,7 @@ export function ShowcaseReleaseDetail({
                 className={`space-y-3 ${metaAnimClass}`}
               >
                 <div className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-[var(--detail-accent)]">
-                  {pressing.label} · {pressing.discCount}{" "}
-                  {pressing.discCount === 1 ? "Vinyl" : "Vinyls"}
+                  {pressing.label} · {formatDiscCount(pressing)}
                 </div>
 
                 <h1 className="font-serif text-[30px] font-medium leading-[1.08] tracking-[-0.015em] text-[#f6f1e8] sm:text-[38px]">
@@ -1990,12 +2105,14 @@ export function ShowcaseReleaseDetail({
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(246,241,232,0.10)] pb-2">
                     {!showAllTracks && discSides.length > 0 && shownDisc ? (
                       <span className="inline-flex min-w-0 items-center gap-2 font-mono text-[9.8px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.74)]">
-                        {renderDiscSwatchDot(shownDisc)}
+                        {pressing.hasDisc && renderDiscSwatchDot(shownDisc)}
                         <span className="truncate">
-                          LP {shownDiscIdx + 1} · {shownDisc.label}
+                          {discName(pressing, shownDiscIdx)}
+                          {pressing.hasDisc && ` · ${shownDisc.label}`}
                         </span>
                         {shownSidesLabel && (
                           <span className="shrink-0 text-[var(--detail-accent)]">
+                            {!pressing.hasDisc && "Side "}
                             {shownSidesLabel}
                           </span>
                         )}
@@ -2013,24 +2130,14 @@ export function ShowcaseReleaseDetail({
                           Audio Preview
                         </span>
                       )}
-                      {release.external_listen_url && (
-                        <a
-                          href={release.external_listen_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.2)] px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.78)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
-                        >
-                          <span>Listen on {release.external_listen_label || "External"}</span>
-                          <ExternalLink className="h-2.5 w-2.5" />
-                        </a>
-                      )}
-                      {discSides.length > 0 && showAllTracks && pressing.discs.length === 1 && (
+                      {renderListenLinks()}
+                      {pressing.hasDisc && discSides.length > 0 && showAllTracks && pressing.discs.length === 1 && (
                         <button
                           type="button"
                           onClick={() => handleSelectDisc(0)}
                           className="font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.62)] hover:text-[#f6f1e8]"
                         >
-                          LP {shownDiscIdx + 1} only
+                          {discName(pressing, shownDiscIdx)} only
                         </button>
                       )}
                     </div>

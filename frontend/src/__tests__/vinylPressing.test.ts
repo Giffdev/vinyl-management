@@ -4,12 +4,20 @@ import { describe, expect, it, vi } from "vitest";
 import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
 import { ReleaseCard } from "../components/ReleaseCard";
 import { VinylDiscSvg } from "../components/VinylDiscSvg";
+import { WalnutShelfGrid, type WalnutShelfItem } from "../components/WalnutShelfGrid";
+import { extractMediaTypes } from "../lib/format";
 import { buildPackagingThemeVars } from "../lib/releaseGradient";
 import {
+  allDiscsLabel,
   computeDiscLayout,
+  discName,
+  discOfTotal,
+  formatDiscCount,
   getDiscSideLabels,
+  inferShelfSize,
   inferVinylSize,
   parseVinylPressing,
+  partitionOtherMediaTracks,
   partitionTracksByDisc,
   PKG_PHYSICS,
   PRESSING_COLOR_PRESETS,
@@ -18,6 +26,7 @@ import {
   resolveVinylPressing,
   type VinylDiscSpec,
 } from "../lib/vinylPressing";
+import type { FormatInfo } from "../types";
 
 function normalizeIds(html: string): string {
   return html.replace(/vd-[a-zA-Z0-9]+-[mf]/g, "vd-NORM");
@@ -33,14 +42,90 @@ describe("vinylPressing", () => {
     expect(res.discs[0].label).toBe("Classic Black");
   });
 
-  it("renders a luminous SVG fallback for Discogs 20016766 without an explicit tint", () => {
+  it("labels CD, cassette and other non-vinyl releases by their own medium", () => {
+    const cd = parseVinylPressing([
+      { name: "CD", qty: "1", text: "", descriptions: ["Album", "Deluxe Edition"] },
+    ]);
+    expect(cd).toMatchObject({
+      isVinyl: false,
+      hasDisc: true,
+      unit: "CD",
+      shortPkg: "CD",
+      label: "Compact Disc",
+      discCount: 1,
+    });
+    expect(cd.discs[0]).toMatchObject({ finish: "metallic", label: "Compact Disc", optical: true });
+    expect(formatDiscCount(cd)).toBe("1 CD");
+
+    const doubleCd = parseVinylPressing([{ name: "CD", qty: "2", text: "", descriptions: [] }]);
+    expect(doubleCd).toMatchObject({ shortPkg: "2×CD", label: "2×CD Set", discCount: 2 });
+    expect(formatDiscCount(doubleCd)).toBe("2 CDs");
+
+    const cdBox = parseVinylPressing([
+      { name: "Box Set", qty: "1", text: "", descriptions: [] },
+      { name: "CD", qty: "5", text: "", descriptions: [] },
+    ]);
+    expect(cdBox).toMatchObject({ shortPkg: "5×CD BOX", label: "5×CD Box Set", isBoxSet: true });
+
+    const tape = parseVinylPressing([{ name: "Cassette", qty: "1", text: "", descriptions: [] }]);
+    expect(tape).toMatchObject({
+      unit: "Cassette",
+      shortPkg: "Cassette",
+      isVinyl: false,
+      hasDisc: false,
+    });
+    expect(tape.discs[0].finish).toBe("black");
+    expect(tape.discs[0].optical).toBeUndefined();
+
+    const mixed = parseVinylPressing([
+      { name: "Box Set", qty: "1", text: "", descriptions: [] },
+      { name: "CD", qty: "1", text: "", descriptions: [] },
+      { name: "Vinyl", qty: "1", text: "White", descriptions: ["LP"] },
+    ]);
+    expect(mixed).toMatchObject({ isVinyl: true, hasDisc: true, unit: "LP", discCount: 1 });
+    expect(mixed.discs[0].optical).toBeUndefined();
+    expect(mixed.discs[1]).toMatchObject({ optical: true, medium: "CD", label: "Compact Disc" });
+    expect(formatDiscCount(mixed)).toBe("1 Vinyl + 1 CD");
+
+    const overridden = resolveVinylPressing([{ name: "CD", qty: "1", text: "", descriptions: [] }], {
+      release_id: 1,
+      packaging: null,
+      discs: [{ label: "Silver", finish: "metallic", base: "#cccccc", secondary: "#eeeeee" }],
+      updated_at: "",
+    });
+    expect(overridden).toMatchObject({ isVinyl: false, unit: "CD", label: "Compact Disc" });
+    expect(overridden.discs[0].optical).toBe(true);
+  });
+
+  it("agrees with the Media filter on lathe cuts, flexi-discs and digital files", () => {
+    const lathe: FormatInfo[] = [{ name: "Lathe Cut", qty: "2", text: "", descriptions: ['7"'] }];
+    expect(extractMediaTypes(lathe)).toEqual(["Vinyl"]);
+    expect(parseVinylPressing(lathe)).toMatchObject({ isVinyl: true, size: "7in", discCount: 2 });
+
+    const flexi: FormatInfo[] = [{ name: "Flexi-disc", qty: "1", text: "", descriptions: [] }];
+    expect(extractMediaTypes(flexi)).toEqual(["Vinyl"]);
+    expect(parseVinylPressing(flexi).isVinyl).toBe(true);
+
+    const download: FormatInfo[] = [{ name: "File", qty: "1", text: "", descriptions: ["FLAC"] }];
+    expect(extractMediaTypes(download)).toEqual(["Digital"]);
+    const digital = parseVinylPressing(download);
+    expect(digital).toMatchObject({
+      isVinyl: false,
+      hasDisc: false,
+      shortPkg: "Digital",
+      label: "Digital",
+    });
+    expect(formatDiscCount(digital)).toBe("1 File");
+  });
+
+  it("renders a luminous SVG fallback for a glow-in-the-dark pressing without an explicit tint", () => {
     const [disc] = parseVinylPressing([
       { name: "Vinyl", qty: "1", text: "Glow In The Dark", descriptions: ["LP", "Album"] },
     ]).discs;
     expect(disc).toMatchObject({ finish: "glow", label: "Glow In The Dark" });
 
     const { container } = render(
-      createElement(VinylDiscSvg, { disc, uid: "20016766-0", sideLabel: "Side A" }),
+      createElement(VinylDiscSvg, { disc, uid: "900005-0", sideLabel: "Side A" }),
     );
     expect(container.querySelector('circle[fill$="-halo)"]')).toHaveAttribute("pointer-events", "none");
     expect(container.querySelector('circle[fill$="-b)"]')).not.toBeNull();
@@ -243,6 +328,58 @@ describe("vinylPressing", () => {
       1,
     );
     expect(numeric).toEqual([]);
+  });
+
+  it("groups medium-prefixed box set positions by medium instead of misreading them as sides", () => {
+    const mk = (position: string) => ({
+      position,
+      title: `Track ${position}`,
+      duration: "3:00",
+      type: "track",
+    });
+    const tracklist = [
+      mk("CD-1"),
+      mk("CD-2"),
+      mk("LP-A1"),
+      mk("LP-B1"),
+      mk("LP2-C1"),
+      mk("DVD-1"),
+      mk("CD2-1"),
+      mk("Blu-ray-1"),
+    ];
+
+    const byDisc = partitionTracksByDisc(tracklist, 2);
+    expect(byDisc.map((sides) => sides.map((s) => s.side))).toEqual([
+      ["Side A", "Side B"],
+      ["Side C"],
+    ]);
+    expect(byDisc[1][0].tracks.map((t) => t.position)).toEqual(["LP2-C1"]);
+
+    expect(
+      partitionOtherMediaTracks(tracklist).map((g) => [g.side, g.tracks.map((t) => t.position)]),
+    ).toEqual([
+      ["CD", ["CD-1", "CD-2"]],
+      ["DVD", ["DVD-1"]],
+      ["CD 2", ["CD2-1"]],
+      ["Blu-ray", ["Blu-ray-1"]],
+    ]);
+    expect(partitionOtherMediaTracks([mk("A1"), mk("1")])).toEqual([]);
+
+    expect(resolveTrackDiscAndSide(mk("CD-3"), 2)).toEqual({
+      discIdx: 0,
+      face: "front",
+      sideLabel: "CD",
+    });
+    expect(resolveTrackDiscAndSide(mk("LP-B2"), 2)).toEqual({
+      discIdx: 0,
+      face: "back",
+      sideLabel: "Side B",
+    });
+    expect(resolveTrackDiscAndSide(mk("A-2"), 2)).toEqual({
+      discIdx: 0,
+      face: "front",
+      sideLabel: "Side A",
+    });
   });
 
   it("provides weight-ordered timings and layouts for 1..8 discs", () => {
@@ -776,6 +913,91 @@ describe("vinylPressing", () => {
     expect(btn12?.className).toContain("sleeve-size-12in");
   });
 
+  it("stands CDs on the shelf in a jewel case or digipak instead of an LP jacket", () => {
+    const cd: FormatInfo = { name: "CD", qty: "1", text: "", descriptions: ["Album"] };
+    const lp: FormatInfo = { name: "Vinyl", qty: "1", text: null, descriptions: ["LP"] };
+    const card = (releaseId: number, formats: FormatInfo[]) =>
+      render(
+        createElement(ReleaseCard, {
+          item: { release_id: releaseId, title: "x", cover_image: null, thumb: null, formats },
+          onSelect: () => {},
+        }),
+      ).container.querySelector(`button[data-release-card='${releaseId}']`);
+
+    const jewel = card(1, [cd]);
+    expect(jewel?.className).toContain("sleeve-size-cd");
+    expect(jewel?.getAttribute("data-cd-case")).toBe("jewel");
+    expect(jewel?.hasAttribute("data-vinyl-size")).toBe(false);
+
+    expect(card(2, [{ ...cd, text: "Digipak" }])?.getAttribute("data-cd-case")).toBe("digipak");
+    expect(card(3, [{ name: "SACD", qty: "1", text: "Cardboard Sleeve", descriptions: [] }])
+      ?.getAttribute("data-cd-case")).toBe("digipak");
+
+    // Vinyl with a bonus CD keeps its LP jacket; DVDs aren't jewel cases
+    const mixed = card(4, [lp, cd]);
+    expect(mixed?.className).toContain("sleeve-size-12in");
+    expect(mixed?.hasAttribute("data-cd-case")).toBe(false);
+    expect(inferShelfSize([{ name: "DVD", qty: "1", text: null, descriptions: [] }])).toBe("12in");
+  });
+
+  it("scales WalnutShelfGrid to cd-only only when every item on the shelf is a CD or SACD", () => {
+    const mkItem = (releaseId: number, formats: FormatInfo[]): WalnutShelfItem => ({
+      release_id: releaseId,
+      title: `Release ${releaseId}`,
+      cover_image: null,
+      thumb: null,
+      formats,
+    });
+    const renderGrid = (items: WalnutShelfItem[], cols = 2) =>
+      render(createElement(WalnutShelfGrid, { items, cols, onSelect: () => {} })).container;
+
+    const cdJewel: FormatInfo = { name: "CD", qty: "1", text: "", descriptions: ["Album"] };
+    const cdDigipak: FormatInfo = { name: "CD", qty: "1", text: "Digipak", descriptions: ["Album"] };
+    const sacd: FormatInfo = { name: "SACD", qty: "1", text: "", descriptions: ["Album"] };
+    const lp12: FormatInfo = { name: "Vinyl", qty: "1", text: "", descriptions: ["LP"] };
+    const lp10: FormatInfo = { name: "Vinyl", qty: "1", text: "", descriptions: ['10"'] };
+    const lp7: FormatInfo = { name: "Vinyl", qty: "1", text: "", descriptions: ['7"'] };
+    const cassette: FormatInfo = { name: "Cassette", qty: "1", text: "", descriptions: [] };
+    const digital: FormatInfo = { name: "File", qty: "1", text: "", descriptions: ["FLAC"] };
+
+    // All CDs/SACDs (mix of jewel case + digipak) across multiple rows -> cd-only on grid and every .shelf-row
+    const cdOnly = renderGrid(
+      [mkItem(1, [cdJewel]), mkItem(2, [cdDigipak]), mkItem(3, [sacd])],
+      2,
+    );
+    expect(cdOnly.firstElementChild?.getAttribute("data-shelf-scale")).toBe("cd-only");
+    const cdRows = Array.from(cdOnly.querySelectorAll(".shelf-row"));
+    expect(cdRows).toHaveLength(2);
+    expect(cdRows.every((r) => r.getAttribute("data-shelf-scale") === "cd-only")).toBe(true);
+
+    // Even one vinyl (12", 10", 7", or Vinyl+CD bundle) disables cd-only across the whole grid,
+    // including row 2 when row 2 holds only CDs
+    for (const [label, mixedFormats] of [
+      ["12in", [lp12]],
+      ["10in", [lp10]],
+      ["7in", [lp7]],
+      ["vinyl+cd", [lp12, cdJewel]],
+      ["cassette", [cassette]],
+      ["digital", [digital]],
+    ] as Array<[string, FormatInfo[]]>) {
+      const container = renderGrid(
+        [mkItem(10, mixedFormats), mkItem(11, [cdJewel]), mkItem(12, [cdDigipak]), mkItem(13, [sacd])],
+        2,
+      );
+      expect(container.firstElementChild?.hasAttribute("data-shelf-scale"), label).toBe(false);
+      const rows = Array.from(container.querySelectorAll(".shelf-row"));
+      expect(rows, label).toHaveLength(2);
+      expect(
+        rows.every((r) => !r.hasAttribute("data-shelf-scale")),
+        label,
+      ).toBe(true);
+    }
+
+    // Empty shelf omits data-shelf-scale
+    const empty = renderGrid([]);
+    expect(empty.firstElementChild?.hasAttribute("data-shelf-scale")).toBe(false);
+  });
+
   it("derives front/back side labels from discSides with A/B/C/D/E/F fallbacks", () => {
     expect(getDiscSideLabels([], 0)).toEqual({ front: "Side A", back: "Side B" });
     expect(getDiscSideLabels([], 1)).toEqual({ front: "Side C", back: "Side D" });
@@ -791,6 +1013,18 @@ describe("vinylPressing", () => {
     expect(getDiscSideLabels(realSides, 0)).toEqual({ front: "Side I", back: "Side II" });
     expect(getDiscSideLabels(realSides, 1)).toEqual({ front: "Side III", back: "Side D" });
     expect(getDiscSideLabels(realSides, 2)).toEqual({ front: "Side E", back: "Side F" });
+  });
+
+  it("names a CD's faces instead of vinyl sides", () => {
+    expect(getDiscSideLabels([], 0, false)).toEqual({ front: "Label Side", back: "Play Side" });
+    const track = (position: string) => ({ position, title: "T", duration: "", type: "track" });
+    expect(resolveTrackDiscAndSide(track("3"), 1, false)).toEqual({
+      discIdx: 0,
+      face: "front",
+      sideLabel: "",
+    });
+    expect(resolveTrackDiscAndSide(track("3"), 1)).toMatchObject({ sideLabel: "Side A" });
+    expect(resolveTrackDiscAndSide(track("B2"), 1, false)).toMatchObject({ sideLabel: "Side B" });
   });
 
   it("resolves track positions to disc index, face, and side label", () => {
@@ -836,6 +1070,122 @@ describe("vinylPressing", () => {
       face: "front",
       sideLabel: "Side A",
     });
+  });
+
+  it("partitions multi-disc optical tracklists across numeric, medium-prefixed, and heading notations", () => {
+    const mk = (position: string, title = `Track ${position}`, type = "track") => ({
+      position,
+      title,
+      duration: "3:00",
+      type,
+    });
+
+    // Notation A: numeric disc-track prefix ("1-1", "2-1", "1.04", "2–1")
+    const numericMulti = [mk("1-1", "Intro"), mk("1.04", "Interlude"), mk("2-1", "Act II"), mk("2–2", "Finale")];
+    const byNumeric = partitionTracksByDisc(numericMulti, 2, { isVinyl: false, unit: "CD" });
+    expect(byNumeric).toEqual([
+      [{ side: "CD 1", tracks: [numericMulti[0], numericMulti[1]] }],
+      [{ side: "CD 2", tracks: [numericMulti[2], numericMulti[3]] }],
+    ]);
+    expect(resolveTrackDiscAndSide(numericMulti[0], 2, false)).toEqual({
+      discIdx: 0,
+      face: "front",
+      sideLabel: "",
+    });
+    expect(resolveTrackDiscAndSide(numericMulti[2], 2, false)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "",
+    });
+    expect(resolveTrackDiscAndSide(numericMulti[3], 2, false)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "",
+    });
+    expect(resolveTrackDiscAndSide(mk("2-1"), 2, true)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "Side A",
+    });
+    // Single-disc keeps returning [] even for dashed numeric positions
+    expect(partitionTracksByDisc([mk("1-1"), mk("1-2")], 1, { isVinyl: false, unit: "CD" })).toEqual([]);
+
+    // Notation B: medium+disc prefix when !isVinyl (including Disc 2-1 not misread as Side D)
+    const medMulti = [mk("CD1-1", "One"), mk("CD 2-1", "Two"), mk("SACD2-3", "Three"), mk("DVD2-1", "Four"), mk("Disc 2-1", "Five")];
+    const byMedium = partitionTracksByDisc(medMulti, 2, { isVinyl: false, unit: "CD" });
+    expect(byMedium).toEqual([
+      [{ side: "CD 1", tracks: [medMulti[0]] }],
+      [{ side: "CD 2", tracks: [medMulti[1], medMulti[2], medMulti[3], medMulti[4]] }],
+    ]);
+    expect(resolveTrackDiscAndSide(medMulti[0], 2, false)).toEqual({
+      discIdx: 0,
+      face: "front",
+      sideLabel: "",
+    });
+    expect(resolveTrackDiscAndSide(medMulti[1], 2, false)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "",
+    });
+    expect(resolveTrackDiscAndSide(medMulti[2], 2, false)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "",
+    });
+    expect(resolveTrackDiscAndSide(medMulti[4], 2, false)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "",
+    });
+    // Mixed Vinyl + Bonus CD keeps routing CD2-1 to partitionOtherMediaTracks()
+    expect(partitionTracksByDisc([mk("CD1-1"), mk("CD2-1")], 2, { isVinyl: true, unit: "LP" })).toEqual([]);
+    expect(partitionOtherMediaTracks([mk("CD-1"), mk("CD2-1")])).toHaveLength(2);
+    // Default isVinyl = true keeps CD-3 returning { discIdx: 0, face: "front", sideLabel: "CD" }
+    expect(resolveTrackDiscAndSide(mk("CD-3"), 2)).toEqual({
+      discIdx: 0,
+      face: "front",
+      sideLabel: "CD",
+    });
+
+    // Notation C: disc heading dividers ("Disc 1"/"Disc 2" and word numerals "Disc One"/"Disc Two")
+    const headingTracks = [
+      mk("", "Disc 1", "heading"),
+      mk("1", "Opening"),
+      mk("2", "Theme"),
+      mk("", "Disc 2", "heading"),
+      mk("1", "Encore"),
+    ];
+    const byHeading = partitionTracksByDisc(headingTracks, 2, { isVinyl: false, unit: "CD" });
+    expect(byHeading).toEqual([
+      [{ side: "CD 1", tracks: [headingTracks[1], headingTracks[2]] }],
+      [{ side: "CD 2", tracks: [headingTracks[4]] }],
+    ]);
+    // Reference equality and cloned position+title lookup both resolve discIdx from discSides
+    expect(resolveTrackDiscAndSide(headingTracks[4], 2, false, byHeading)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "",
+    });
+    expect(resolveTrackDiscAndSide({ ...headingTracks[4] }, 2, false, byHeading)).toEqual({
+      discIdx: 1,
+      face: "front",
+      sideLabel: "",
+    });
+
+    const wordHeadingTracks = [
+      mk("", "Disc One", "heading"),
+      mk("1", "First Movement"),
+      mk("", "Disc Two", "heading"),
+      mk("1", "Second Movement"),
+    ];
+    const byWordHeading = partitionTracksByDisc(wordHeadingTracks, 2, { isVinyl: false, unit: "CD" });
+    expect(byWordHeading).toEqual([
+      [{ side: "CD 1", tracks: [wordHeadingTracks[1]] }],
+      [{ side: "CD 2", tracks: [wordHeadingTracks[3]] }],
+    ]);
+
+    // Plain flat [1, 2, 3] with no headings still returns [] even when discCount > 1
+    expect(partitionTracksByDisc([mk("1"), mk("2"), mk("3")], 2, { isVinyl: false, unit: "CD" })).toEqual([]);
   });
 
   it("renders side labels on standard and picture discs while keeping mini thumbnails uncluttered", () => {
@@ -889,4 +1239,57 @@ describe("vinylPressing", () => {
     );
     expect(stdMini.container.textContent).not.toContain("SIDE A");
   });
+
+  it("shows the CDs and DVDs packed with the vinyl as their own discs", () => {
+    const formats: FormatInfo[] = [
+      { name: "Box Set", qty: "1", text: "", descriptions: [] },
+      { name: "Vinyl", qty: "2", text: "Black", descriptions: ["LP", "Album"] },
+      { name: "CD", qty: "2", text: "", descriptions: ["Album"] },
+      { name: "DVD", qty: "1", text: "", descriptions: ["NTSC"] },
+    ];
+    const box = parseVinylPressing(formats);
+    expect(box.discs.map((d) => d.medium ?? "LP")).toEqual(["LP", "LP", "CD", "CD", "DVD"]);
+    expect(box.discs[4]).toMatchObject({ optical: true, label: "DVD" });
+    expect(box).toMatchObject({ discCount: 2, shortPkg: "2LP BOX", label: "2LP Box Set" });
+    expect(formatDiscCount(box)).toBe("2 Vinyls + 2 CDs + 1 DVD");
+    expect([0, 2, 3, 4].map((i) => discName(box, i))).toEqual(["LP 1", "CD 1", "CD 2", "DVD"]);
+    expect(discOfTotal(box, 1)).toBe("LP 2 of 2");
+    expect(discOfTotal(box, 4)).toBe("DVD");
+    expect(allDiscsLabel(box)).toBe("All 5 Discs");
+    expect(allDiscsLabel(parseVinylPressing([formats[1]]))).toBe("All 2 LPs");
+
+    const mk = (position: string) => ({ position, title: `Track ${position}`, duration: "", type: "track" });
+    const tracks = ["LP-A1", "LP-B1", "LP-C1", "LP-D1", "CD1-1", "CD2-1", "CD2-2", "DVD-1", "VHS-1"].map(mk);
+    const sides = partitionTracksByDisc(tracks, box.discs.length, { isVinyl: true, discs: box.discs });
+    expect(sides).toEqual([
+      [
+        { side: "Side A", tracks: [tracks[0]] },
+        { side: "Side B", tracks: [tracks[1]] },
+      ],
+      [
+        { side: "Side C", tracks: [tracks[2]] },
+        { side: "Side D", tracks: [tracks[3]] },
+      ],
+      [{ side: "CD 1", tracks: [tracks[4]] }],
+      [{ side: "CD 2", tracks: [tracks[5], tracks[6]] }],
+      [{ side: "DVD", tracks: [tracks[7]] }],
+    ]);
+    expect(partitionOtherMediaTracks(tracks, sides)).toEqual([{ side: "VHS", tracks: [tracks[8]] }]);
+    expect(resolveTrackDiscAndSide(tracks[6], box.discs.length, true, sides)).toEqual({
+      discIdx: 3,
+      face: "front",
+      sideLabel: "CD 2",
+    });
+    expect(resolveTrackDiscAndSide(tracks[2], box.discs.length, true, sides)).toMatchObject({ discIdx: 1 });
+
+    // An override recolors the vinyl and keeps the packed discs after it.
+    const overridden = resolveVinylPressing(formats, {
+      release_id: 1,
+      packaging: null,
+      discs: [{ label: "Red", finish: "solid", base: "#a82d31", secondary: "#dc625e" }],
+      updated_at: "",
+    });
+    expect(overridden.discs.map((d) => d.medium ?? d.label)).toEqual(["Red", "CD", "CD", "DVD"]);
+  });
+
 });

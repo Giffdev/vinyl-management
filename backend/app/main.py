@@ -25,6 +25,7 @@ from app.routers import (
     collection,
     covers,
     health,
+    plex,
     previews,
     purchases,
     series,
@@ -36,6 +37,9 @@ from app.services.cover_service import CoverService
 from app.services.discogs_client import DiscogsClient
 from app.services.importer import import_legacy_json_dir
 from app.services.llm_client import LLMClient
+from app.services.musicbrainz_artists import MusicBrainzArtistService
+from app.services.notifier import NotifierService
+from app.services.plex_service import PlexService
 from app.services.preview_service import PreviewService
 from app.services.showcase_exporter import ShowcaseExporter
 from app.services.sync_service import SyncService
@@ -52,6 +56,7 @@ def create_app(
     discogs_client: DiscogsClient | None = None,
     llm_client: LLMClient | None = None,
     triage_queue: TriageQueueService | None = None,
+    notifier_service: NotifierService | None = None,
 ) -> FastAPI:
     resolved_settings = settings or load_settings()
     resolved_store = store or VinylStore(resolved_settings.db_path)
@@ -80,19 +85,38 @@ def create_app(
         llm_client=resolved_llm,
         on_previews_changed=resolved_showcase.schedule_export,
     )
+    resolved_plex = PlexService(resolved_store, on_links_changed=resolved_showcase.schedule_export)
+
+    def on_collection_changed() -> None:
+        resolved_showcase.schedule_export()
+        resolved_plex.start_match()
+
     resolved_sync = SyncService(
         resolved_store,
         resolved_client,
         username=resolved_settings.discogs_username,
         timezone_name=resolved_settings.timezone_name,
         enable_scheduler=resolved_settings.enable_scheduler,
-        on_collection_changed=resolved_showcase.schedule_export,
+        on_collection_changed=on_collection_changed,
+        musicbrainz_artists=(
+            MusicBrainzArtistService(
+                resolved_store, api_base=resolved_settings.musicbrainz_api_base
+            )
+            if resolved_settings.musicbrainz_api_base
+            else None
+        ),
+    )
+    resolved_notifier = notifier_service or NotifierService(
+        resolved_store,
+        resolved_settings,
+        covers_dir=resolved_settings.data_dir / "covers",
     )
     resolved_monitor = WantlistMonitorService(
         resolved_store,
         resolved_client,
         resolved_sync,
         enable_scheduler=resolved_settings.enable_scheduler,
+        notifier_service=resolved_notifier,
     )
     resolved_sync.wantlist_monitor = resolved_monitor
     resolved_covers = CoverService(
@@ -129,10 +153,12 @@ def create_app(
         try:
             yield
         finally:
+            await resolved_plex.stop()
             await resolved_previews.stop()
             await resolved_showcase.stop()
             await resolved_triage_queue.stop()
             await resolved_monitor.stop()
+            await resolved_notifier.stop()
             await resolved_sync.stop_scheduler()
 
     app = FastAPI(
@@ -149,11 +175,13 @@ def create_app(
     app.state.discogs_client = resolved_client
     app.state.sync_service = resolved_sync
     app.state.wantlist_monitor = resolved_monitor
+    app.state.notifier_service = resolved_notifier
     app.state.cover_service = resolved_covers
     app.state.llm_client = resolved_llm
     app.state.triage_queue = resolved_triage_queue
     app.state.showcase_exporter = resolved_showcase
     app.state.preview_service = resolved_previews
+    app.state.plex_service = resolved_plex
     app.state.session_secret = resolve_session_secret(resolved_settings)
     app.state.login_rate_limiter = LoginRateLimiter()
 
@@ -213,6 +241,7 @@ def create_app(
     app.include_router(health.router, prefix="/api")
     app.include_router(collection.router, prefix="/api")
     app.include_router(previews.router, prefix="/api")
+    app.include_router(plex.router, prefix="/api")
     app.include_router(series.router, prefix="/api")
     app.include_router(covers.router, prefix="/api")
     app.include_router(stats.router, prefix="/api")

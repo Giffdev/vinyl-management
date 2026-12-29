@@ -25,25 +25,37 @@ import {
   FloatingVinylPuck,
   type PuckCorner,
   readSavedPuckCorner,
+  readSavedPuckDocked,
+  writeSavedPuckDocked,
 } from "./components/FloatingVinylPuck";
+import { MultiSelectFilter } from "./components/MultiSelectFilter";
+import { NewVersionBanner } from "./components/NewVersionBanner";
 import { ReleaseTable } from "./components/ReleaseTable";
+import { RoomLightControl } from "./components/RoomLightControl";
 import { ShelfSortControls } from "./components/ShelfSortControls";
 import { ShowcaseReleaseDetail } from "./components/ShowcaseReleaseDetail";
 import { WalnutShelfGrid } from "./components/WalnutShelfGrid";
 import { mergeIdenticalArtistGroups } from "./lib/artistGroups";
 import {
+  countMediaTypes,
   extractCleanArtists,
   extractFormatTags,
+  extractMediaTypes,
   formatEditionStamp,
   isDiscogsNumberedFormat,
 } from "./lib/format";
+import { isNonVinylRelease } from "./lib/media";
 import { mediaTypeLabel } from "./lib/mediaType";
 import { pickRandomReleaseId, rememberRandomPick } from "./lib/randomSpin";
 import {
   ARTIST_SORT_FIELDS,
+  type ArtistGroupSort,
   compareAlphabetically,
   compareArtistGroups,
+  isAlphabetical,
   readShelfSort,
+  type ShelfSort,
+  toArtistSortNames,
 } from "./lib/shelfSort";
 import { GROUP_MODES, VIEW_MODES, readViewPref, saveViewPref } from "./lib/viewPrefs";
 import {
@@ -91,9 +103,31 @@ const SORT_FIELDS: Record<ShowcaseSortKey, string> = {
   purchase_date: "Recently Purchased",
   title: "Title",
   artist: "Artist",
+  artist_last_name: "Artist Last Name",
   year: "Release Year",
   disc_count: "Disc Count",
 };
+const DEFAULT_SORT: ShelfSort<ShowcaseSortKey> = { sortBy: "purchase_date", sortDir: "desc" };
+const DEFAULT_ARTIST_SORT: ArtistGroupSort = { sortBy: "last_name", sortDir: "asc" };
+
+type EditionFilter = "ALL" | "NUMBERED" | "TRACKED";
+
+interface ShowcaseView {
+  query: string;
+  styleFilter: string[];
+  genreFilter: string[];
+  formatFilter: string[];
+  mediumFilter: string[];
+  editionFilter: EditionFilter;
+  seriesFilter: string[];
+  artistFilter: string[];
+  mediaTypeFilter: "ALL" | SeriesMediaType;
+  groupBy: CollectionGroupMode;
+  onlyMultiGroups: boolean;
+  sort: ShelfSort<ShowcaseSortKey>;
+  artistSort: ArtistGroupSort;
+  viewMode: "grid" | "table";
+}
 
 interface GroupedSection {
   key: string;
@@ -138,37 +172,150 @@ function parseShowcaseHash(currentTab: ShowcaseTab = "shelf"): {
   return { tab: "shelf", releaseId: null };
 }
 
+function hashPath(hash: string): string {
+  const at = hash.indexOf("?");
+  return at === -1 ? hash : hash.slice(0, at);
+}
+
+function readSortParam<K extends string>(
+  params: URLSearchParams,
+  fields: Record<K, string>,
+  sortKey: string,
+  dirKey: string,
+  fallback: ShelfSort<K>,
+): ShelfSort<K> {
+  const sortBy = params.get(sortKey);
+  if (!sortBy || !Object.prototype.hasOwnProperty.call(fields, sortBy)) return fallback;
+  const sortDir = params.get(dirKey);
+  if (sortDir === "asc" || sortDir === "desc") return { sortBy: sortBy as K, sortDir };
+  return { sortBy: sortBy as K, sortDir: isAlphabetical(sortBy) ? "asc" : "desc" };
+}
+
+// Multi-select filters repeat their key (genre=Rock&genre=Pop); blank values are ignored.
+function listParam(params: URLSearchParams, key: string): string[] {
+  return [...new Set(params.getAll(key).filter(Boolean))];
+}
+
+// The shelf view lives after "?" in the hash, so a copied or shared link opens the same view.
+function readShowcaseView(): ShowcaseView {
+  const hash = window.location.hash;
+  const at = hash.indexOf("?");
+  const params = new URLSearchParams(at === -1 ? "" : hash.slice(at + 1));
+  // A link without view settings keeps the visitor's own saved sort and layout.
+  const shared = at !== -1;
+  const group = params.get("group");
+  const edition = params.get("edition");
+  const mediaType = params.get("type");
+  return {
+    query: params.get("q") ?? "",
+    styleFilter: listParam(params, "style"),
+    genreFilter: listParam(params, "genre"),
+    formatFilter: listParam(params, "format"),
+    mediumFilter: listParam(params, "media"),
+    editionFilter: edition === "numbered" ? "NUMBERED" : edition === "tracked" ? "TRACKED" : "ALL",
+    seriesFilter: listParam(params, "franchise"),
+    artistFilter: listParam(params, "artist"),
+    mediaTypeFilter:
+      MEDIA_TYPE_PILLS.find((pill) => pill.value !== "ALL" && pill.value === mediaType)?.value ??
+      "ALL",
+    groupBy: shared
+      ? group === "franchise"
+        ? "series"
+        : group === "artist"
+          ? "artist"
+          : "none"
+      : readViewPref(GROUP_BY_KEY, GROUP_MODES, "none"),
+    onlyMultiGroups: params.get("singles") !== "show",
+    sort: shared
+      ? readSortParam(params, SORT_FIELDS, "sort", "dir", DEFAULT_SORT)
+      : readShelfSort(SORT_STORAGE_KEY, SORT_FIELDS, "purchase_date"),
+    artistSort: shared
+      ? readSortParam(params, ARTIST_SORT_FIELDS, "artist_sort", "artist_dir", DEFAULT_ARTIST_SORT)
+      : readShelfSort(ARTIST_SORT_KEY, ARTIST_SORT_FIELDS, DEFAULT_ARTIST_SORT.sortBy),
+    viewMode: shared
+      ? params.get("view") === "list"
+        ? "table"
+        : "grid"
+      : readViewPref(VIEW_MODE_KEY, VIEW_MODES, "grid"),
+  };
+}
+
+function showcaseViewQuery(view: ShowcaseView): string {
+  const params = new URLSearchParams();
+  const differs = <K extends string>(a: ShelfSort<K>, b: ShelfSort<K>) =>
+    a.sortBy !== b.sortBy || a.sortDir !== b.sortDir;
+  if (view.groupBy !== "none") {
+    params.set("group", view.groupBy === "series" ? "franchise" : "artist");
+  }
+  if (differs(view.sort, DEFAULT_SORT)) {
+    params.set("sort", view.sort.sortBy);
+    params.set("dir", view.sort.sortDir);
+  }
+  if (view.groupBy === "artist") {
+    if (differs(view.artistSort, DEFAULT_ARTIST_SORT)) {
+      params.set("artist_sort", view.artistSort.sortBy);
+      params.set("artist_dir", view.artistSort.sortDir);
+    }
+    if (!view.onlyMultiGroups) params.set("singles", "show");
+  }
+  if (view.groupBy === "series" && view.mediaTypeFilter !== "ALL") {
+    params.set("type", view.mediaTypeFilter);
+  }
+  if (view.viewMode === "table") params.set("view", "list");
+  if (view.query.trim()) params.set("q", view.query.trim());
+  for (const value of view.styleFilter) params.append("style", value);
+  for (const value of view.genreFilter) params.append("genre", value);
+  for (const value of view.formatFilter) params.append("format", value);
+  for (const value of view.mediumFilter) params.append("media", value);
+  if (view.editionFilter !== "ALL") params.set("edition", view.editionFilter.toLowerCase());
+  for (const value of view.seriesFilter) params.append("franchise", value);
+  for (const value of view.artistFilter) params.append("artist", value);
+  return params.toString();
+}
+
 export function ShowcaseApp() {
   const [data, setData] = useState<ShowcaseCollectionData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [query, setQuery] = useState("");
-  const [styleFilter, setStyleFilter] = useState("ALL");
-  const [genreFilter, setGenreFilter] = useState("ALL");
-  const [formatFilter, setFormatFilter] = useState("ALL");
-  const [editionFilter, setEditionFilter] = useState<"ALL" | "NUMBERED" | "TRACKED">("ALL");
-  const [seriesFilter, setSeriesFilter] = useState("ALL");
-  const [artistFilter, setArtistFilter] = useState("ALL");
-  const [mediaTypeFilter, setMediaTypeFilter] = useState<"ALL" | SeriesMediaType>("ALL");
-  const [groupBy, setGroupBy] = useState<CollectionGroupMode>(() =>
-    readViewPref(GROUP_BY_KEY, GROUP_MODES, "none"),
-  );
-  const [onlyMultiGroups, setOnlyMultiGroups] = useState(true);
+  const [initialView] = useState(readShowcaseView);
+  const [query, setQuery] = useState(initialView.query);
+  const [styleFilter, setStyleFilter] = useState(initialView.styleFilter);
+  const [genreFilter, setGenreFilter] = useState(initialView.genreFilter);
+  const [formatFilter, setFormatFilter] = useState(initialView.formatFilter);
+  const [mediumFilter, setMediumFilter] = useState(initialView.mediumFilter);
+  const [editionFilter, setEditionFilter] = useState<EditionFilter>(initialView.editionFilter);
+  const [seriesFilter, setSeriesFilter] = useState(initialView.seriesFilter);
+  const [artistFilter, setArtistFilter] = useState(initialView.artistFilter);
+  const [mediaTypeFilter, setMediaTypeFilter] = useState(initialView.mediaTypeFilter);
+  const [groupBy, setGroupBy] = useState(initialView.groupBy);
+  const [onlyMultiGroups, setOnlyMultiGroups] = useState(initialView.onlyMultiGroups);
   const [showOtherBucket, setShowOtherBucket] = useState(false);
-  const [{ sortBy, sortDir }, setSort] = useState(() =>
-    readShelfSort(SORT_STORAGE_KEY, SORT_FIELDS, "purchase_date"),
-  );
-  const [artistSort, setArtistSort] = useState(() =>
-    readShelfSort(ARTIST_SORT_KEY, ARTIST_SORT_FIELDS, "artist"),
-  );
-  const [viewMode, setViewMode] = useState<"grid" | "table">(() =>
-    readViewPref(VIEW_MODE_KEY, VIEW_MODES, "grid"),
-  );
+  const [{ sortBy, sortDir }, setSort] = useState(initialView.sort);
+  const [artistSort, setArtistSort] = useState(initialView.artistSort);
+  const [viewMode, setViewMode] = useState(initialView.viewMode);
   const handleViewSwitch = (value: "grid" | "table") => {
     saveViewPref(VIEW_MODE_KEY, value);
     setViewMode(value);
   };
+  const viewQuery = showcaseViewQuery({
+    query,
+    styleFilter,
+    genreFilter,
+    formatFilter,
+    mediumFilter,
+    editionFilter,
+    seriesFilter,
+    artistFilter,
+    mediaTypeFilter,
+    groupBy,
+    onlyMultiGroups,
+    sort: { sortBy, sortDir },
+    artistSort,
+    viewMode,
+  });
+  const viewQueryRef = useRef(viewQuery);
+  viewQueryRef.current = viewQuery;
 
   const [shelfCols, setShelfCols] = useState<number>(() => getShelfCols());
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => getIsMobileViewport());
@@ -190,7 +337,35 @@ export function ShowcaseApp() {
   const [playingDiscFocused, setPlayingDiscFocused] = useState(false);
   const [focusPlayingDiscSeq, setFocusPlayingDiscSeq] = useState(0);
   const [puckCorner, setPuckCorner] = useState<PuckCorner>(() => readSavedPuckCorner());
+  const [puckDocked, setPuckDocked] = useState<boolean>(() => readSavedPuckDocked());
+  const handlePuckDockedChange = useCallback((nextDocked: boolean) => {
+    setPuckDocked(nextDocked);
+    writeSavedPuckDocked(nextDocked);
+  }, []);
   const globalPreview = useGlobalTrackPreview();
+  const previewPlayingKey = globalPreview.preview.playingKey;
+  const previewAutoAdvanceSeq = globalPreview.lastAutoAdvance?.seq ?? 0;
+  const prevPlayingKeyRef = useRef<string | null>(previewPlayingKey);
+  const prevAutoAdvanceSeqRef = useRef<number>(previewAutoAdvanceSeq);
+
+  useEffect(() => {
+    const prevKey = prevPlayingKeyRef.current;
+    const prevSeq = prevAutoAdvanceSeqRef.current;
+    prevPlayingKeyRef.current = previewPlayingKey;
+    prevAutoAdvanceSeqRef.current = previewAutoAdvanceSeq;
+
+    if (previewPlayingKey === null) {
+      setPuckDocked((cur) => {
+        if (cur) writeSavedPuckDocked(false);
+        return false;
+      });
+      return;
+    }
+
+    if (previewPlayingKey !== prevKey && previewAutoAdvanceSeq === prevSeq) {
+      handlePuckDockedChange(false);
+    }
+  }, [previewPlayingKey, previewAutoAdvanceSeq, handlePuckDockedChange]);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const overlayScrollRef = useRef<HTMLDivElement>(null);
@@ -246,6 +421,14 @@ export function ShowcaseApp() {
   }, []);
 
   const items = data?.items ?? [];
+  const hasNonVinyl = useMemo(
+    () => items.some((item) => isNonVinylRelease(item.formats)),
+    [items],
+  );
+  const artistSortNames = useMemo(
+    () => toArtistSortNames(data?.artist_sort_names),
+    [data?.artist_sort_names],
+  );
 
   const { formatShelfCoverSrc, formatSmallCoverSrc } = useMemo(() => {
     const map512 = new Map<string, string>();
@@ -307,9 +490,39 @@ export function ShowcaseApp() {
   }, [overlayState, activeTab]);
 
   const setHashSilently = useCallback((path: string) => {
-    if (window.location.hash === path) return;
-    lastWrittenHashRef.current = path;
-    window.location.hash = path;
+    const next = viewQueryRef.current ? `${path}?${viewQueryRef.current}` : path;
+    if (window.location.hash === next) return;
+    lastWrittenHashRef.current = next;
+    window.location.hash = next;
+  }, []);
+
+  useEffect(() => {
+    const hash = window.location.hash;
+    const path = hashPath(hash);
+    const next = viewQuery ? `${path || "#/"}?${viewQuery}` : path;
+    if (next === hash) return;
+    window.history.replaceState(
+      window.history.state,
+      "",
+      next || `${window.location.pathname}${window.location.search}`,
+    );
+  }, [viewQuery]);
+
+  const applyView = useCallback((view: ShowcaseView) => {
+    setQuery(view.query);
+    setStyleFilter(view.styleFilter);
+    setGenreFilter(view.genreFilter);
+    setFormatFilter(view.formatFilter);
+    setMediumFilter(view.mediumFilter);
+    setEditionFilter(view.editionFilter);
+    setSeriesFilter(view.seriesFilter);
+    setArtistFilter(view.artistFilter);
+    setMediaTypeFilter(view.mediaTypeFilter);
+    setGroupBy(view.groupBy);
+    setOnlyMultiGroups(view.onlyMultiGroups);
+    setSort(view.sort);
+    setArtistSort(view.artistSort);
+    setViewMode(view.viewMode);
   }, []);
 
   const openRelease = useCallback(
@@ -364,9 +577,10 @@ export function ShowcaseApp() {
 
   useEffect(() => {
     const onHash = () => {
+      // View changes may rewrite the query before this event arrives, so compare paths only.
       if (
         lastWrittenHashRef.current !== null &&
-        window.location.hash === lastWrittenHashRef.current
+        hashPath(window.location.hash) === hashPath(lastWrittenHashRef.current)
       ) {
         lastWrittenHashRef.current = null;
         return;
@@ -374,6 +588,7 @@ export function ShowcaseApp() {
       lastWrittenHashRef.current = null;
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
+      applyView(readShowcaseView());
       const next = parseShowcaseHash(activeTabRef.current);
       if (next.releaseId !== null) {
         setOverlayState(selectedReleaseIdRef.current === null ? "opening" : "open");
@@ -390,7 +605,7 @@ export function ShowcaseApp() {
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+  }, [applyView]);
 
   const cancelActiveShelfTransition = useCallback((unlock = true) => {
     transitionSeqRef.current += 1;
@@ -518,15 +733,12 @@ export function ShowcaseApp() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const topStyles = useMemo(() => {
+  const styleCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const r of items) {
       for (const s of r.styles) counts.set(s, (counts.get(s) ?? 0) + 1);
     }
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 8)
-      .map(([name]) => name);
+    return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [items]);
 
   const seriesCounts = useMemo(() => {
@@ -552,12 +764,24 @@ export function ShowcaseApp() {
     return Array.from(map.values()).sort((a, b) => a.display.localeCompare(b.display));
   }, [items]);
 
+  const mediumCounts = useMemo(() => countMediaTypes(items), [items]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const artistKeys = new Set(artistFilter.map((a) => a.toLowerCase()));
     const list = items.filter((item) => {
-      if (styleFilter !== "ALL" && !item.styles.includes(styleFilter)) return false;
-      if (genreFilter !== "ALL" && !item.genres.includes(genreFilter)) return false;
-      if (formatFilter !== "ALL" && !extractFormatTags(item.formats).includes(formatFilter)) {
+      if (styleFilter.length && !item.styles.some((s) => styleFilter.includes(s))) return false;
+      if (genreFilter.length && !item.genres.some((g) => genreFilter.includes(g))) return false;
+      if (
+        formatFilter.length &&
+        !extractFormatTags(item.formats).some((f) => formatFilter.includes(f))
+      ) {
+        return false;
+      }
+      if (
+        mediumFilter.length &&
+        !extractMediaTypes(item.formats).some((m) => mediumFilter.includes(m))
+      ) {
         return false;
       }
       if (
@@ -570,19 +794,12 @@ export function ShowcaseApp() {
       if (editionFilter === "TRACKED" && !item.edition) {
         return false;
       }
-      if (seriesFilter === "__UNTAGGED__" && item.series?.name) return false;
-      if (
-        seriesFilter !== "ALL" &&
-        seriesFilter !== "__UNTAGGED__" &&
-        item.series?.name !== seriesFilter
-      ) {
+      if (seriesFilter.length && !seriesFilter.includes(item.series?.name || "__UNTAGGED__")) {
         return false;
       }
       if (
-        artistFilter !== "ALL" &&
-        !extractCleanArtists(item.artists).some(
-          (a) => a.toLowerCase() === artistFilter.toLowerCase(),
-        )
+        artistKeys.size &&
+        !extractCleanArtists(item.artists).some((a) => artistKeys.has(a.toLowerCase()))
       ) {
         return false;
       }
@@ -624,8 +841,9 @@ export function ShowcaseApp() {
           return cmp !== 0 ? cmp : a.title.localeCompare(b.title);
         }
         case "artist":
+        case "artist_last_name":
         case "title":
-          return compareAlphabetically(a, b, sortBy) * dir;
+          return compareAlphabetically(a, b, sortBy, artistSortNames) * dir;
         case "year":
           return ((a.year ?? 0) - (b.year ?? 0)) * dir;
         case "disc_count":
@@ -639,6 +857,7 @@ export function ShowcaseApp() {
     styleFilter,
     genreFilter,
     formatFilter,
+    mediumFilter,
     editionFilter,
     seriesFilter,
     artistFilter,
@@ -646,6 +865,7 @@ export function ShowcaseApp() {
     mediaTypeFilter,
     sortBy,
     sortDir,
+    artistSortNames,
   ]);
 
   const groupedSections = useMemo(() => {
@@ -654,6 +874,8 @@ export function ShowcaseApp() {
         visibleGroups: [] as GroupedSection[],
         otherItems: [] as ShowcaseRelease[],
         otherLabel: "",
+        foldedArtists: 0,
+        singleArtistCount: 0,
       };
     }
 
@@ -703,14 +925,16 @@ export function ShowcaseApp() {
     const mergedBuckets =
       groupBy === "artist" ? mergeIdenticalArtistGroups(buckets) : buckets;
     const allGroups = mergedBuckets.sort((a, b) => {
-      if (groupBy === "artist") return compareArtistGroups(a, b, artistSort);
+      if (groupBy === "artist") return compareArtistGroups(a, b, artistSort, artistSortNames);
       return b.items.length - a.items.length || a.title.localeCompare(b.title);
     });
     const visibleGroups: GroupedSection[] = [];
+    let foldedArtists = 0;
     for (const grp of allGroups) {
       // Every franchise keeps its own shelf; only artist grouping can fold 1-record groups.
       if (groupBy === "artist" && onlyMultiGroups && grp.items.length < 2) {
         otherItems.push(...grp.items);
+        foldedArtists += 1;
       } else {
         visibleGroups.push(grp);
       }
@@ -720,29 +944,39 @@ export function ShowcaseApp() {
     return {
       visibleGroups,
       otherItems: filtered.filter((it) => otherIds.delete(it.release_id)),
-      otherLabel: groupBy === "series" ? "Standalone / Untagged" : "Single / Various Artists",
+      otherLabel:
+        groupBy === "series"
+          ? "Standalone / Untagged"
+          : foldedArtists > 0
+            ? "1-Record & Various Artists"
+            : "Various Artists",
+      foldedArtists,
+      singleArtistCount:
+        groupBy === "artist" ? allGroups.filter((grp) => grp.items.length < 2).length : 0,
     };
-  }, [filtered, groupBy, onlyMultiGroups, artistSort]);
+  }, [filtered, groupBy, onlyMultiGroups, artistSort, artistSortNames]);
 
   const activeFilterCount =
-    (styleFilter !== "ALL" ? 1 : 0) +
-    (genreFilter !== "ALL" ? 1 : 0) +
-    (formatFilter !== "ALL" ? 1 : 0) +
+    (styleFilter.length ? 1 : 0) +
+    (genreFilter.length ? 1 : 0) +
+    (formatFilter.length ? 1 : 0) +
+    (mediumFilter.length ? 1 : 0) +
     (editionFilter !== "ALL" ? 1 : 0) +
-    (seriesFilter !== "ALL" ? 1 : 0) +
-    (artistFilter !== "ALL" ? 1 : 0) +
+    (seriesFilter.length ? 1 : 0) +
+    (artistFilter.length ? 1 : 0) +
     (groupBy === "series" && mediaTypeFilter !== "ALL" ? 1 : 0);
 
   const hasActiveFilters = activeFilterCount > 0 || query.trim().length > 0;
 
   const clearFilters = () => {
     setQuery("");
-    setStyleFilter("ALL");
-    setGenreFilter("ALL");
-    setFormatFilter("ALL");
+    setStyleFilter([]);
+    setGenreFilter([]);
+    setFormatFilter([]);
+    setMediumFilter([]);
     setEditionFilter("ALL");
-    setSeriesFilter("ALL");
-    setArtistFilter("ALL");
+    setSeriesFilter([]);
+    setArtistFilter([]);
     setMediaTypeFilter("ALL");
   };
 
@@ -810,10 +1044,14 @@ export function ShowcaseApp() {
     globalPreview.meta !== null && globalPreview.preview.playingKey !== null,
   );
   const canJumpToPlaying = Boolean(
-    globalPreview.meta !== null && !(isViewingPlayingAlbum && playingDiscFocused),
+    globalPreview.meta !== null &&
+      !(
+        isViewingPlayingAlbum &&
+        (playingDiscFocused || globalPreview.meta.hasDisc === false)
+      ),
   );
   const jumpLabel = isViewingPlayingAlbum
-    ? "Focus playing vinyl"
+    ? `Focus playing ${globalPreview.meta?.unit || "disc"}`
     : `Open ${globalPreview.meta?.releaseTitle || "playing album"}`;
   const handleJumpToPlaying = () => {
     if (!globalPreview.meta) return;
@@ -862,115 +1100,64 @@ export function ShowcaseApp() {
       </div>
 
       <div className="filter-popover-body">
-        {groupBy === "none" && topStyles.length > 0 && (
-          <div>
-            <div className="mb-2 font-mono text-[9.5px] uppercase tracking-[0.1em] text-[#796d5e]">
-              Style
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => setStyleFilter("ALL")}
-                className={`rounded-[2px] border px-2 py-0.5 text-[11.5px] transition ${
-                  styleFilter === "ALL"
-                    ? "border-[#d6a054] bg-[#d6a054] font-medium text-[#161310]"
-                    : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
-                }`}
-              >
-                All Styles
-              </button>
-              {topStyles.map((style) => (
-                <button
-                  key={style}
-                  type="button"
-                  onClick={() => setStyleFilter((cur) => (cur === style ? "ALL" : style))}
-                  className={`rounded-[2px] border px-2 py-0.5 text-[11.5px] transition ${
-                    styleFilter === style
-                      ? "border-[#d6a054] bg-[#d6a054] font-medium text-[#161310]"
-                      : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:text-[#f2ece1]"
-                  }`}
-                >
-                  {style}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-2 gap-2.5">
-          <div className="min-w-0">
-            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-              Franchise
-            </div>
-            <select
-              aria-label="Filter by franchise"
-              value={seriesFilter}
-              onChange={(e) => setSeriesFilter(e.target.value)}
-              className={selectCls}
-            >
-              <option value="ALL">All Franchises</option>
-              <option value="__UNTAGGED__">Standalone / Untagged</option>
-              {seriesCounts.map(([name, count]) => (
-                <option key={name} value={name}>
-                  {name} ({count})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="min-w-0">
-            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-              Artist
-            </div>
-            <select
-              aria-label="Filter by artist"
-              value={artistFilter}
-              onChange={(e) => setArtistFilter(e.target.value)}
-              className={selectCls}
-            >
-              <option value="ALL">All Artists</option>
-              {artistCounts.map((entry) => (
-                <option key={entry.display} value={entry.display}>
-                  {entry.display} ({entry.count})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="min-w-0">
-            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-              Genre
-            </div>
-            <select
-              aria-label="Filter by genre"
-              value={genreFilter}
-              onChange={(e) => setGenreFilter(e.target.value)}
-              className={selectCls}
-            >
-              <option value="ALL">All Genres</option>
-              {(data?.facets.genres ?? []).map((g) => (
-                <option key={g} value={g}>
-                  {g}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="min-w-0">
-            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-              Format
-            </div>
-            <select
-              aria-label="Filter by format"
-              value={formatFilter}
-              onChange={(e) => setFormatFilter(e.target.value)}
-              className={selectCls}
-            >
-              <option value="ALL">All Formats</option>
-              {(data?.facets.formats ?? []).map((f) => (
-                <option key={f} value={f}>
-                  {f}
-                </option>
-              ))}
-            </select>
-          </div>
+        <div className="flex flex-col gap-2.5">
+          <MultiSelectFilter
+            label="Franchise"
+            ariaLabel="Filter by franchise"
+            allLabel="All Franchises"
+            options={[
+              { value: "__UNTAGGED__", label: "Standalone / Untagged" },
+              ...seriesCounts.map(([name, count]) => ({ value: name, label: name, count })),
+            ]}
+            selected={seriesFilter}
+            onChange={setSeriesFilter}
+          />
+          <MultiSelectFilter
+            label="Artist"
+            ariaLabel="Filter by artist"
+            allLabel="All Artists"
+            options={artistCounts.map((entry) => ({
+              value: entry.display,
+              label: entry.display,
+              count: entry.count,
+            }))}
+            selected={artistFilter}
+            onChange={setArtistFilter}
+          />
+          <MultiSelectFilter
+            label="Genre"
+            ariaLabel="Filter by genre"
+            allLabel="All Genres"
+            options={(data?.facets.genres ?? []).map((g) => ({ value: g, label: g }))}
+            selected={genreFilter}
+            onChange={setGenreFilter}
+          />
+          <MultiSelectFilter
+            label="Style"
+            ariaLabel="Filter by style"
+            allLabel="All Styles"
+            options={styleCounts.map(([name, count]) => ({ value: name, label: name, count }))}
+            selected={styleFilter}
+            onChange={setStyleFilter}
+          />
+          {(mediumCounts.length > 1 || mediumFilter.length > 0) && (
+            <MultiSelectFilter
+              label="Media"
+              ariaLabel="Filter by media"
+              allLabel="All Media"
+              options={mediumCounts.map(([name, count]) => ({ value: name, label: name, count }))}
+              selected={mediumFilter}
+              onChange={setMediumFilter}
+            />
+          )}
+          <MultiSelectFilter
+            label="Format"
+            ariaLabel="Filter by format"
+            allLabel="All Formats"
+            options={(data?.facets.formats ?? []).map((f) => ({ value: f, label: f }))}
+            selected={formatFilter}
+            onChange={setFormatFilter}
+          />
           <div className="min-w-0">
             <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
               Edition
@@ -1078,7 +1265,22 @@ export function ShowcaseApp() {
                       immersiveHeader ? "text-[rgba(246,241,232,0.72)]" : "text-[#a39686]"
                     }`}
                   >
-                    {data.total_records} Records · {data.total_discs} LPs
+                    {data.total_records}{" "}
+                    {hasNonVinyl
+                      ? data.total_records === 1
+                        ? "Release"
+                        : "Releases"
+                      : data.total_records === 1
+                        ? "Record"
+                        : "Records"}{" "}
+                    · {data.total_discs}{" "}
+                    {hasNonVinyl
+                      ? data.total_discs === 1
+                        ? "Disc"
+                        : "Discs"
+                      : data.total_discs === 1
+                        ? "LP"
+                        : "LPs"}
                   </div>
                 )}
               </div>
@@ -1139,6 +1341,11 @@ export function ShowcaseApp() {
                     <span className="hidden sm:inline">Collector DNA</span>
                   </button>
                 </nav>
+                <RoomLightControl
+                  toneClassName={
+                    immersiveHeader ? "text-[rgba(246,241,232,0.72)]" : "text-[#a39686]"
+                  }
+                />
                 {safeGithubUrl && (
                   <a
                     href={safeGithubUrl}
@@ -1207,7 +1414,6 @@ export function ShowcaseApp() {
                   <ShowcaseDnaView
                     items={items}
                     totalRecords={data?.total_records ?? items.length}
-                    totalDiscs={data?.total_discs ?? items.reduce((s, r) => s + r.disc_count, 0)}
                     overlayOpen={overlayState !== "closed"}
                     onOpenRelease={handleOpenDnaRelease}
                     formatCoverSrc={formatSmallCoverSrc}
@@ -1218,14 +1424,14 @@ export function ShowcaseApp() {
               <div className="space-y-6">
               <div
                 data-testid="collection-utility-bar"
-                className="sticky-utility-bar sticky top-0 z-10 -mx-4 -mt-4 flex flex-col gap-2 border-b border-[rgba(242,236,225,0.10)] px-4 pb-2 pt-2 sm:-mx-9 sm:-mt-5 sm:gap-2.5 sm:px-9 sm:pb-2.5 sm:pt-4 md:flex-row md:items-center md:justify-between md:gap-5"
+                className="sticky-utility-bar sticky top-0 z-10 -mx-4 -mt-4 flex flex-col gap-2 border-b border-[rgba(242,236,225,0.10)] px-4 pb-2 pt-2 sm:-mx-9 sm:-mt-5 sm:gap-2.5 sm:px-9 sm:pb-2.5 sm:pt-4"
               >
                 <div
                   ref={searchBarRef}
                   data-testid="collection-search-box"
                   className={`${
                     mobileSearchOpen ? "flex" : "hidden sm:flex"
-                  } h-[28px] flex-none items-center gap-2 border-b border-transparent transition focus-within:border-[#d6a054]/55 sm:h-auto sm:flex-1 sm:py-0.5 md:max-w-[340px]`}
+                  } h-8 flex-none items-center gap-2 rounded-[2px] border border-[rgba(242,236,225,0.13)] px-2.5 transition focus-within:border-[#d6a054]/55`}
                 >
                   <button
                     type="button"
@@ -1278,9 +1484,9 @@ export function ShowcaseApp() {
                 <div
                   className={`${
                     mobileSearchOpen ? "hidden sm:flex" : "flex"
-                  } flex-wrap items-center justify-between gap-x-2 gap-y-2 sm:gap-3 md:justify-end md:gap-5`}
+                  } flex-wrap items-center justify-end gap-x-2 gap-y-2 sm:gap-3 md:gap-5`}
                 >
-                  <div ref={groupPillRef} className="relative flex items-center gap-2.5 sm:gap-4">
+                  <div ref={groupPillRef} className="relative mr-auto flex items-center gap-2.5 sm:gap-4">
                     {groupPill.width > 0 && (
                       <span
                         aria-hidden="true"
@@ -1386,7 +1592,7 @@ export function ShowcaseApp() {
                       onClick={handleRandomSpin}
                       aria-label="Random spin"
                       title={hasActiveFilters ? "Random spin from filtered records" : "Random spin"}
-                      className="inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.13)] p-0 font-mono text-[10px] uppercase tracking-[0.08em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 sm:h-auto sm:w-auto sm:px-2.5 sm:py-1"
+                      className="inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border border-[rgba(242,236,225,0.13)] p-0 font-mono text-[10px] uppercase tracking-[0.08em] text-[#a39686] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto sm:px-2.5"
                     >
                       <Shuffle className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                       <span className="hidden sm:inline">Random Spin</span>
@@ -1407,7 +1613,7 @@ export function ShowcaseApp() {
                           e.stopPropagation();
                           setFilterOpen((cur) => !cur);
                         }}
-                        className={`relative inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border p-0 font-mono text-[10px] uppercase tracking-[0.08em] transition sm:h-auto sm:w-auto sm:px-2.5 sm:py-1 ${
+                        className={`relative inline-flex h-[28px] w-[28px] items-center justify-center gap-1.5 rounded-[2px] border p-0 font-mono text-[10px] uppercase tracking-[0.08em] transition sm:w-auto sm:px-2.5 ${
                           filterOpen
                             ? "border-[#d6a054]/55 bg-[#d6a054]/10 text-[#f2ece1]"
                             : "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
@@ -1465,13 +1671,20 @@ export function ShowcaseApp() {
                       ))}
                     </div>
                   )}
-                  {groupBy === "artist" && (
+                  {groupBy === "artist" && groupedSections.singleArtistCount > 0 && (
                     <button
                       type="button"
+                      aria-pressed={!onlyMultiGroups}
                       onClick={() => setOnlyMultiGroups((cur) => !cur)}
-                      className="font-mono text-[10px] uppercase tracking-[0.07em] text-[#a39686] hover:text-[#f2ece1]"
+                      className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] transition ${
+                        onlyMultiGroups
+                          ? "border-[rgba(242,236,225,0.13)] text-[#a39686] hover:border-[#d6a054]/50 hover:text-[#f2ece1]"
+                          : "border-[#d6a054]/45 bg-[#d6a054]/12 text-[#d6a054]"
+                      }`}
                     >
-                      {onlyMultiGroups ? "Include 1-Record Groups" : "2+ Records Only"}
+                      {onlyMultiGroups
+                        ? `Include 1-Record (${groupedSections.singleArtistCount})`
+                        : "2+ Records Only"}
                     </button>
                   )}
                 </div>
@@ -1530,16 +1743,16 @@ export function ShowcaseApp() {
                               type="button"
                               onClick={() => {
                                 if (groupBy === "series") {
-                                  setSeriesFilter(group.title);
-                                  setArtistFilter("ALL");
+                                  setSeriesFilter([group.title]);
+                                  setArtistFilter([]);
                                 } else {
                                   const targetArtist = group.key.includes("|")
                                     ? (extractCleanArtists(group.items[0]?.artists).find(
                                         (a) => a.toLowerCase() === group.key.split("|")[0],
                                       ) ?? group.title)
                                     : group.title;
-                                  setArtistFilter(targetArtist);
-                                  setSeriesFilter("ALL");
+                                  setArtistFilter([targetArtist]);
+                                  setSeriesFilter([]);
                                 }
                                 setGroupBy("none");
                               }}
@@ -1573,27 +1786,38 @@ export function ShowcaseApp() {
 
                       {groupedSections.otherItems.length > 0 && (
                         <section className="shelf-footer-block border-t border-[rgba(242,236,225,0.08)] pt-4">
-                          <button
-                            type="button"
-                            onClick={() => setShowOtherBucket((cur) => !cur)}
-                            className="flex w-full items-center justify-between py-2 text-left text-xs text-[#a39686] transition hover:text-[#f2ece1]"
-                          >
-                            <span className="flex items-center gap-2 font-serif text-[17px]">
-                              {showOtherBucket || groupedSections.visibleGroups.length === 0 ? (
-                                <ChevronDown className="h-4 w-4 text-[#796d5e]" />
-                              ) : (
-                                <ChevronRight className="h-4 w-4 text-[#796d5e]" />
-                              )}
-                              <span>
-                                {groupedSections.otherLabel} ({groupedSections.otherItems.length})
+                          <div className="flex items-center gap-4">
+                            <button
+                              type="button"
+                              onClick={() => setShowOtherBucket((cur) => !cur)}
+                              className="flex min-w-0 flex-1 items-center justify-between py-2 text-left text-xs text-[#a39686] transition hover:text-[#f2ece1]"
+                            >
+                              <span className="flex items-center gap-2 font-serif text-[17px]">
+                                {showOtherBucket || groupedSections.visibleGroups.length === 0 ? (
+                                  <ChevronDown className="h-4 w-4 text-[#796d5e]" />
+                                ) : (
+                                  <ChevronRight className="h-4 w-4 text-[#796d5e]" />
+                                )}
+                                <span>
+                                  {groupedSections.otherLabel} ({groupedSections.otherItems.length})
+                                </span>
                               </span>
-                            </span>
-                            <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#796d5e]">
-                              {showOtherBucket || groupedSections.visibleGroups.length === 0
-                                ? "Hide"
-                                : "Expand"}
-                            </span>
-                          </button>
+                              <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#796d5e]">
+                                {showOtherBucket || groupedSections.visibleGroups.length === 0
+                                  ? "Hide"
+                                  : "Expand"}
+                              </span>
+                            </button>
+                            {groupedSections.foldedArtists > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setOnlyMultiGroups(false)}
+                                className="shrink-0 font-mono text-[10px] uppercase tracking-[0.08em] text-[#d6a054] hover:text-[#f2ece1]"
+                              >
+                                Give each artist a shelf
+                              </button>
+                            )}
+                          </div>
                           {(showOtherBucket || groupedSections.visibleGroups.length === 0) && (
                             <div className="pt-4">
                               {viewMode === "grid" ? (
@@ -1687,18 +1911,19 @@ export function ShowcaseApp() {
                   activeTabRef.current = "shelf";
                   setActiveTab("shelf");
                   requestCloseRelease();
-                  setSeriesFilter(name);
-                  setArtistFilter("ALL");
+                  setSeriesFilter([name]);
+                  setArtistFilter([]);
                   setGroupBy("none");
                 }}
                 onFilterArtist={(artist) => {
                   activeTabRef.current = "shelf";
                   setActiveTab("shelf");
                   requestCloseRelease();
-                  setArtistFilter(artist);
-                  setSeriesFilter("ALL");
+                  setArtistFilter([artist]);
+                  setSeriesFilter([]);
                   setGroupBy("none");
                 }}
+                artistWebsites={data?.artist_websites}
                 globalPreview={globalPreview}
                 focusPlayingDiscSeq={focusPlayingDiscSeq}
                 onPlayingDiscFocusedChange={setPlayingDiscFocused}
@@ -1716,11 +1941,14 @@ export function ShowcaseApp() {
           canJump={canJumpToPlaying}
           jumpLabel={jumpLabel}
           onJump={handleJumpToPlaying}
-          onDismiss={globalPreview.clear}
           isViewingPlayingAlbum={isViewingPlayingAlbum}
           corner={puckCorner}
           onCornerChange={setPuckCorner}
+          docked={puckDocked}
+          onDockedChange={handlePuckDockedChange}
         />
+
+        <NewVersionBanner indexUrl="./index.html" />
 
         <button
           type="button"

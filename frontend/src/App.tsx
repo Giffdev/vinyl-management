@@ -1,14 +1,31 @@
-import { ExternalLink, X } from "lucide-react";
+import { ExternalLink, Layers, RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Layout } from "./components/Layout";
 import { LoginScreen } from "./components/LoginScreen";
+import { NewVersionBanner } from "./components/NewVersionBanner";
+import { SandboxDrawer } from "./components/SandboxDrawer";
 import {
   FloatingVinylPuck,
   type PuckCorner,
   readSavedPuckCorner,
+  readSavedPuckDocked,
+  writeSavedPuckDocked,
 } from "./components/FloatingVinylPuck";
 import { api, setUnauthorizedHandler } from "./lib/api";
 import { formatUsd } from "./lib/format";
+import {
+  buildPresetReleases,
+  extractSandboxPalettes,
+  getActiveSandboxReleases,
+  hasDevUrlFlag,
+  mergeSandboxFacets,
+  resolveInitialSandboxState,
+  type SandboxPresetId,
+  type SandboxRelease,
+  type SandboxShelfMode,
+  type SandboxState,
+  saveSandboxState,
+} from "./lib/sandbox";
 import {
   getBrowserNotificationsEnabled,
   getLastNotifiedRestockId,
@@ -44,6 +61,7 @@ import type {
   PurchasesSubTab,
   ReleaseSummary,
   ReleaseTransitionOrigin,
+  SettingsSubTab,
   StatsSubTab,
   SyncRunRecord,
   SyncStatus,
@@ -78,6 +96,7 @@ function parseHashRoute(): {
   tab: NavTab;
   purchasesSubTab: PurchasesSubTab;
   statsSubTab: StatsSubTab;
+  settingsSubTab: SettingsSubTab | null;
   releaseId: number | null;
 } {
   const parts = window.location.hash
@@ -91,51 +110,145 @@ function parseHashRoute(): {
   if (head === "release") {
     const parsed = Number.parseInt(sub, 10);
     if (Number.isInteger(parsed) && parsed > 0 && String(parsed) === sub) {
-      return { tab: "collection", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: parsed };
+      return {
+        tab: "collection",
+        purchasesSubTab: "receipts",
+        statsSubTab: "portfolio",
+        settingsSubTab: null,
+        releaseId: parsed,
+      };
     }
   }
   if (head === "stats-lab") {
-    return { tab: "stats", purchasesSubTab: "receipts", statsSubTab: "dna", releaseId: null };
+    return {
+      tab: "stats",
+      purchasesSubTab: "receipts",
+      statsSubTab: "dna",
+      settingsSubTab: null,
+      releaseId: null,
+    };
   }
   if (head === "stats" || head === "portfolio") {
     if (sub === "dna" || sub === "collector-dna") {
-      return { tab: "stats", purchasesSubTab: "receipts", statsSubTab: "dna", releaseId: null };
+      return {
+        tab: "stats",
+        purchasesSubTab: "receipts",
+        statsSubTab: "dna",
+        settingsSubTab: null,
+        releaseId: null,
+      };
     }
-    return { tab: "stats", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: null };
+    return {
+      tab: "stats",
+      purchasesSubTab: "receipts",
+      statsSubTab: "portfolio",
+      settingsSubTab: null,
+      releaseId: null,
+    };
   }
   if (head === "wantlist") {
-    return { tab: "wantlist", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: null };
+    return {
+      tab: "wantlist",
+      purchasesSubTab: "receipts",
+      statsSubTab: "portfolio",
+      settingsSubTab: null,
+      releaseId: null,
+    };
   }
   if (head === "settings") {
-    return { tab: "settings", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: null };
+    let settingsSubTab: SettingsSubTab | null = null;
+    if (sub === "general") {
+      settingsSubTab = "general";
+    } else if (sub === "sync" || sub === "pricing" || sub === "valuation") {
+      settingsSubTab = "sync";
+    } else if (
+      sub === "alerts" ||
+      sub === "wantlist" ||
+      sub === "telegram" ||
+      sub === "notifications"
+    ) {
+      settingsSubTab = "alerts";
+    } else if (sub === "previews" || sub === "audio") {
+      settingsSubTab = "previews";
+    } else if (sub === "integrations" || sub === "setup" || sub === "ai") {
+      settingsSubTab = "integrations";
+    }
+    return {
+      tab: "settings",
+      purchasesSubTab: "receipts",
+      statsSubTab: "portfolio",
+      settingsSubTab,
+      releaseId: null,
+    };
   }
   if (head === "preorders") {
-    return { tab: "purchases", purchasesSubTab: "orders", statsSubTab: "portfolio", releaseId: null };
+    return {
+      tab: "purchases",
+      purchasesSubTab: "orders",
+      statsSubTab: "portfolio",
+      settingsSubTab: null,
+      releaseId: null,
+    };
   }
   if (head === "inbox") {
-    return { tab: "purchases", purchasesSubTab: "triage", statsSubTab: "portfolio", releaseId: null };
+    return {
+      tab: "purchases",
+      purchasesSubTab: "triage",
+      statsSubTab: "portfolio",
+      settingsSubTab: null,
+      releaseId: null,
+    };
   }
   if (head === "purchases") {
     if (sub === "orders" || sub === "preorders") {
-      return { tab: "purchases", purchasesSubTab: "orders", statsSubTab: "portfolio", releaseId: null };
+      return {
+        tab: "purchases",
+        purchasesSubTab: "orders",
+        statsSubTab: "portfolio",
+        settingsSubTab: null,
+        releaseId: null,
+      };
     }
     if (sub === "triage" || sub === "inbox" || sub === "dates") {
-      return { tab: "purchases", purchasesSubTab: "triage", statsSubTab: "portfolio", releaseId: null };
+      return {
+        tab: "purchases",
+        purchasesSubTab: "triage",
+        statsSubTab: "portfolio",
+        settingsSubTab: null,
+        releaseId: null,
+      };
     }
-    return { tab: "purchases", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: null };
+    return {
+      tab: "purchases",
+      purchasesSubTab: "receipts",
+      statsSubTab: "portfolio",
+      settingsSubTab: null,
+      releaseId: null,
+    };
   }
-  return { tab: "collection", purchasesSubTab: "receipts", statsSubTab: "portfolio", releaseId: null };
+  return {
+    tab: "collection",
+    purchasesSubTab: "receipts",
+    statsSubTab: "portfolio",
+    settingsSubTab: null,
+    releaseId: null,
+  };
 }
 
 export function App() {
   const initialRoute = parseHashRoute();
   const [activeTab, setActiveTab] = useState<NavTab>(initialRoute.tab);
   const [statsSubTab, setStatsSubTab] = useState<StatsSubTab>(initialRoute.statsSubTab);
+  const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab | null>(
+    initialRoute.settingsSubTab,
+  );
   const [purchasesSubTab, setPurchasesSubTab] = useState<PurchasesSubTab>(
     initialRoute.purchasesSubTab,
   );
   const [items, setItems] = useState<ReleaseSummary[]>([]);
   const [facets, setFacets] = useState<CollectionFacets>(EMPTY_FACETS);
+  const [artistSortNames, setArtistSortNames] = useState<Record<string, string>>({});
+  const [artistWebsites, setArtistWebsites] = useState<Record<string, string>>({});
   const [stats, setStats] = useState<PortfolioStats | null>(null);
   const [inbox, setInbox] = useState<InboxItem[]>([]);
   const [preorders, setPreorders] = useState<PreorderRecord[]>([]);
@@ -170,6 +283,48 @@ export function App() {
   const [collectionViewState, setCollectionViewState] = useState<CollectionViewState>(
     initialCollectionViewState,
   );
+  const [sandboxState, setSandboxState] = useState<SandboxState>(() => resolveInitialSandboxState());
+  const sandboxStateRef = useRef<SandboxState>(sandboxState);
+  sandboxStateRef.current = sandboxState;
+  const [sandboxDrawerOpen, setSandboxDrawerOpen] = useState<boolean>(() => {
+    if (!hasDevUrlFlag()) return false;
+    return getActiveSandboxReleases(resolveInitialSandboxState()).length === 0;
+  });
+  const devFlagPersistedRef = useRef(false);
+  useEffect(() => {
+    if (!devFlagPersistedRef.current && hasDevUrlFlag() && sandboxState.enabled) {
+      devFlagPersistedRef.current = true;
+      saveSandboxState(sandboxState);
+    }
+  }, [sandboxState]);
+
+  const updateSandboxState = useCallback((updater: (prev: SandboxState) => SandboxState) => {
+    setSandboxState((prev) => {
+      const next = updater(prev);
+      saveSandboxState(next);
+      return next;
+    });
+  }, []);
+
+  const sandboxReleases = useMemo(
+    () => getActiveSandboxReleases(sandboxState),
+    [sandboxState],
+  );
+  const sandboxReplaceMode = sandboxState.enabled && sandboxState.mode === "replace";
+  const handleOpenSandboxDrawer = useCallback(() => setSandboxDrawerOpen(true), []);
+  const effectiveItems = useMemo(() => {
+    if (!sandboxState.enabled) return items;
+    if (sandboxState.mode === "replace") return sandboxReleases;
+    return [...sandboxReleases, ...items];
+  }, [sandboxState.enabled, sandboxState.mode, sandboxReleases, items]);
+  const effectiveFacets = useMemo(
+    () => (sandboxState.enabled ? mergeSandboxFacets(facets, sandboxReleases) : facets),
+    [sandboxState.enabled, facets, sandboxReleases],
+  );
+  const sandboxPalettes = useMemo(
+    () => (sandboxState.enabled ? extractSandboxPalettes(sandboxReleases) : undefined),
+    [sandboxState.enabled, sandboxReleases],
+  );
   const [collectionNavIds, setCollectionNavIds] = useState<number[]>([]);
   const [transitionOrigin, setTransitionOrigin] = useState<ReleaseTransitionOrigin | null>(null);
   const pendingOriginRef = useRef<ReleaseTransitionOrigin | null>(null);
@@ -180,8 +335,36 @@ export function App() {
   const [playingDiscFocused, setPlayingDiscFocused] = useState(false);
   const [focusPlayingDiscSeq, setFocusPlayingDiscSeq] = useState(0);
   const [puckCorner, setPuckCorner] = useState<PuckCorner>(() => readSavedPuckCorner());
+  const [puckDocked, setPuckDocked] = useState<boolean>(() => readSavedPuckDocked());
+  const handlePuckDockedChange = useCallback((nextDocked: boolean) => {
+    setPuckDocked(nextDocked);
+    writeSavedPuckDocked(nextDocked);
+  }, []);
   const globalPreview = useGlobalTrackPreview();
   const clearGlobalPreview = globalPreview.clear;
+  const previewPlayingKey = globalPreview.preview.playingKey;
+  const previewAutoAdvanceSeq = globalPreview.lastAutoAdvance?.seq ?? 0;
+  const prevPlayingKeyRef = useRef<string | null>(previewPlayingKey);
+  const prevAutoAdvanceSeqRef = useRef<number>(previewAutoAdvanceSeq);
+
+  useEffect(() => {
+    const prevKey = prevPlayingKeyRef.current;
+    const prevSeq = prevAutoAdvanceSeqRef.current;
+    prevPlayingKeyRef.current = previewPlayingKey;
+    prevAutoAdvanceSeqRef.current = previewAutoAdvanceSeq;
+
+    if (previewPlayingKey === null) {
+      setPuckDocked((cur) => {
+        if (cur) writeSavedPuckDocked(false);
+        return false;
+      });
+      return;
+    }
+
+    if (previewPlayingKey !== prevKey && previewAutoAdvanceSeq === prevSeq) {
+      handlePuckDockedChange(false);
+    }
+  }, [previewPlayingKey, previewAutoAdvanceSeq, handlePuckDockedChange]);
   const overlayStateRef = useRef(overlayState);
   overlayStateRef.current = overlayState;
   const lastWrittenHashRef = useRef<string | null>(null);
@@ -191,6 +374,8 @@ export function App() {
   activeTabRef.current = activeTab;
   const statsSubTabRef = useRef<StatsSubTab>(statsSubTab);
   statsSubTabRef.current = statsSubTab;
+  const settingsSubTabRef = useRef<SettingsSubTab | null>(settingsSubTab);
+  settingsSubTabRef.current = settingsSubTab;
   const [pageDirection, setPageDirection] = useState<"left" | "right" | "fade" | "none">("none");
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const overlayScrollRef = useRef<HTMLDivElement>(null);
@@ -325,6 +510,16 @@ export function App() {
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
 
+      if (hasDevUrlFlag()) {
+        const cur = sandboxStateRef.current;
+        if (!cur.enabled) {
+          updateSandboxState((prev) => (prev.enabled ? prev : { ...prev, enabled: true }));
+        }
+        if (getActiveSandboxReleases({ ...cur, enabled: true }).length === 0) {
+          setSandboxDrawerOpen(true);
+        }
+      }
+
       const next = parseHashRoute();
       if (next.releaseId !== null) {
         setOverlayState(selectedReleaseIdRef.current === null ? "opening" : "open");
@@ -335,7 +530,8 @@ export function App() {
         selectedReleaseIdRef.current === null &&
         next.tab === activeTabRef.current &&
         (next.tab !== "stats" || next.statsSubTab === statsSubTabRef.current) &&
-        (next.tab !== "purchases" || next.purchasesSubTab === purchasesSubTab)
+        (next.tab !== "purchases" || next.purchasesSubTab === purchasesSubTab) &&
+        (next.tab !== "settings" || next.settingsSubTab === settingsSubTabRef.current)
       ) {
         return;
       }
@@ -348,6 +544,9 @@ export function App() {
           setSelectedReleaseId(null);
           if (next.tab === "stats") {
             setStatsSubTab(next.statsSubTab);
+          }
+          if (next.tab === "settings") {
+            setSettingsSubTab(next.settingsSubTab);
           }
         }
         return;
@@ -364,6 +563,9 @@ export function App() {
       if (next.tab === "stats") {
         setStatsSubTab(next.statsSubTab);
       }
+      if (next.tab === "settings") {
+        setSettingsSubTab(next.settingsSubTab);
+      }
       setActiveTab(next.tab);
       if (next.tab === "purchases") {
         setPurchasesSubTab(next.purchasesSubTab);
@@ -371,7 +573,7 @@ export function App() {
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, [purchasesSubTab, updatePeerTabDirection, cancelPageTransition]);
+  }, [purchasesSubTab, updatePeerTabDirection, cancelPageTransition, updateSandboxState]);
 
   useLayoutEffect(() => {
     if (pendingPageTransitionRef.current && pageStageRef.current && pageBodyRef.current) {
@@ -420,6 +622,20 @@ export function App() {
     [updatePeerTabDirection, setHashSilently],
   );
 
+  const navigateSettingsSubTab = useCallback(
+    (subTab: SettingsSubTab) => {
+      pendingOriginRef.current = null;
+      setTransitionOrigin(null);
+      updatePeerTabDirection("settings");
+      setHashSilently(subTab === "general" ? "#/settings" : `#/settings/${subTab}`);
+      setOverlayState("closed");
+      setSelectedReleaseId(null);
+      setActiveTab("settings");
+      setSettingsSubTab(subTab);
+    },
+    [updatePeerTabDirection, setHashSilently],
+  );
+
   const navigate = useCallback(
     (tab: NavTab) => {
       if (selectedReleaseIdRef.current !== null && tab === activeTabRef.current) {
@@ -435,6 +651,9 @@ export function App() {
       if (tab === "stats") {
         navigateStatsSubTab("portfolio");
         return;
+      }
+      if (tab === "settings") {
+        setSettingsSubTab(null);
       }
       pendingOriginRef.current = null;
       setTransitionOrigin(null);
@@ -465,26 +684,174 @@ export function App() {
       const pending = pendingOriginRef.current;
       pendingOriginRef.current = null;
       setTransitionOrigin(pending && pending.releaseId === releaseId ? pending : null);
+      const resolvedReturn =
+        fromTab ??
+        (selectedReleaseIdRef.current !== null
+          ? returnTab
+          : activeTabRef.current === "stats" || activeTabRef.current === "purchases"
+            ? activeTabRef.current
+            : "collection");
       if (selectedReleaseIdRef.current === null) {
-        const resolvedReturn =
-          fromTab ?? (activeTabRef.current === "stats" || activeTabRef.current === "purchases" ? activeTabRef.current : "collection");
         setReturnTab(resolvedReturn);
         setOverlayState("opening");
       } else {
         setOverlayState("open");
       }
-      setHashSilently(`#/release/${releaseId}`);
+      if (releaseId >= 0) {
+        setHashSilently(`#/release/${releaseId}`);
+      } else if (window.location.hash.toLowerCase().startsWith("#/release/")) {
+        const targetPath =
+          resolvedReturn === "stats"
+            ? statsSubTabRef.current === "dna"
+              ? "#/stats/dna"
+              : "#/stats"
+            : resolvedReturn === "purchases"
+              ? `#/purchases/${purchasesSubTab}`
+              : "#/";
+        setHashSilently(targetPath);
+      }
       setSelectedReleaseId(releaseId);
     },
-    [setHashSilently],
+    [setHashSilently, returnTab, purchasesSubTab],
+  );
+
+  const selectedSandboxDetail = useMemo(
+    () =>
+      sandboxState.enabled && selectedReleaseId !== null && selectedReleaseId < 0
+        ? sandboxReleases.find((r) => r.release_id === selectedReleaseId) ?? null
+        : null,
+    [sandboxState.enabled, selectedReleaseId, sandboxReleases],
   );
 
   const selectedSummary = useMemo(
     () =>
       selectedReleaseId !== null
-        ? items.find((i) => i.release_id === selectedReleaseId) ?? null
+        ? effectiveItems.find((i) => i.release_id === selectedReleaseId) ?? null
         : null,
-    [items, selectedReleaseId],
+    [effectiveItems, selectedReleaseId],
+  );
+
+  const closeSandboxOverlayIfOpen = useCallback(() => {
+    if (selectedReleaseIdRef.current !== null && selectedReleaseIdRef.current < 0) {
+      setDiscFocused(false);
+      setSelectedReleaseId(null);
+      setOverlayState("closed");
+      setTransitionOrigin(null);
+    }
+  }, []);
+
+  const handleToggleSandbox = useCallback(
+    (enabled: boolean) => {
+      updateSandboxState((prev) => ({ ...prev, enabled }));
+      if (!enabled) {
+        setSandboxDrawerOpen(false);
+        closeSandboxOverlayIfOpen();
+        setCollectionViewState((prev) =>
+          prev.mediumFilter.length > 0 ? { ...prev, mediumFilter: [] } : prev,
+        );
+      }
+    },
+    [updateSandboxState, closeSandboxOverlayIfOpen],
+  );
+
+  const handleSandboxModeChange = useCallback(
+    (mode: SandboxShelfMode) => {
+      updateSandboxState((prev) => ({ ...prev, mode }));
+    },
+    [updateSandboxState],
+  );
+
+  const handleToggleSandboxPreset = useCallback(
+    (presetId: SandboxPresetId) => {
+      const packIdSet = new Set(buildPresetReleases(presetId).map((r) => r.release_id));
+      updateSandboxState((prev) => {
+        const exists = prev.activePresets.includes(presetId);
+        const nextHidden = (prev.hiddenPresetIds ?? []).filter((id) => !packIdSet.has(id));
+        return {
+          ...prev,
+          activePresets: exists
+            ? prev.activePresets.filter((p) => p !== presetId)
+            : [...prev.activePresets, presetId],
+          ...(nextHidden.length > 0 ? { hiddenPresetIds: nextHidden } : { hiddenPresetIds: [] }),
+        };
+      });
+    },
+    [updateSandboxState],
+  );
+
+  const handleAddSandboxItems = useCallback(
+    (newItems: SandboxRelease[]) => {
+      if (newItems.length === 0) return;
+      updateSandboxState((prev) => {
+        const minId = newItems.reduce((acc, item) => Math.min(acc, item.release_id), prev.nextId);
+        return {
+          ...prev,
+          enabled: true,
+          customItems: [...newItems, ...prev.customItems],
+          nextId: minId - 1,
+        };
+      });
+    },
+    [updateSandboxState],
+  );
+
+  const handleRemoveSandboxItem = useCallback(
+    (releaseId: number) => {
+      const target = sandboxReleases.find((r) => r.release_id === releaseId);
+      if (target?.sandbox_source === "preset" && target.sandbox_preset) {
+        const presetId = target.sandbox_preset;
+        const packIds = buildPresetReleases(presetId).map((r) => r.release_id);
+        const packIdSet = new Set(packIds);
+        updateSandboxState((prev) => {
+          const nextHiddenSet = new Set([...(prev.hiddenPresetIds ?? []), releaseId]);
+          const allHidden = packIds.every((id) => nextHiddenSet.has(id));
+          const nextHidden = allHidden
+            ? Array.from(nextHiddenSet).filter((id) => !packIdSet.has(id))
+            : Array.from(nextHiddenSet);
+          return {
+            ...prev,
+            activePresets: allHidden
+              ? prev.activePresets.filter((p) => p !== presetId)
+              : prev.activePresets,
+            hiddenPresetIds: nextHidden,
+          };
+        });
+      } else {
+        updateSandboxState((prev) => ({
+          ...prev,
+          customItems: prev.customItems.filter((item) => item.release_id !== releaseId),
+        }));
+      }
+      if (selectedReleaseIdRef.current === releaseId) {
+        finishCloseRelease();
+      }
+    },
+    [sandboxReleases, updateSandboxState, finishCloseRelease],
+  );
+
+  const handleResetSandbox = useCallback(() => {
+    updateSandboxState(() => ({
+      enabled: true,
+      mode: "append",
+      activePresets: [],
+      hiddenPresetIds: [],
+      customItems: [],
+      nextId: -1001,
+    }));
+    closeSandboxOverlayIfOpen();
+    setCollectionViewState((prev) =>
+      prev.mediumFilter.length > 0 ? { ...prev, mediumFilter: [] } : prev,
+    );
+  }, [updateSandboxState, closeSandboxOverlayIfOpen]);
+
+  const handleOpenSandboxItem = useCallback(
+    (releaseId: number) => {
+      if (typeof window !== "undefined" && window.innerWidth < 640) {
+        setSandboxDrawerOpen(false);
+      }
+      openRelease(releaseId, "collection");
+    },
+    [openRelease],
   );
 
   const handleOpenInbox = useCallback(
@@ -499,8 +866,8 @@ export function App() {
     (seriesName: string) => {
       setCollectionViewState((s) => ({
         ...s,
-        seriesFilter: seriesName,
-        artistFilter: "ALL",
+        seriesFilter: [seriesName],
+        artistFilter: [],
         mediaTypeFilter: "ALL",
         groupBy: "none",
       }));
@@ -520,8 +887,8 @@ export function App() {
     (artistName: string) => {
       setCollectionViewState((s) => ({
         ...s,
-        artistFilter: artistName,
-        seriesFilter: "ALL",
+        artistFilter: [artistName],
+        seriesFilter: [],
         mediaTypeFilter: "ALL",
         groupBy: "none",
       }));
@@ -628,6 +995,8 @@ export function App() {
       ]);
       setItems(col.items);
       setFacets(col.facets);
+      setArtistSortNames(col.artist_sort_names ?? {});
+      setArtistWebsites(col.artist_websites ?? {});
       setStats(st);
       setInbox(ib);
       setPreorders(po);
@@ -859,19 +1228,28 @@ export function App() {
     [handleRefreshWantlistAll],
   );
 
-  const handleSettingsSaved = useCallback((next: SyncStatus["settings"]) => {
-    setSyncStatus((cur) => (cur ? { ...cur, settings: next } : cur));
-    if (next.archive_title) {
-      setAuthStatus((cur) => (cur ? { ...cur, archive_title: next.archive_title } : cur));
-    }
-  }, []);
+  const handleSettingsSaved = useCallback(
+    (next: SyncStatus["settings"]) => {
+      const nonVinylChanged =
+        Boolean(syncStatus?.settings.show_non_vinyl) !== Boolean(next.show_non_vinyl);
+      setSyncStatus((cur) => (cur ? { ...cur, settings: next } : cur));
+      if (next.archive_title) {
+        setAuthStatus((cur) => (cur ? { ...cur, archive_title: next.archive_title } : cur));
+      }
+      if (nonVinylChanged) void loadAll();
+    },
+    [syncStatus?.settings.show_non_vinyl, loadAll],
+  );
 
   const collectionSummary = useMemo(() => {
+    if (sandboxState.enabled && sandboxState.mode === "replace") {
+      return `${effectiveItems.length} Sandbox Releases`;
+    }
     if (!stats && items.length === 0) return null;
     const count = stats?.total_records ?? items.length;
     const val = stats ? formatUsd(stats.fallback_value_usd) : null;
     return val ? `${count} Releases · ${val}` : `${count} Releases`;
-  }, [stats, items.length]);
+  }, [sandboxState.enabled, sandboxState.mode, effectiveItems.length, stats, items.length]);
 
   if (!authChecked) {
     return (
@@ -914,10 +1292,14 @@ export function App() {
     globalPreview.meta !== null && globalPreview.preview.playingKey !== null,
   );
   const canJumpToPlaying = Boolean(
-    globalPreview.meta !== null && !(isViewingPlayingAlbum && playingDiscFocused),
+    globalPreview.meta !== null &&
+      !(
+        isViewingPlayingAlbum &&
+        (playingDiscFocused || globalPreview.meta.hasDisc === false)
+      ),
   );
   const jumpLabel = isViewingPlayingAlbum
-    ? "Focus playing vinyl"
+    ? `Focus playing ${globalPreview.meta?.unit || "disc"}`
     : `Open ${globalPreview.meta?.releaseTitle || "playing album"}`;
   const handleJumpToPlaying = () => {
     if (!globalPreview.meta) return;
@@ -968,11 +1350,66 @@ export function App() {
         onChanged={loadAll}
         onFilterSeries={handleFilterSeries}
         onFilterArtist={handleFilterArtist}
+        artistWebsites={artistWebsites}
         globalPreview={globalPreview}
         focusPlayingDiscSeq={focusPlayingDiscSeq}
         onPlayingDiscFocusedChange={setPlayingDiscFocused}
+        sandboxDetail={selectedSandboxDetail}
+        onRemoveSandboxItem={handleRemoveSandboxItem}
       />
     ) : null;
+
+  const sandboxBanner = sandboxState.enabled ? (
+    <div
+      data-testid="sandbox-top-banner"
+      className="border-b border-[#d6a054]/40 bg-[#231a11] px-3 py-1.5 sm:px-9"
+    >
+      <div className="mx-auto flex max-w-[1160px] flex-nowrap items-center justify-between gap-1.5 font-mono text-[10px] uppercase tracking-[0.05em] sm:gap-2 sm:tracking-[0.07em]">
+        <div className="flex min-w-0 items-center gap-1.5 text-[#f2ece1] sm:gap-2">
+          <span className="shrink-0 rounded-[2px] bg-[#d6a054] px-1.5 py-0.5 text-[9px] font-semibold leading-none text-[#161310]">
+            Sandbox
+          </span>
+          <span className="hidden truncate text-[#e6c999] sm:inline">
+            {sandboxState.mode === "replace" ? "Sandbox only" : "Appended to shelf"}
+          </span>
+          <span className="truncate text-[#e6c999] sm:hidden">
+            {sandboxState.mode === "replace" ? "Only" : "Mix"}
+          </span>
+          <span className="shrink-0 text-[#a39686] tabular-nums">
+            · {sandboxReleases.length}
+            <span className="hidden sm:inline"> mock</span>
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSandboxDrawerOpen(true)}
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-[2px] border border-[#d6a054]/50 bg-[#d6a054]/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#d6a054] transition hover:bg-[#d6a054]/25 sm:px-2"
+          >
+            <Layers className="h-3 w-3 shrink-0" />
+            <span className="sm:hidden">Drawer</span>
+            <span className="hidden sm:inline">Sandbox Drawer</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleResetSandbox}
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-[2px] border border-[rgba(242,236,225,0.16)] px-1.5 py-0.5 text-[9.5px] text-[#cfc4b2] transition hover:border-[#d6a054]/50 hover:text-[#f2ece1] sm:px-2"
+          >
+            <RotateCcw className="h-2.5 w-2.5 shrink-0" />
+            Reset
+          </button>
+          <button
+            type="button"
+            onClick={() => handleToggleSandbox(false)}
+            className="inline-flex items-center gap-1 whitespace-nowrap rounded-[2px] border border-[rgba(242,236,225,0.16)] px-1.5 py-0.5 text-[9.5px] text-[#cfc4b2] transition hover:border-[#d98276]/60 hover:text-[#f0b4ab] sm:px-2"
+          >
+            <X className="h-2.5 w-2.5 shrink-0" />
+            Exit
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   return (
     <>
@@ -984,7 +1421,13 @@ export function App() {
       wantlistAlertCount={wantlistStatus?.unacknowledged_alerts ?? 0}
       syncStatus={syncStatus}
       collectionSummary={collectionSummary}
-      collectionGainPct={stats ? stats.traded_gain_pct : null}
+      collectionGainPct={
+        sandboxState.enabled && sandboxState.mode === "replace"
+          ? null
+          : stats
+            ? stats.traded_gain_pct
+            : null
+      }
       onQuickSync={handleQuickSync}
       scrollContainerRef={scrollContainerRef}
       overlay={releaseOverlay}
@@ -996,6 +1439,7 @@ export function App() {
       showLogout={Boolean(authStatus?.auth_enabled && authStatus?.auth_method === "session")}
       onLogout={handleLogout}
       readOnly={Boolean(authStatus?.read_only)}
+      topBanner={sandboxBanner}
     >
       {error && (
         <div className="mb-4 rounded-[2px] border border-[#d98276]/40 bg-[#d98276]/10 px-4 py-3 text-xs text-[#f2ece1]">
@@ -1007,8 +1451,9 @@ export function App() {
         <div key={activeTab} ref={pageBodyRef} className={pageAnimClass}>
           {activeTab === "collection" && (
             <CollectionPage
-              items={items}
-              facets={facets}
+              items={effectiveItems}
+              facets={effectiveFacets}
+              artistSortNames={artistSortNames}
               stats={stats}
               inboxCount={inbox.length}
               loading={loading}
@@ -1024,12 +1469,14 @@ export function App() {
               onPrepareTransition={handlePrepareTransition}
               onOpenInbox={handleOpenInbox}
               onRefresh={loadAll}
+              sandboxReplaceEmpty={sandboxReplaceMode && sandboxReleases.length === 0}
+              onOpenSandboxDrawer={handleOpenSandboxDrawer}
             />
           )}
 
           {activeTab === "stats" && (
             <StatsPage
-              items={items}
+              items={effectiveItems}
               stats={stats}
               loading={loading}
               onSelectRelease={handleSelectStatsRelease}
@@ -1038,6 +1485,9 @@ export function App() {
               activeSubTab={statsSubTab}
               onSelectSubTab={navigateStatsSubTab}
               overlayOpen={overlayState === "open"}
+              extraPalettes={sandboxPalettes}
+              sandboxReplaceMode={sandboxReplaceMode}
+              onOpenSandboxDrawer={handleOpenSandboxDrawer}
             />
           )}
 
@@ -1078,11 +1528,32 @@ export function App() {
               onTriggerSync={handleTriggerSync}
               onRefreshWantlistBaseline={handleRefreshWantlistBaseline}
               onSettingsSaved={handleSettingsSaved}
+              activeSubTab={settingsSubTab}
+              onSelectSubTab={navigateSettingsSubTab}
+              sandboxEnabled={sandboxState.enabled}
+              sandboxCount={sandboxReleases.length}
+              onToggleSandbox={handleToggleSandbox}
+              onOpenSandboxDrawer={() => setSandboxDrawerOpen(true)}
             />
           )}
         </div>
       </div>
     </Layout>
+    {sandboxState.enabled && sandboxDrawerOpen && (
+      <SandboxDrawer
+        open={sandboxDrawerOpen}
+        state={sandboxState}
+        activeItems={sandboxReleases}
+        realItems={items}
+        onClose={() => setSandboxDrawerOpen(false)}
+        onModeChange={handleSandboxModeChange}
+        onTogglePreset={handleToggleSandboxPreset}
+        onAddItems={handleAddSandboxItems}
+        onRemoveItem={handleRemoveSandboxItem}
+        onReset={handleResetSandbox}
+        onOpenItem={handleOpenSandboxItem}
+      />
+    )}
     <FloatingVinylPuck
       open={showFloatingVinylPuck}
       meta={globalPreview.meta}
@@ -1092,11 +1563,13 @@ export function App() {
       canJump={canJumpToPlaying}
       jumpLabel={jumpLabel}
       onJump={handleJumpToPlaying}
-      onDismiss={globalPreview.clear}
       isViewingPlayingAlbum={isViewingPlayingAlbum}
       corner={puckCorner}
       onCornerChange={setPuckCorner}
+      docked={puckDocked}
+      onDockedChange={handlePuckDockedChange}
     />
+    <NewVersionBanner indexUrl="/" />
     {restockToasts.length > 0 && (
       <div
         role="region"

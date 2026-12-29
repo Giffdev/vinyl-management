@@ -80,3 +80,30 @@ it("flips full-face picture art and falls back to the sleeve on image failure", 
   fireEvent.error(container.querySelector(`image[href="${back}"]`)!);
   expect(container.querySelector('image[href="sleeve.jpg"]')).toBeInTheDocument();
 });
+
+it("draws a CD as a printed label face over a clear hub and a rainbow play side", () => {
+  const disc = {
+    finish: "metallic" as const, label: "Compact Disc", base: "#b9bfc7",
+    secondary: "#eef1f4", labelColor: "#d9dde2", optical: true,
+  };
+  const onHitClick = vi.fn();
+  const props = { disc, uid: "cd", coverSrc: "sleeve.jpg", sideLabel: "Side A", onHitClick };
+  const { container, rerender } = render(<VinylDiscSvg {...props} />);
+  const surface = container.querySelector(".vinyl-disc-surface")!;
+  expect(surface).toHaveAttribute("data-optical-face", "label");
+  expect(container.querySelector("svg")).toHaveAttribute("data-finish", "optical");
+  expect(container.querySelector('image[href="sleeve.jpg"]')).toBeInTheDocument();
+  expect(container.querySelector(".optical-disc-rainbow")).toBeNull();
+  expect(surface).not.toHaveTextContent(/side/i);
+  fireEvent.click(container.querySelector(".disc-hit")!);
+  expect(onHitClick).toHaveBeenCalledTimes(1);
+
+  fireEvent.error(container.querySelector('image[href="sleeve.jpg"]')!);
+  expect(container.querySelector("image")).toBeNull();
+
+  rerender(<VinylDiscSvg {...props} isBackFace />);
+  expect(surface).toHaveAttribute("data-optical-face", "play");
+  expect(container.querySelector("image")).toBeNull();
+  expect(container.querySelector('[data-optical-data="true"]')).toBeInTheDocument();
+  expect(container.querySelector(".optical-disc-rainbow")).toBeInTheDocument();
+});

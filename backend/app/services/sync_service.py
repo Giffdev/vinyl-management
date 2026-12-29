@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo
 from app.db import VinylStore, parse_notes_fields, utc_now_iso
 from app.models import JobType
 from app.services.discogs_client import DiscogsClient, DiscogsError
-from app.services.valuation import compute_release_valuation
+from app.services.musicbrainz_artists import MusicBrainzArtistService
+from app.services.valuation import compute_release_valuation, extract_clean_artists
 from app.services.wantlist_monitor import normalize_discogs_wantlist_items
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,7 @@ class SyncService:
         timezone_name: str = "UTC",
         enable_scheduler: bool = True,
         on_collection_changed: Callable[[], None] | None = None,
+        musicbrainz_artists: MusicBrainzArtistService | None = None,
     ) -> None:
         self.store = store
         self.client = discogs_client
@@ -39,9 +41,11 @@ class SyncService:
         self.timezone_name = timezone_name
         self.enable_scheduler = enable_scheduler
         self.on_collection_changed = on_collection_changed
+        self.musicbrainz_artists = musicbrainz_artists
         self.wantlist_monitor: Any = None
         self._lock = asyncio.Lock()
         self._active_task: asyncio.Task[Any] | None = None
+        self._artist_lookup_task: asyncio.Task[None] | None = None
         self._scheduler_task: asyncio.Task[None] | None = None
         self._last_scheduled_date: str | None = None
         self.progress: dict[str, Any] = {
@@ -336,6 +340,34 @@ class SyncService:
             self.store.upsert_price_snapshots(snapshot_rows)
         return refreshed, errors
 
+    async def _look_up_artists(self) -> None:
+        """Fetch MusicBrainz sort names and websites; a lookup failure is only logged."""
+        if self.musicbrainz_artists is None:
+            return
+        names: list[str] = []
+        for rel in self.store.list_releases():
+            names.extend(extract_clean_artists(rel.get("artists") or []))
+        try:
+            changed = await self.musicbrainz_artists.refresh_sort_names(names)
+            changed += await self.musicbrainz_artists.refresh_websites(names)
+        except Exception:
+            logger.exception("MusicBrainz artist lookup failed")
+            return
+        if changed:
+            self._notify_collection_changed()
+
+    def _start_artist_lookup(self) -> None:
+        """Run the MusicBrainz lookup in the background, outside the sync lock.
+
+        The first backfill takes minutes at MusicBrainz's rate limit, and a Quick Sync
+        shouldn't wait for it. Only one lookup runs at a time.
+        """
+        if self.musicbrainz_artists is None:
+            return
+        if self._artist_lookup_task is not None and not self._artist_lookup_task.done():
+            return
+        self._artist_lookup_task = asyncio.create_task(self._look_up_artists())
+
     async def run_sync(
         self,
         job_type: JobType = "full",
@@ -404,6 +436,8 @@ class SyncService:
                     error_message=error_msg,
                 )
                 self._set_progress(running=False, message="Sync complete")
+                if job_type in ("light", "full"):
+                    self._start_artist_lookup()
                 return run
             except Exception as exc:
                 logger.exception("Sync job %s failed", job_type)
@@ -470,5 +504,11 @@ class SyncService:
             self._active_task.cancel()
             try:
                 await self._active_task
+            except asyncio.CancelledError:
+                pass
+        if self._artist_lookup_task is not None and not self._artist_lookup_task.done():
+            self._artist_lookup_task.cancel()
+            try:
+                await self._artist_lookup_task
             except asyncio.CancelledError:
                 pass

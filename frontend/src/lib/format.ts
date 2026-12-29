@@ -1,4 +1,5 @@
 import type { FormatInfo } from "../types";
+import { isVinylFormat, mediumOfFormat } from "./media";
 
 export function formatUsd(value: number | null | undefined, showSign = false): string {
   if (value === null || value === undefined || Number.isNaN(value)) {
@@ -52,6 +53,7 @@ export function extractFormatTags(formats: FormatInfo[]): string[] {
       const qty = parseInt(fmt.qty || "1", 10);
       if (Number.isFinite(qty) && qty >= 2) tags.add(`${qty}×LP`);
     }
+    const isVinyl = isVinylFormat(fmt);
     for (const d of descs) {
       if (
         [
@@ -70,39 +72,69 @@ export function extractFormatTags(formats: FormatInfo[]): string[] {
           '10"',
         ].includes(d)
       ) {
+        if (d === "Picture Disc" && !isVinyl) continue;
         tags.add(d);
       }
     }
     const low = text.toLowerCase();
-    if (
-      [
-        "color",
-        "colour",
-        "splatter",
-        "marble",
-        "clear",
-        "translucent",
-        "transparent",
-        "blue",
-        "red",
-        "green",
-        "pink",
-        "gold",
-        "silver",
-        "white",
-        "orange",
-        "purple",
-        "yellow",
-        "smoke",
-      ].some((w) => low.includes(w))
-    ) {
-      tags.add("Colored Vinyl");
+    if (isVinyl) {
+      if (
+        [
+          "color",
+          "colour",
+          "splatter",
+          "marble",
+          "clear",
+          "translucent",
+          "transparent",
+          "blue",
+          "red",
+          "green",
+          "pink",
+          "gold",
+          "silver",
+          "white",
+          "orange",
+          "purple",
+          "yellow",
+          "smoke",
+        ].some((w) => low.includes(w))
+      ) {
+        tags.add("Colored Vinyl");
+      }
+      if (low.includes("picture")) tags.add("Picture Disc");
     }
-    if (low.includes("picture")) tags.add("Picture Disc");
     if (low.includes("unofficial")) tags.add("Unofficial");
   }
   if (tags.size === 0) tags.add("Other");
   return Array.from(tags).sort();
+}
+
+// Discogs packaging entries that hold other media rather than being a medium themselves.
+const MEDIA_WRAPPER_NAMES = new Set(["box set", "all media"]);
+
+/** Physical media in a release ("Vinyl", "CD", "Cassette", …); a mixed box set lists each one. */
+export function extractMediaTypes(formats: FormatInfo[]): string[] {
+  const media = new Set<string>();
+  for (const fmt of formats || []) {
+    const name = (fmt.name || "").trim();
+    if (!name || MEDIA_WRAPPER_NAMES.has(name.toLowerCase())) continue;
+    media.add(mediumOfFormat(name)?.type ?? name);
+  }
+  if (media.size === 0) media.add("Other");
+  return Array.from(media);
+}
+
+/** Media types with release counts, vinyl first, then most common. */
+export function countMediaTypes(items: Array<{ formats: FormatInfo[] }>): Array<[string, number]> {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    for (const m of extractMediaTypes(item.formats)) counts.set(m, (counts.get(m) ?? 0) + 1);
+  }
+  return Array.from(counts.entries()).sort(
+    (a, b) =>
+      Number(b[0] === "Vinyl") - Number(a[0] === "Vinyl") || b[1] - a[1] || a[0].localeCompare(b[0]),
+  );
 }
 
 export function convertCurrencyToUsd(
@@ -161,6 +193,29 @@ export function extractCleanArtists(artists: string[] | null | undefined): strin
     out.push(cleaned);
   }
   return out;
+}
+
+export interface ArtistWebsite {
+  artist: string;
+  url: string;
+}
+
+/** The first credited artist (skipping "Various") with an http(s) official website. */
+export function pickArtistWebsite(
+  artists: string[],
+  websites: Record<string, string> | null | undefined,
+): ArtistWebsite | null {
+  if (!websites) return null;
+  const byName = new Map(
+    Object.entries(websites).map(([name, url]) => [name.toLowerCase(), url] as const),
+  );
+  for (const artist of artists) {
+    const key = artist.toLowerCase();
+    if (key === "various" || key === "various artists") continue;
+    const url = byName.get(key);
+    if (url && /^https?:\/\//i.test(url)) return { artist, url };
+  }
+  return null;
 }
 
 export interface EditionStampLike {

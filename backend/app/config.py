@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
+
+_DISCORD_THREAD_ID_RE = re.compile(r"^\d{1,22}$")
 
 
 def _read_env_file(path: Path) -> dict[str, str]:
@@ -50,6 +53,25 @@ def _parse_positive_int(raw: str | None, default: int) -> int:
     except ValueError:
         return default
     return value if value > 0 else default
+
+
+def _parse_optional_positive_int(raw: str | None) -> int | None:
+    if raw is None or not raw.strip():
+        return None
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+def _parse_optional_discord_thread_id(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    if not cleaned or not _DISCORD_THREAD_ID_RE.match(cleaned):
+        return None
+    return cleaned
 
 
 def _parse_positive_float(raw: str | None, default: float) -> float:
@@ -120,6 +142,8 @@ class Settings:
     enable_scheduler: bool
     discogs_api_base: str = "https://api.discogs.com"
     discogs_user_agent: str = "VinylManagement/1.0"
+    # Empty turns MusicBrainz artist lookups off; load_settings() defaults to MusicBrainz.
+    musicbrainz_api_base: str = ""
     timezone_name: str = "UTC"
     auth_env_file: Path | None = None
     auth_username: str = "admin"
@@ -142,6 +166,25 @@ class Settings:
     showcase_title: str = "Vinyl Archive"
     showcase_github_url: str | None = None
     showcase_public_url: str | None = None
+    telegram_env_file: Path | None = None
+    telegram_bot_token: str | None = None
+    telegram_chat_id: str | None = None
+    telegram_thread_id: int | None = None
+    telegram_api_base: str = "https://api.telegram.org"
+    telegram_timeout_seconds: float = 10.0
+    discord_env_file: Path | None = None
+    discord_webhook_url: str | None = None
+    discord_thread_id: str | None = None
+    discord_timeout_seconds: float = 10.0
+    app_public_url: str | None = None
+
+    @property
+    def telegram_bot_configured(self) -> bool:
+        return bool(self.telegram_bot_token)
+
+    @property
+    def discord_webhook_configured(self) -> bool:
+        return bool(self.discord_webhook_url)
 
     @property
     def llm_configured(self) -> bool:
@@ -196,6 +239,10 @@ def load_settings() -> Settings:
         or file_values.get("DISCOGS_API_BASE", "").strip()
         or "https://api.discogs.com"
     )
+    # Set MUSICBRAINZ_API_BASE to an empty value to turn MusicBrainz artist lookups off.
+    musicbrainz_api_base = os.environ.get(
+        "MUSICBRAINZ_API_BASE", "https://musicbrainz.org/ws/2"
+    ).strip()
 
     legacy_raw = os.environ.get("LEGACY_VINYL_DIR", "").strip()
     legacy_vinyl_dir = Path(legacy_raw) if legacy_raw else None
@@ -252,6 +299,52 @@ def load_settings() -> Settings:
     raw_showcase_public_url = _sanitize_http_url(os.environ.get("SHOWCASE_PUBLIC_URL"))
     showcase_public_url = raw_showcase_public_url.rstrip("/") if raw_showcase_public_url else None
 
+    telegram_env_raw = os.environ.get("TELEGRAM_ENV_FILE", "").strip()
+    telegram_env_file = Path(telegram_env_raw) if telegram_env_raw else None
+    telegram_file_values = (
+        _read_env_file(telegram_env_file) if telegram_env_file is not None else {}
+    )
+
+    telegram_bot_token = _clean_secret(_first_val("TELEGRAM_BOT_TOKEN", telegram_file_values))
+    telegram_chat_id = _first_val("TELEGRAM_CHAT_ID", telegram_file_values)
+    telegram_thread_id = _parse_optional_positive_int(
+        _first_val("TELEGRAM_THREAD_ID", telegram_file_values)
+    )
+    raw_telegram_api_base = _sanitize_http_url(
+        _first_val("TELEGRAM_API_BASE", telegram_file_values)
+    )
+    telegram_api_base = (
+        raw_telegram_api_base.rstrip("/")
+        if raw_telegram_api_base
+        else "https://api.telegram.org"
+    )
+    telegram_timeout_seconds = _parse_positive_float(
+        _first_val("TELEGRAM_TIMEOUT_SECONDS", telegram_file_values),
+        10.0,
+    )
+
+    discord_env_raw = os.environ.get("DISCORD_ENV_FILE", "").strip()
+    discord_env_file = Path(discord_env_raw) if discord_env_raw else None
+    discord_file_values = (
+        _read_env_file(discord_env_file) if discord_env_file is not None else {}
+    )
+    discord_webhook_url = _sanitize_http_url(
+        _clean_secret(_first_val("DISCORD_WEBHOOK_URL", discord_file_values))
+    )
+    discord_thread_id = _parse_optional_discord_thread_id(
+        _first_val("DISCORD_THREAD_ID", discord_file_values)
+    )
+    discord_timeout_seconds = _parse_positive_float(
+        _first_val("DISCORD_TIMEOUT_SECONDS", discord_file_values),
+        10.0,
+    )
+
+    raw_app_public_url = _sanitize_http_url(
+        _first_val("APP_PUBLIC_URL", telegram_file_values)
+        or _first_val("APP_PUBLIC_URL", discord_file_values)
+    )
+    app_public_url = raw_app_public_url.rstrip("/") if raw_app_public_url else None
+
     return Settings(
         data_dir=data_dir,
         db_path=db_path,
@@ -262,6 +355,7 @@ def load_settings() -> Settings:
         legacy_vinyl_dir=legacy_vinyl_dir,
         enable_scheduler=enable_scheduler,
         discogs_api_base=discogs_api_base,
+        musicbrainz_api_base=musicbrainz_api_base,
         timezone_name=timezone_name,
         auth_env_file=auth_env_file,
         auth_username=auth_username,
@@ -284,4 +378,15 @@ def load_settings() -> Settings:
         showcase_title=showcase_title,
         showcase_github_url=showcase_github_url,
         showcase_public_url=showcase_public_url,
+        telegram_env_file=telegram_env_file,
+        telegram_bot_token=telegram_bot_token,
+        telegram_chat_id=telegram_chat_id,
+        telegram_thread_id=telegram_thread_id,
+        telegram_api_base=telegram_api_base,
+        telegram_timeout_seconds=telegram_timeout_seconds,
+        discord_env_file=discord_env_file,
+        discord_webhook_url=discord_webhook_url,
+        discord_thread_id=discord_thread_id,
+        discord_timeout_seconds=discord_timeout_seconds,
+        app_public_url=app_public_url,
     )

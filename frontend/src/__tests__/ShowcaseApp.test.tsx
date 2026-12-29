@@ -52,6 +52,8 @@ const MOCK_DATA: ShowcaseCollectionData = {
       disc_count: 2,
       external_listen_url: "https://open.spotify.com/album/demo123",
       external_listen_label: "Spotify",
+      plex_url: "https://app.plex.tv/desktop/#!/server/abc/details?key=%2Flibrary%2Fmetadata%2F7",
+      plex_app_url: "plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F7&server=abc",
       purchase_date: "2026-02-10",
     },
     {
@@ -97,10 +99,13 @@ describe("ShowcaseApp", () => {
   afterEach(() => {
     window.location.hash = "";
     vi.restoreAllMocks();
+    window.sessionStorage.clear();
     window.localStorage.removeItem("vinyl-archive:showcase-sort:v1");
     window.localStorage.removeItem("vinyl-archive:showcase-artist-sort:v1");
     window.localStorage.removeItem("vinyl-archive:showcase-view-mode:v1");
     window.localStorage.removeItem("vinyl-archive:showcase-group-by:v1");
+    window.localStorage.removeItem("vinyl_puck_corner_v1");
+    window.localStorage.removeItem("vinyl_puck_docked_v1");
   });
 
   it("refreshes empty and provisional exports, then stops once details arrive", async () => {
@@ -172,6 +177,12 @@ describe("ShowcaseApp", () => {
       const listenLink = screen.getByRole("link", { name: /Listen on Spotify/i });
       expect(listenLink).toHaveAttribute("href", "https://open.spotify.com/album/demo123");
       expect(listenLink).toHaveAttribute("rel", "noopener noreferrer");
+      const plexLink = screen.getByRole("link", { name: /Play on Plex/i });
+      expect(plexLink).toHaveAttribute(
+        "href",
+        "https://app.plex.tv/desktop/#!/server/abc/details?key=%2Flibrary%2Fmetadata%2F7",
+      );
+      expect(plexLink).toHaveAttribute("target", "_blank");
 
       // Desktop (>= 640px) keeps top chrome visible when disc is focused
       const playSpy = vi.fn(() => Promise.resolve());
@@ -805,7 +816,7 @@ describe("ShowcaseApp", () => {
     await user.type(search, "Weight of the World");
     await user.click(screen.getByRole("button", { name: "Random spin" }));
     expect(await screen.findByRole("heading", { name: "Nier Automata" })).toBeInTheDocument();
-    expect(window.location.hash).toBe("#/release/302");
+    expect(window.location.hash).toBe("#/release/302?q=Weight+of+the+World");
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     // Copy Share link builds /release/302/ and transitions label to Copied
@@ -828,6 +839,32 @@ describe("ShowcaseApp", () => {
     await user.click(within(detailTopBar).getByRole("button", { name: "Random spin" }));
     expect(await screen.findByRole("heading", { name: "Nier Automata" })).toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("links to the artist's official website only when the export lists one", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ...MOCK_DATA,
+        artist_websites: { "Keiichi Okabe": "https://monaca.jp/" },
+      }),
+    } as Response);
+    const user = userEvent.setup();
+    render(<ShowcaseApp />);
+    await user.click(await screen.findByRole("button", { name: "Nier Automata" }));
+    expect(await screen.findByRole("heading", { name: "Nier Automata" })).toBeInTheDocument();
+
+    const link = screen.getByRole("link", { name: "Keiichi Okabe official website" });
+    expect(link).toHaveAttribute("href", "https://monaca.jp/");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+
+    await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Nier Automata" })).not.toBeInTheDocument(),
+    );
+    await user.click(await screen.findByRole("button", { name: "Clair Obscur OST" }));
+    expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /official website/i })).not.toBeInTheDocument();
   });
 
   it("portals album backdrop into root detail-backdrop-slot, lifts immersive header, and syncs theme-color", async () => {
@@ -951,7 +988,7 @@ describe("ShowcaseApp", () => {
       expect(initialPuck).toHaveAttribute("data-playing-release", "301");
       expect(initialPuck).toHaveAttribute("data-playing-disc", "0");
 
-      // Close back to main screen -> audio keeps playing, same puck remains mounted without dismiss ×
+      // Close back to main screen -> audio keeps playing, same puck remains mounted with tuck badge (no dismiss ×)
       await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
       await waitFor(() =>
         expect(screen.queryByRole("heading", { name: "Clair Obscur OST" })).not.toBeInTheDocument(),
@@ -962,6 +999,7 @@ describe("ShowcaseApp", () => {
       expect(puck).toHaveAttribute("data-playing-disc", "0");
       expect(puck).toHaveAttribute("data-puck-state", "playing");
       expect(within(puck).queryByTestId("floating-puck-dismiss-btn")).not.toBeInTheDocument();
+      expect(within(puck).getByTestId("floating-puck-tuck-btn")).toBeInTheDocument();
 
       // Open Album B -> Album B has NO NowPlayingBar, disc stays idle, and puck stays visible
       await user.click(screen.getByRole("button", { name: "Nier Automata" }));
@@ -976,7 +1014,7 @@ describe("ShowcaseApp", () => {
       const puckOnOtherAlbum = screen.getByTestId("floating-vinyl-puck");
       expect(puckOnOtherAlbum).toHaveAttribute("data-puck-state", "playing");
 
-      // Expand puck -> play button pauses audio, resume button resumes audio, collapse & pause shows corner dismiss ×
+      // Expand puck -> play button pauses audio, resume button resumes audio
       await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-toggle-btn"));
       expect(puckOnOtherAlbum).toHaveAttribute("data-expanded", "true");
       expect(within(puckOnOtherAlbum).getByTestId("floating-puck-jump-btn")).toHaveAttribute(
@@ -995,18 +1033,113 @@ describe("ShowcaseApp", () => {
       await waitFor(() => expect(audio.paused).toBe(false));
       expect(puckOnOtherAlbum).toHaveAttribute("data-puck-state", "playing");
 
-      // Pause again and click Stop inside expanded tray -> stops audio and slides puck out cleanly
+      // Pause again and click Tuck inside expanded tray -> docks cleanly without stopping audio or pulsing dot
       await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-play-btn"));
       await waitFor(() => expect(audio.paused).toBe(true));
-      await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-stop-btn"));
-      const exitingPuck = screen.getByTestId("floating-vinyl-puck");
-      expect(exitingPuck).toHaveAttribute("data-state", "exiting");
-      expect(exitingPuck).toHaveClass("floating-puck-slide-out");
-      await waitFor(() =>
-        expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
-      );
+      await user.click(within(puckOnOtherAlbum).getByTestId("floating-puck-tray-tuck-btn"));
+      expect(puckOnOtherAlbum).toHaveAttribute("data-docked", "true");
+      expect(puckOnOtherAlbum).toHaveAttribute("data-expanded", "false");
+      expect(screen.getByTestId("floating-puck-edge-tab")).toHaveAttribute("data-visible", "true");
+      expect(screen.queryByTestId("floating-puck-edge-playing-dot")).not.toBeInTheDocument();
+      expect(screen.getByTestId("back-to-top-btn")).toHaveAttribute("data-lifted", "true");
+
+      // Restore from edge pull-tab -> keeps exact paused state
+      await user.click(screen.getByTestId("floating-puck-edge-tab"));
+      expect(puckOnOtherAlbum).toHaveAttribute("data-docked", "false");
+      expect(puckOnOtherAlbum).toHaveAttribute("data-puck-state", "paused");
+      expect(audio.paused).toBe(true);
     } finally {
       vi.unstubAllGlobals();
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+    }
+  });
+
+  it("filters the shelf by media when the collection mixes vinyl and CDs", async () => {
+    const items = [
+      MOCK_DATA.items[0],
+      {
+        ...MOCK_DATA.items[1],
+        title: "Nier Automata CD",
+        formats: [{ name: "CD", qty: "2", text: null, descriptions: ["Album"] }],
+      },
+    ];
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...MOCK_DATA, items }),
+    } as Response);
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    await screen.findByText("Friends Vinyl Shelf");
+    const ids = () =>
+      Array.from(container.querySelectorAll("[data-release-card]"), (el) =>
+        el.getAttribute("data-release-card"),
+      );
+
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    const media = screen.getByRole("button", { name: "Filter by media" });
+    await user.click(media);
+    const options = within(screen.getByRole("group", { name: "Media options" }));
+    expect(
+      options
+        .getAllByRole("checkbox")
+        .slice(1)
+        .map((c) => c.getAttribute("aria-label")),
+    ).toEqual(["Vinyl (1)", "CD (1)"]);
+    await user.click(options.getByRole("checkbox", { name: "CD (1)" }));
+    expect(ids()).toEqual(["302"]);
+    expect(window.location.hash).toBe("#/?media=CD");
+    expect(container.querySelector('.shelf-row[data-shelf-scale="cd-only"]')).not.toBeNull();
+    await user.click(options.getByRole("checkbox", { name: "Vinyl (1)" }));
+    expect(ids()).toEqual(["302", "301"]);
+    expect(window.location.hash).toBe("#/?media=CD&media=Vinyl");
+    expect(container.querySelector('[data-shelf-scale="cd-only"]')).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(ids()).toEqual(["302", "301"]);
+    expect(window.location.hash).toBe("#/");
+    expect(container.querySelector('[data-shelf-scale="cd-only"]')).toBeNull();
+
+    act(() => {
+      window.location.hash = "#/?media=CD";
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    await waitFor(() => expect(ids()).toEqual(["302"]));
+    expect(media).toHaveTextContent("CD");
+    expect(container.querySelector('.shelf-row[data-shelf-scale="cd-only"]')).not.toBeNull();
+  });
+
+  it("shows a CD as an optical disc that flips between its label and play sides", async () => {
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    const cd = {
+      ...MOCK_DATA.items[1],
+      title: "Nier Automata CD",
+      formats: [{ name: "CD", qty: "1", text: null, descriptions: ["Album"] }],
+      tracklist: [
+        { position: "1", title: "Significance", duration: "3:12", type: "track" },
+        { position: "2", title: "Weight of the World", duration: "5:40", type: "track" },
+      ],
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...MOCK_DATA, items: [cd] }),
+    } as Response);
+    const user = userEvent.setup();
+    try {
+      const { container } = render(<ShowcaseApp />);
+      await user.click(await screen.findByRole("button", { name: "Nier Automata CD" }));
+      expect(await screen.findByRole("heading", { name: "Nier Automata CD" })).toBeInTheDocument();
+      expect(container.querySelector('[data-optical-face="label"]')).not.toBeNull();
+      expect(container.querySelector('svg[data-finish="metallic"]')).toBeNull();
+
+      await user.click(container.querySelector<HTMLButtonElement>('[data-swatch-idx="0"]')!);
+      const panel = await screen.findByTestId("disc-focus-panel");
+      expect(panel).not.toHaveTextContent(/Side [AB]/);
+      await user.click(within(panel).getByRole("button", { name: "Flip to Play Side" }));
+      expect(within(panel).getByRole("button", { name: "Flip to Label Side" })).toBeInTheDocument();
+      await waitFor(() =>
+        expect(container.querySelector('[data-optical-face="play"]')).not.toBeNull(),
+      );
+    } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
     }
   });
@@ -1045,7 +1178,14 @@ describe("ShowcaseApp", () => {
       within(sortSelect)
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["Recently Purchased", "Title", "Artist", "Release Year", "Disc Count"]);
+    ).toEqual([
+      "Recently Purchased",
+      "Title",
+      "Artist",
+      "Artist Last Name",
+      "Release Year",
+      "Disc Count",
+    ]);
 
     await user.selectOptions(sortSelect, "title");
     expect(getOrderedReleaseIds()).toEqual(["301", "302"]);
@@ -1055,11 +1195,61 @@ describe("ShowcaseApp", () => {
     expect(getOrderedReleaseIds()).toEqual(["302", "301"]);
 
     await user.click(filtersBtn);
-    await user.selectOptions(screen.getByLabelText("Filter by genre"), "Stage & Screen");
+    await user.click(screen.getByRole("button", { name: "Filter by genre" }));
+    await user.click(screen.getByRole("checkbox", { name: "Stage & Screen" }));
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(sortSelect.value).toBe("title");
     expect(getOrderedReleaseIds()).toEqual(["302", "301"]);
     expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+  });
+
+  it("lets friends pick several artists and styles at once", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+    const shownIds = () =>
+      Array.from(container.querySelectorAll<HTMLElement>("[data-release-card]"))
+        .map((el) => el.getAttribute("data-release-card"))
+        .sort();
+
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    const artistFilter = screen.getByRole("button", { name: "Filter by artist" });
+    await user.click(artistFilter);
+    await user.click(screen.getByRole("checkbox", { name: "Keiichi Okabe (1)" }));
+    expect(shownIds()).toEqual(["302"]);
+    await user.click(screen.getByRole("checkbox", { name: "Lorien Testard (1)" }));
+    expect(shownIds()).toEqual(["301", "302"]);
+    expect(artistFilter).toHaveTextContent("Keiichi Okabe +1");
+    expect(screen.getByRole("button", { name: "Filters (1 active)" })).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/?artist=Keiichi+Okabe&artist=Lorien+Testard");
+
+    await user.click(screen.getByRole("button", { name: "Filter by style" }));
+    const soundtrack = screen.getByRole("checkbox", { name: "Soundtrack (1)" });
+    await user.click(soundtrack);
+    expect(soundtrack).toBeChecked();
+    expect(shownIds()).toEqual(["302"]);
+    await user.click(screen.getByRole("checkbox", { name: "Video Game Music (1)" }));
+    expect(shownIds()).toEqual(["301", "302"]);
+    expect(screen.getByRole("button", { name: "Filters (2 active)" })).toBeInTheDocument();
+
+    await user.click(soundtrack);
+    expect(soundtrack).not.toBeChecked();
+    expect(shownIds()).toEqual(["301"]);
+
+    // A shared link repeats the key for each value; older single-value links still work
+    act(() => {
+      window.location.hash = "#/?genre=Stage+%26+Screen&artist=Keiichi+Okabe&artist=Lorien+Testard";
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    await waitFor(() => expect(shownIds()).toEqual(["301", "302"]));
+    expect(artistFilter).toHaveTextContent("Keiichi Okabe +1");
+    expect(screen.getByRole("button", { name: "Filter by genre" })).toHaveTextContent(
+      "Stage & Screen",
+    );
   });
 
   it("restores artist order and direction on a return visit", async () => {
@@ -1099,6 +1289,8 @@ describe("ShowcaseApp", () => {
     const headings = () =>
       Array.from(container.querySelectorAll(".shelf-group-header h2"), (h) => h.textContent);
     await waitFor(() => expect(headings()).toEqual(["The Beatles", "Muse"]));
+    expect(screen.getByLabelText("Sort artists by")).toHaveValue("last_name");
+    await user.selectOptions(screen.getByLabelText("Sort artists by"), "artist");
     await user.click(screen.getByRole("button", { name: /Sort artists by Name: A–Z/ }));
     expect(headings()).toEqual(["Muse", "The Beatles"]);
     await user.selectOptions(screen.getByLabelText("Sort artists by"), "count");
@@ -1116,6 +1308,42 @@ describe("ShowcaseApp", () => {
     expect(screen.getByLabelText("Sort artists by")).toHaveValue("count");
     expect(screen.getByRole("button", { name: /Record count: Fewest first/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Sort records by Title: Z–A/ })).toBeInTheDocument();
+  });
+
+  it("sorts artist shelves and records by last name, filing person-named bands under the surname", async () => {
+    const artists = ["Dax Mercer Band", "Bo Drake", "The Dellwoods", "Bea Ellery"];
+    const items = artists.flatMap((artist, i) =>
+      [1, 2].map((n) => ({
+        ...MOCK_DATA.items[0],
+        release_id: i * 10 + n,
+        title: `${artist} ${n}`,
+        artists: [artist],
+      })),
+    );
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...MOCK_DATA, items, total_records: items.length }),
+    } as Response);
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    await screen.findByText("Friends Vinyl Shelf");
+
+    await user.selectOptions(screen.getByLabelText("Sort by"), "artist_last_name");
+    expect(
+      Array.from(container.querySelectorAll("[data-release-card]"), (el) =>
+        el.getAttribute("data-release-card"),
+      ),
+    ).toEqual(["21", "22", "11", "12", "31", "32", "1", "2"]);
+
+    await user.click(screen.getByRole("button", { name: "By Artist" }));
+    const headings = () =>
+      Array.from(container.querySelectorAll(".shelf-group-header h2"), (h) => h.textContent);
+    await waitFor(() =>
+      expect(headings()).toEqual(["The Dellwoods", "Bo Drake", "Bea Ellery", "Dax Mercer Band"]),
+    );
+    expect(screen.getByLabelText("Sort artists by")).toHaveValue("last_name");
+    await user.selectOptions(screen.getByLabelText("Sort artists by"), "artist");
+    expect(headings()).toEqual(["Bea Ellery", "Bo Drake", "Dax Mercer Band", "The Dellwoods"]);
   });
 
   it("gives every franchise its own shelf, while artist grouping still folds 1-record artists", async () => {
@@ -1138,13 +1366,104 @@ describe("ShowcaseApp", () => {
     await user.click(screen.getByRole("button", { name: "By Franchise" }));
     expect(headings()).toEqual(["Expedition 33", "NieR"]);
     expect(screen.getByText("Standalone / Untagged (1)")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Include 1-Record Groups/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Include 1-Record/ })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "By Artist" }));
     expect(headings()).toEqual(["Lorien Testard"]);
-    expect(screen.getByText("Single / Various Artists (2)")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Include 1-Record Groups" }));
-    expect(headings()).toEqual(["Keiichi Okabe", "Lorien Testard", "Solo Act"]);
+    expect(screen.getByText("1-Record & Various Artists (2)")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Include 1-Record (2)" }));
+    expect(headings()).toEqual(["Solo Act", "Keiichi Okabe", "Lorien Testard"]);
+    expect(screen.queryByText(/1-Record & Various Artists/)).not.toBeInTheDocument();
+    expect(window.location.hash).toBe("#/?group=artist&singles=show");
+
+    await user.click(screen.getByRole("button", { name: "2+ Records Only" }));
+    expect(headings()).toEqual(["Lorien Testard"]);
+    await user.click(screen.getByRole("button", { name: "Give each artist a shelf" }));
+    expect(headings()).toEqual(["Solo Act", "Keiichi Okabe", "Lorien Testard"]);
+    expect(screen.queryByRole("button", { name: "Give each artist a shelf" })).not.toBeInTheDocument();
+  });
+
+  it("opens a shared link with its sort and layout without replacing the visitor's saved sort", async () => {
+    const savedSort = '{"sortBy":"title","sortDir":"asc"}';
+    window.localStorage.setItem("vinyl-archive:showcase-sort:v1", savedSort);
+    window.location.hash = "#/?sort=year&dir=asc&view=list";
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+    const { container } = render(<ShowcaseApp />);
+    await screen.findByText("Friends Vinyl Shelf");
+    expect(screen.getByLabelText("Sort by")).toHaveValue("year");
+    expect(
+      Array.from(container.querySelectorAll("tr[data-release-card]"), (el) =>
+        el.getAttribute("data-release-card"),
+      ),
+    ).toEqual(["302", "301"]);
+    expect(window.location.hash).toBe("#/?sort=year&dir=asc&view=list");
+    expect(window.localStorage.getItem("vinyl-archive:showcase-sort:v1")).toBe(savedSort);
+  });
+
+  it("keeps grouping, search and filters in the link and follows a pasted link", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    await screen.findByText("Friends Vinyl Shelf");
+    const headings = () =>
+      Array.from(container.querySelectorAll(".shelf-group-header h2"), (h) => h.textContent);
+
+    await user.click(screen.getByRole("button", { name: "By Franchise" }));
+    await user.type(screen.getByPlaceholderText(/Search title/i), "nier");
+    expect(window.location.hash).toBe("#/?group=franchise&q=nier");
+    expect(headings()).toEqual(["NieR"]);
+
+    act(() => {
+      window.location.hash = "#/?view=list&artist=Lorien+Testard";
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    await waitFor(() =>
+      expect(
+        Array.from(container.querySelectorAll("tr[data-release-card]"), (el) =>
+          el.getAttribute("data-release-card"),
+        ),
+      ).toEqual(["301"]),
+    );
+    expect(headings()).toEqual([]);
+    expect(screen.getByPlaceholderText(/Search title/i)).toHaveValue("");
+    expect(window.location.hash).toBe("#/?view=list&artist=Lorien+Testard");
+  });
+
+  it("shows a cassette as its sleeve and tracklist, with no disc to pull out", async () => {
+    const tape = {
+      ...MOCK_DATA.items[0],
+      formats: [{ name: "Cassette", qty: "2", text: "", descriptions: ["Album"] }],
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...MOCK_DATA, items: [tape, MOCK_DATA.items[1]] }),
+    } as Response);
+    window.location.hash = "#/release/301";
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Clair Obscur OST" }),
+    ).toBeInTheDocument();
+
+    expect(container.querySelector("[data-disc-idx]")).toBeNull();
+    expect(container.querySelector("[data-swatch-idx]")).toBeNull();
+    expect(screen.queryByTestId("stage-swatch-controls")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Click or drag/i)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Preview Lumiere" }).length).toBeGreaterThan(0);
+
+    const switcher = screen.getByRole("group", { name: "Filter tracklist by disc" });
+    await user.click(within(switcher).getByRole("button", { name: "Cassette 2" }));
+    expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("mobile-disc-tracklist-sheet")).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: "Preview Lumiere" })).toHaveLength(0);
+    expect(screen.getByText("Canvas")).toBeInTheDocument();
+    expect(screen.queryByText(/^Cassette 2 ·/)).not.toBeInTheDocument();
   });
 
   it("restores view and grouping after a remount without calling /api/", async () => {
@@ -1157,6 +1476,8 @@ describe("ShowcaseApp", () => {
     await user.click(await screen.findByRole("button", { name: "Table view" }));
     await user.click(screen.getByRole("button", { name: "By Franchise" }));
     unmount();
+    window.location.hash = "";
+    window.sessionStorage.clear();
 
     render(<ShowcaseApp />);
     await screen.findByText("Friends Vinyl Shelf");
@@ -1290,7 +1611,9 @@ describe("ShowcaseApp", () => {
         for (const finish of animFinishers.splice(0)) finish();
       });
       expect(document.querySelector('[data-disc-idx="0"]')).toHaveClass("is-front", "is-focused");
-      expect(within(puck).queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument();
+      await waitFor(() =>
+        expect(within(puck).queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument(),
+      );
 
       // Put Disc Back reveals Jump button without re-triggering auto-focus; zero NowPlayingBar
       await user.click(within(focusPanel).getByRole("button", { name: "Put Disc Back" }));
@@ -1298,9 +1621,11 @@ describe("ShowcaseApp", () => {
         expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument(),
       );
       expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
-      expect(within(puck).getByTestId("floating-puck-jump-btn")).toHaveAttribute(
-        "aria-label",
-        "Focus playing vinyl",
+      await waitFor(() =>
+        expect(within(puck).getByTestId("floating-puck-jump-btn")).toHaveAttribute(
+          "aria-label",
+          "Focus playing LP",
+        ),
       );
 
       await act(async () => {
@@ -1311,13 +1636,21 @@ describe("ShowcaseApp", () => {
       // Clicking Jump inside expanded pill re-focuses LP 1 and hides Jump
       await user.click(within(puck).getByTestId("floating-puck-jump-btn"));
       expect(await screen.findByTestId("disc-focus-panel")).toHaveTextContent("LP 1 of 2");
-      expect(within(puck).queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument();
-
-      // Stop inside expanded pill dismisses cleanly
-      await user.click(within(puck).getByTestId("floating-puck-stop-btn"));
       await waitFor(() =>
-        expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
+        expect(within(puck).queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument(),
       );
+
+      // Tuck inside expanded pill docks while keeping audio spinning with edge pull-tab dot
+      await user.click(within(puck).getByTestId("floating-puck-tray-tuck-btn"));
+      expect(puck).toHaveAttribute("data-docked", "true");
+      expect(puck).toHaveAttribute("data-puck-state", "playing");
+      expect(screen.getByTestId("floating-puck-edge-tab")).toHaveAttribute("data-visible", "true");
+      expect(screen.getByTestId("floating-puck-edge-playing-dot")).toBeInTheDocument();
+
+      // Restore keeps audio playing
+      await user.click(screen.getByTestId("floating-puck-edge-tab"));
+      expect(puck).toHaveAttribute("data-docked", "false");
+      expect(puck).toHaveAttribute("data-puck-state", "playing");
 
       const realErrors = consoleErrorSpy.mock.calls.filter(
         (args) => !String(args[0] ?? "").includes("HTMLCanvasElement.prototype.getContext"),
@@ -1867,14 +2200,14 @@ describe("ShowcaseApp", () => {
     const tableRow301 = container.querySelector('tr[data-release-card="301"] img');
     expect(tableRow301).toHaveAttribute("src", "./covers/thumbs/301_w160.jpg?v=1");
 
-    // Switch to Collector DNA tab -> hash becomes #/dna, zero extra fetches
+    // Switch to Collector DNA tab -> hash becomes #/dna and keeps the shelf view, zero extra fetches
     const primaryNav = screen.getByRole("navigation", { name: "Primary" });
     const dnaTab = within(primaryNav).getByRole("button", { name: "Collector DNA" });
     const shelfTab = within(primaryNav).getByRole("button", { name: "Shelf" });
     expect(shelfTab).toHaveAttribute("aria-current", "page");
 
     await user.click(dnaTab);
-    expect(window.location.hash).toBe("#/dna");
+    expect(window.location.hash).toBe("#/dna?view=list");
     expect(dnaTab).toHaveAttribute("aria-current", "page");
     expect(await screen.findByRole("heading", { name: "RGB Color Wheel" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Pressing Crate" })).toBeInTheDocument();
@@ -1895,25 +2228,25 @@ describe("ShowcaseApp", () => {
     expect(wheelImages.some((src) => src?.includes("./covers/thumbs/301_w160.jpg?v=1"))).toBe(true);
 
     // Open release from Collector DNA -> Back returns to #/dna
-    await user.click(screen.getByRole("button", { name: /Open Record/i }));
+    await user.click(screen.getByRole("button", { name: /^Open$/i }));
     expect(
       await screen.findByRole("heading", { level: 1, name: "Clair Obscur OST" }),
     ).toBeInTheDocument();
-    expect(window.location.hash).toBe("#/release/301");
+    expect(window.location.hash).toBe("#/release/301?view=list");
     await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
     await waitFor(() =>
       expect(screen.queryByTestId("layout-overlay-scroll")).not.toBeInTheDocument(),
     );
-    expect(window.location.hash).toBe("#/dna");
+    expect(window.location.hash).toBe("#/dna?view=list");
     expect(dnaTab).toHaveAttribute("aria-current", "page");
 
     // Clicking Franchise link inside release detail opened from #/dna switches back to Shelf (#/)
-    await user.click(screen.getByRole("button", { name: /Open Record/i }));
+    await user.click(screen.getByRole("button", { name: /^Open$/i }));
     expect(
       await screen.findByRole("heading", { level: 1, name: "Clair Obscur OST" }),
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Expedition 33/i }));
-    await waitFor(() => expect(window.location.hash).toBe("#/"));
+    await waitFor(() => expect(window.location.hash).toBe("#/?view=list&franchise=Expedition+33"));
     expect(shelfTab).toHaveAttribute("aria-current", "page");
 
     // Hash deep-link alias #/stats/dna activates Collector DNA tab
@@ -1925,5 +2258,448 @@ describe("ShowcaseApp", () => {
     expect(dnaTab).toHaveAttribute("aria-current", "page");
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
+  });
+
+  it("partitions a 2xCD showcase release with inline pills, clean focused header, and synced playback", async () => {
+    const playSpy = vi.fn(() => Promise.resolve());
+    class MockAudio {
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      addEventListener(evt: string, cb: () => void) {
+        (this.listeners[evt] ??= []).push(cb);
+      }
+      removeEventListener(evt: string, cb: () => void) {
+        const list = this.listeners[evt];
+        if (!list) return;
+        this.listeners[evt] = list.filter((fn) => fn !== cb);
+      }
+      play() {
+        this.paused = false;
+        for (const cb of this.listeners.playing ?? []) cb();
+        return playSpy();
+      }
+      pause() {
+        this.paused = true;
+        for (const cb of this.listeners.pause ?? []) cb();
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+    vi.stubGlobal("Audio", MockAudio);
+
+    const cdData: ShowcaseCollectionData = {
+      ...MOCK_DATA,
+      total_records: 1,
+      total_discs: 2,
+      items: [
+        {
+          release_id: 401,
+          title: "Prism Sessions (Deluxe)",
+          artists: ["Sora Ensemble"],
+          year: 2026,
+          genres: ["Electronic"],
+          styles: ["Ambient"],
+          labels: [{ name: "Northstar", catno: "NSCD-02" }],
+          formats: [{ name: "CD", qty: "2", text: "Double Jewel Case", descriptions: ["Album"] }],
+          cover_image: "https://example.invalid/401.jpg",
+          thumb: "https://example.invalid/401.jpg",
+          cover_palette: {
+            primary: "#2a4559",
+            secondary: "#121b24",
+            accent: "#84c7e8",
+            is_monochrome: false,
+          },
+          series: null,
+          pressing_override: null,
+          track_titles: ["Dawn", "Glass", "Midnight", "Horizon"],
+          tracklist: [
+            { position: "1-1", title: "Dawn", duration: "3:10", type: "track" },
+            { position: "1-2", title: "Glass", duration: "4:05", type: "track" },
+            {
+              position: "2-1",
+              title: "Midnight",
+              duration: "3:42",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/midnight.m4a",
+            },
+            { position: "2-2", title: "Horizon", duration: "4:28", type: "track" },
+          ],
+          videos: [],
+          disc_count: 2,
+        },
+      ],
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => cdData,
+    } as Response);
+
+    const user = userEvent.setup();
+    try {
+      const { container } = render(<ShowcaseApp />);
+      expect(await screen.findByText("Prism Sessions (Deluxe)")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Prism Sessions (Deluxe)" }));
+      expect(await screen.findByRole("heading", { name: "Prism Sessions (Deluxe)" })).toBeInTheDocument();
+
+      const inlineSwitcher = screen.getByRole("group", { name: "Filter tracklist by disc" });
+      expect(within(inlineSwitcher).getByRole("button", { name: "CD 1" })).toBeInTheDocument();
+      expect(within(inlineSwitcher).getByRole("button", { name: "CD 2" })).toBeInTheDocument();
+      expect(within(inlineSwitcher).getByRole("button", { name: "All" })).toBeInTheDocument();
+
+      // Click CD 2 -> filters strictly to CD 2 tracks with clean header (no "Side CD 2")
+      await user.click(within(inlineSwitcher).getByRole("button", { name: "CD 2" }));
+      const focusPanel = await screen.findByTestId("disc-focus-panel");
+      expect(focusPanel).toHaveTextContent("CD 2 of 2");
+      expect(focusPanel).not.toHaveTextContent("Side CD 2");
+      expect(within(focusPanel).getByText("Midnight")).toBeInTheDocument();
+      expect(within(focusPanel).getByText("Horizon")).toBeInTheDocument();
+      expect(within(focusPanel).queryByText("Dawn")).not.toBeInTheDocument();
+      expect(within(focusPanel).queryByText("Glass")).not.toBeInTheDocument();
+
+      // Play track 2-1 -> targets discIdx 1 on the puck & stage
+      await user.click(within(focusPanel).getByRole("button", { name: "Preview Midnight" }));
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('[data-disc-idx="1"]')).toHaveAttribute(
+        "data-disc-layer",
+        "foreground",
+      );
+      expect(screen.getByTestId("floating-vinyl-puck")).toHaveAttribute("data-playing-disc", "1");
+      expect(screen.getByTestId("floating-puck-meta-label")).toHaveTextContent("CD 2");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("uses Releases · Discs counts for mixed media and shows vinyl-only DNA empty state", async () => {
+    const cdOnlyData: ShowcaseCollectionData = {
+      title: "Demo Optical Shelf",
+      generated_at: "2026-12-28T09:00:00Z",
+      total_records: 1,
+      total_discs: 2,
+      items: [
+        {
+          release_id: 901,
+          title: "Harbor Echoes",
+          artists: ["Alder Quartet"],
+          year: 2024,
+          genres: ["Jazz"],
+          styles: ["Modal"],
+          labels: [{ name: "Silver Pit", catno: "SP-001" }],
+          formats: [{ name: "CD", qty: "2", text: "Jewel Case", descriptions: ["Album"] }],
+          cover_image: null,
+          thumb: null,
+          cover_palette: null,
+          series: null,
+          pressing_override: null,
+          track_titles: ["Opening", "Signal"],
+          tracklist: [
+            {
+              position: "1-1",
+              title: "Opening",
+              duration: "3:12",
+              type: "track",
+              preview_url: "https://audio.example/opening.m4a",
+            },
+            { position: "2-1", title: "Signal", duration: "4:02", type: "track" },
+          ],
+          videos: [],
+          disc_count: 2,
+        },
+      ],
+      facets: {
+        genres: ["Jazz"],
+        styles: ["Modal"],
+        formats: [],
+        artists: ["Alder Quartet"],
+        series: [],
+      },
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => cdOnlyData,
+    } as Response);
+
+    const user = userEvent.setup();
+    render(<ShowcaseApp />);
+    expect(await screen.findByText("1 Release · 2 Discs")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Collector DNA" }));
+    expect(await screen.findByText("0 Records · 0 LPs")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Collector DNA profiles vinyl pressings only/i),
+    ).toBeInTheDocument();
+  });
+
+  it("hides floating puck jump button when viewing a playing non-disc release", async () => {
+    const playSpy = vi.fn().mockResolvedValue(undefined);
+    const pauseSpy = vi.fn();
+    vi.stubGlobal(
+      "Audio",
+      class MockAudio {
+        src = "";
+        preload = "none";
+        currentTime = 0;
+        duration = 30;
+        paused = true;
+        addEventListener = vi.fn();
+        removeEventListener = vi.fn();
+        play = playSpy;
+        pause = pauseSpy;
+      },
+    );
+    const tapeData: ShowcaseCollectionData = {
+      title: "Demo Tape Shelf",
+      generated_at: "2026-12-28T09:00:00Z",
+      total_records: 1,
+      total_discs: 1,
+      items: [
+        {
+          release_id: 950,
+          title: "Desert Tape",
+          artists: ["North Loop"],
+          year: 2024,
+          genres: ["Electronic"],
+          styles: ["Ambient"],
+          labels: [{ name: "Chrome Dub", catno: "CD-95" }],
+          formats: [{ name: "Cassette", qty: "1", text: "Clear Shell", descriptions: ["Album"] }],
+          cover_image: null,
+          thumb: null,
+          cover_palette: null,
+          series: null,
+          pressing_override: null,
+          track_titles: ["Night Drive"],
+          tracklist: [
+            {
+              position: "A1",
+              title: "Night Drive",
+              duration: "3:40",
+              type: "track",
+              preview_url: "https://audio.example/night-drive.m4a",
+            },
+          ],
+          videos: [],
+          disc_count: 1,
+        },
+      ],
+      facets: {
+        genres: ["Electronic"],
+        styles: ["Ambient"],
+        formats: [],
+        artists: ["North Loop"],
+        series: [],
+      },
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => tapeData,
+    } as Response);
+
+    const user = userEvent.setup();
+    try {
+      render(<ShowcaseApp />);
+      expect(await screen.findByText("Desert Tape")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Desert Tape" }));
+      await user.click(await screen.findByRole("button", { name: "Preview Night Drive" }));
+      const puck = await screen.findByTestId("floating-vinyl-puck");
+      await user.click(within(puck).getByTestId("floating-puck-toggle-btn"));
+      expect(within(puck).queryByTestId("floating-puck-jump-btn")).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("preserves tucked state on reload, stays tucked on auto-advance, auto-untucks on manual track play, and resets when playback ends", async () => {
+    class MockAudio {
+      static instances: MockAudio[] = [];
+      src = "";
+      preload = "";
+      paused = true;
+      currentTime = 0;
+      duration = 30;
+      volume = 1;
+      listeners: Record<string, Array<() => void>> = {};
+      constructor() {
+        MockAudio.instances.push(this);
+      }
+      addEventListener(evt: string, cb: () => void) {
+        (this.listeners[evt] ??= []).push(cb);
+      }
+      removeEventListener(evt: string, cb: () => void) {
+        const list = this.listeners[evt];
+        if (!list) return;
+        this.listeners[evt] = list.filter((fn) => fn !== cb);
+      }
+      emit(evt: string) {
+        if (evt === "ended") this.paused = true;
+        for (const cb of [...(this.listeners[evt] ?? [])]) cb();
+      }
+      play() {
+        this.paused = false;
+        this.emit("playing");
+        return Promise.resolve();
+      }
+      pause() {
+        if (!this.paused) {
+          this.paused = true;
+          this.emit("pause");
+        }
+      }
+      removeAttribute(name: string) {
+        if (name === "src") this.src = "";
+      }
+      load() {}
+    }
+
+    const twoTrackData: ShowcaseCollectionData = {
+      ...MOCK_DATA,
+      items: [
+        {
+          ...MOCK_DATA.items[0],
+          track_titles: ["Lumiere", "Canvas"],
+          tracklist: [
+            {
+              position: "A1",
+              title: "Lumiere",
+              duration: "3:45",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/lumiere.m4a",
+            },
+            {
+              position: "C1",
+              title: "Canvas",
+              duration: "4:12",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/canvas.m4a",
+            },
+          ],
+        },
+        {
+          ...MOCK_DATA.items[1],
+          track_titles: ["Weight of the World"],
+          tracklist: [
+            {
+              position: "A1",
+              title: "Weight of the World",
+              duration: "5:45",
+              type: "track",
+              preview_url: "https://audio-ssl.itunes.apple.com/itunes-assets/weight.m4a",
+            },
+          ],
+        },
+      ],
+    };
+
+    const hydratedMeta = {
+      releaseId: 301,
+      releaseTitle: "Clair Obscur OST",
+      discIdx: 0,
+      discCount: 2,
+      disc: {
+        label: "Pink Galaxy",
+        base: "#a64c72",
+        secondary: "#431f30",
+        labelColor: "#15120f",
+        finish: "solid",
+      },
+      face: "front",
+      sideLabel: "Side A",
+      position: "A1",
+      title: "Lumiere",
+      coverSrc: null,
+      accentColor: "#d6a054",
+    };
+
+    window.sessionStorage.setItem(
+      "vinyl_preview_playback_v1",
+      JSON.stringify({
+        version: 1,
+        key: "301:side:A1:Lumiere:0",
+        url: "https://audio-ssl.itunes.apple.com/itunes-assets/lumiere.m4a",
+        title: "Lumiere",
+        meta: hydratedMeta,
+        queue: [
+          {
+            key: "301:side:A1:Lumiere:0",
+            url: "https://audio-ssl.itunes.apple.com/itunes-assets/lumiere.m4a",
+            title: "Lumiere",
+            meta: hydratedMeta,
+          },
+          {
+            key: "301:side:C1:Canvas:0",
+            url: "https://audio-ssl.itunes.apple.com/itunes-assets/canvas.m4a",
+            title: "Canvas",
+            meta: { ...hydratedMeta, discIdx: 1, sideLabel: "Side C", position: "C1", title: "Canvas" },
+          },
+        ],
+        currentTime: 8,
+        duration: 30,
+        wasPlaying: false,
+        savedAt: Date.now(),
+      }),
+    );
+    window.localStorage.setItem("vinyl_puck_docked_v1", "1");
+
+    vi.stubGlobal("Audio", MockAudio);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => twoTrackData,
+    } as Response);
+
+    const user = userEvent.setup();
+    try {
+      render(<ShowcaseApp />);
+      expect(await screen.findByText("Friends Vinyl Shelf")).toBeInTheDocument();
+
+      // Hydrated reload preserves docked=true and keeps back-to-top lifted on bottom-right
+      const puck = screen.getByTestId("floating-vinyl-puck");
+      expect(puck).toHaveAttribute("data-docked", "true");
+      expect(screen.getByTestId("floating-puck-edge-tab")).toHaveAttribute("data-visible", "true");
+      expect(screen.getByTestId("back-to-top-btn")).toHaveAttribute("data-lifted", "true");
+
+      // Play a new track manually from an album tracklist -> auto-untucks!
+      await user.click(screen.getByRole("button", { name: "Nier Automata" }));
+      expect(await screen.findByRole("heading", { name: "Nier Automata" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Preview Weight of the World" }));
+      await waitFor(() => expect(puck).toHaveAttribute("data-docked", "false"));
+      expect(window.localStorage.getItem("vinyl_puck_docked_v1")).toBe("0");
+
+      // Switch to Clair Obscur OST (A1 Lumiere), tuck while playing, then auto-advance to C1 Canvas -> stays tucked!
+      await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+      await user.click(await screen.findByRole("button", { name: "Clair Obscur OST" }));
+      await user.click(await screen.findByRole("button", { name: "Preview Lumiere" }));
+      const lumiereAudio = MockAudio.instances[MockAudio.instances.length - 1];
+      await user.click(screen.getByTestId("floating-puck-tuck-btn"));
+      expect(puck).toHaveAttribute("data-docked", "true");
+      expect(screen.getByTestId("floating-puck-edge-playing-dot")).toBeInTheDocument();
+
+      act(() => {
+        lumiereAudio.emit("ended");
+      });
+      await waitFor(() => expect(puck).toHaveAttribute("data-playing-disc", "1"), {
+        timeout: 2000,
+      });
+      expect(puck).toHaveAttribute("data-docked", "true");
+      expect(screen.getByTestId("floating-puck-edge-tab")).toHaveAttribute("data-visible", "true");
+
+      // End final track -> hides both puck and edge tab and resets vinyl_puck_docked_v1 to "0"
+      const canvasAudio = MockAudio.instances[MockAudio.instances.length - 1];
+      act(() => {
+        canvasAudio.emit("ended");
+      });
+      await waitFor(() =>
+        expect(screen.queryByTestId("floating-vinyl-puck")).not.toBeInTheDocument(),
+      );
+      expect(screen.queryByTestId("floating-puck-edge-tab")).not.toBeInTheDocument();
+      expect(window.localStorage.getItem("vinyl_puck_docked_v1")).toBe("0");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

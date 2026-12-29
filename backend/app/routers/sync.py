@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -18,6 +19,9 @@ from app.models import (
 from app.services.importer import export_backup_json, export_purchases_csv
 
 router = APIRouter(tags=["sync"])
+
+_TELEGRAM_CHAT_ID_RE = re.compile(r"^-?\d{1,20}$")
+_DISCORD_THREAD_ID_RE = re.compile(r"^\d{1,22}$")
 
 
 def _build_app_settings(request: Request) -> AppSettings:
@@ -77,7 +81,9 @@ async def update_settings(payload: SettingsUpdate, request: Request) -> AppSetti
     store = request.app.state.store
     env_default = request.app.state.settings.showcase_title
     before_title = resolve_archive_title(store, env_default)
-    stored_raw = str(store.get_settings().get("archive_title") or "").strip()
+    stored_settings = store.get_settings()
+    stored_raw = str(stored_settings.get("archive_title") or "").strip()
+    before_non_vinyl = bool(stored_settings.get("show_non_vinyl"))
     updates = payload.model_dump(exclude_unset=True)
     if "archive_title" in updates:
         cleaned = " ".join(str(updates["archive_title"] or "").split())[:80]
@@ -86,9 +92,26 @@ async def update_settings(payload: SettingsUpdate, request: Request) -> AppSetti
             updates["archive_title"] = ""
         else:
             updates["archive_title"] = cleaned
+    if "telegram_chat_id" in updates:
+        raw_chat_id = str(updates["telegram_chat_id"] or "").strip()
+        if raw_chat_id and not _TELEGRAM_CHAT_ID_RE.match(raw_chat_id):
+            raise HTTPException(
+                status_code=422,
+                detail="telegram_chat_id must be a numeric Telegram chat ID (e.g. -1001234567890)",
+            )
+        updates["telegram_chat_id"] = raw_chat_id
+    if "discord_thread_id" in updates:
+        raw_discord_thread_id = str(updates["discord_thread_id"] or "").strip()
+        if raw_discord_thread_id and not _DISCORD_THREAD_ID_RE.match(raw_discord_thread_id):
+            raise HTTPException(
+                status_code=422,
+                detail="discord_thread_id must be a numeric Discord thread ID",
+            )
+        updates["discord_thread_id"] = raw_discord_thread_id
     store.update_settings(updates)
     after_title = resolve_archive_title(store, env_default)
-    if before_title != after_title:
+    after_non_vinyl = bool(store.get_settings().get("show_non_vinyl"))
+    if before_title != after_title or before_non_vinyl != after_non_vinyl:
         request.app.state.showcase_exporter.schedule_export()
     return _build_app_settings(request)
 

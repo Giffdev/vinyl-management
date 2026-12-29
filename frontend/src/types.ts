@@ -16,6 +16,7 @@ export type JobType = "light" | "prices" | "full";
 export type NavTab = "collection" | "stats" | "purchases" | "wantlist" | "settings";
 export type PurchasesSubTab = "receipts" | "orders" | "triage";
 export type StatsSubTab = "portfolio" | "dna";
+export type SettingsSubTab = "general" | "sync" | "alerts" | "previews" | "integrations";
 
 export type VinylPackagingType = "1lp" | "2lp" | "3lp" | "boxset";
 export type VinylFinishType =
@@ -122,6 +123,7 @@ export interface TrackItem {
   duration: string;
   type: string;
   preview_url?: string | null;
+  plex_stream_url?: string | null;
   matched_title?: string | null;
   matched_artist?: string | null;
   match_score?: number | null;
@@ -334,13 +336,35 @@ export interface ReleaseDetail extends ReleaseSummary {
   cover_palette?: CoverPaletteInfo | null;
   external_listen_url?: string | null;
   external_listen_label?: string | null;
+  plex_url?: string | null;
+  plex_app_url?: string | null;
   edition_hint?: EditionHint | null;
+}
+
+export interface PlexStatus {
+  signed_in: boolean;
+  server_id: string | null;
+  server_name: string | null;
+  public_links: boolean;
+  matched_at: string | null;
+  linked_count: number;
+  release_count: number;
+  album_count: number | null;
+  matching: boolean;
+  last_error: string | null;
+}
+
+export interface PlexServer {
+  id: string;
+  name: string;
+  owned: boolean;
 }
 
 export type CollectionSortKey =
   | "date_added"
   | "title"
   | "artist"
+  | "artist_last_name"
   | "year"
   | "paid"
   | "value"
@@ -363,12 +387,14 @@ export type CollectionEditionFilter = "ALL" | "NUMBERED" | "TRACKED" | "NEEDS_NU
 
 export interface CollectionViewState {
   query: string;
-  styleFilter: string;
-  genreFilter: string;
-  retailerFilter: string;
-  formatFilter: string;
-  seriesFilter: string;
-  artistFilter: string;
+  /** Multi-select filters: an empty list means "all". */
+  styleFilter: string[];
+  genreFilter: string[];
+  retailerFilter: string[];
+  formatFilter: string[];
+  mediumFilter: string[];
+  seriesFilter: string[];
+  artistFilter: string[];
   mediaTypeFilter: "ALL" | SeriesMediaType;
   groupBy: CollectionGroupMode;
   onlyMultiGroups: boolean;
@@ -411,6 +437,10 @@ export interface CollectionResponse {
   facets: CollectionFacets;
   total: number;
   price_floor_usd: number;
+  /** Artist name -> MusicBrainz sort name ("Dylan, Bob"), for "Last name" sorting. */
+  artist_sort_names?: Record<string, string>;
+  /** Artist name -> official website (http/https) listed on MusicBrainz. */
+  artist_websites?: Record<string, string>;
 }
 
 export interface PortfolioSeriesPoint {
@@ -655,6 +685,43 @@ export interface WantlistAlertRecord {
   num_for_sale: number | null;
   acknowledged: boolean;
   created_at: string;
+  notify_status?: string | null;
+  notified_at?: string | null;
+  notify_error?: string | null;
+}
+
+export interface DiscordNotificationStatus {
+  webhook_configured: boolean;
+  ready: boolean;
+  enabled: boolean;
+  webhook_id_masked: string | null;
+  thread_id_source: "env" | "settings" | "none";
+  effective_thread_id: string | null;
+  last_sent_at: string | null;
+  last_status: string | null;
+  last_error: string | null;
+}
+
+export interface TelegramNotificationStatus {
+  bot_configured: boolean;
+  chat_configured: boolean;
+  ready: boolean;
+  enabled: boolean;
+  chat_id_source: "env" | "settings" | "none";
+  chat_id_masked: string | null;
+  thread_id_source: "env" | "settings" | "none";
+  effective_thread_id: number | null;
+  last_sent_at: string | null;
+  last_status: string | null;
+  last_error: string | null;
+  discord?: DiscordNotificationStatus | null;
+}
+
+export interface TelegramTestResponse {
+  ok: boolean;
+  used_photo: boolean;
+  detail: string;
+  sent_at: string | null;
 }
 
 export interface WantlistDetail extends WantlistItem {
@@ -733,6 +800,12 @@ export interface AppSettings {
   wantlist_normal_interval_minutes: number;
   wantlist_drop_pct_threshold: number;
   wantlist_alert_cooldown_hours: number;
+  show_non_vinyl?: boolean;
+  telegram_enabled?: boolean;
+  telegram_chat_id?: string;
+  telegram_thread_id?: number | null;
+  discord_enabled?: boolean;
+  discord_thread_id?: string;
 }
 
 export interface SyncStatus {

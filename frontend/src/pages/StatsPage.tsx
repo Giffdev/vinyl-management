@@ -1,4 +1,4 @@
-import { Flame, Gem, Info, Palette, TrendingDown, TrendingUp, Wallet } from "lucide-react";
+import { Flame, Gem, Info, Layers, Palette, TrendingDown, TrendingUp, Wallet } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
@@ -21,6 +21,8 @@ import { PressingBreakdownSection } from "../components/PressingBreakdownSection
 import { api } from "../lib/api";
 import { withCoverWidth } from "../lib/coverUrl";
 import { formatPct, formatUsd } from "../lib/format";
+import { isNonVinylRelease } from "../lib/media";
+import { computePressingBreakdown } from "../lib/pressingBreakdown";
 import { prepareTransitionFromElement } from "../lib/transitionOrigin";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type {
@@ -42,6 +44,9 @@ interface StatsPageProps {
   activeSubTab?: StatsSubTab;
   onSelectSubTab?: (sub: StatsSubTab) => void;
   overlayOpen?: boolean;
+  extraPalettes?: CoverPaletteMap;
+  sandboxReplaceMode?: boolean;
+  onOpenSandboxDrawer?: () => void;
 }
 
 type RangeKey = "30D" | "90D" | "6M" | "ALL";
@@ -152,6 +157,9 @@ export const StatsPage = memo(function StatsPage({
   activeSubTab,
   onSelectSubTab,
   overlayOpen = false,
+  extraPalettes,
+  sandboxReplaceMode = false,
+  onOpenSandboxDrawer,
 }: StatsPageProps) {
   const [internalSubTab, setInternalSubTab] = useState<StatsSubTab>("portfolio");
   const currentSubTab = activeSubTab ?? internalSubTab;
@@ -186,7 +194,14 @@ export const StatsPage = memo(function StatsPage({
   }, []);
 
   useEffect(() => {
-    if (currentSubTab !== "dna" || items.length === 0 || paletteLoadedRef.current) return;
+    if (
+      sandboxReplaceMode ||
+      currentSubTab !== "dna" ||
+      items.length === 0 ||
+      paletteLoadedRef.current
+    ) {
+      return;
+    }
     paletteLoadedRef.current = true;
     setPaletteStatus("loading");
     const loadPalettes = async () => {
@@ -198,7 +213,10 @@ export const StatsPage = memo(function StatsPage({
         setPaletteStatus("ready");
         // Colors are only read from locally cached covers; fetch the rest once.
         const missing = items.some(
-          (item) => (item.cover_image || item.thumb) && !loaded[String(item.release_id)],
+          (item) =>
+            item.release_id > 0 &&
+            (item.cover_image || item.thumb) &&
+            !loaded[String(item.release_id)],
         );
         if (!missing) return;
         const warmed = await api.warmCoverPalettes();
@@ -210,7 +228,7 @@ export const StatsPage = memo(function StatsPage({
       }
     };
     void loadPalettes();
-  }, [currentSubTab, items.length]);
+  }, [sandboxReplaceMode, currentSubTab, items.length]);
 
   const handleOpenLabRelease = useCallback(
     (el: HTMLElement | null, releaseId: number) => {
@@ -220,6 +238,20 @@ export const StatsPage = memo(function StatsPage({
       onSelectRelease(releaseId);
     },
     [onPrepareTransition, onSelectRelease],
+  );
+
+  const mergedPalettes = useMemo(
+    () => (extraPalettes ? { ...palettes, ...extraPalettes } : palettes),
+    [palettes, extraPalettes],
+  );
+
+  const pressingItems = useMemo(
+    () => items.filter((item) => !isNonVinylRelease(item.formats)),
+    [items],
+  );
+  const localPressingBreakdown = useMemo(
+    () => (sandboxReplaceMode ? computePressingBreakdown(pressingItems) : null),
+    [sandboxReplaceMode, pressingItems],
   );
 
   const [range, setRange] = useState<RangeKey>("ALL");
@@ -267,7 +299,7 @@ export const StatsPage = memo(function StatsPage({
     };
   }, [stats, visibleSeries]);
 
-  if (loading || !stats) {
+  if (loading || (!stats && !sandboxReplaceMode)) {
     return (
       <div className="py-20 text-center font-serif text-sm italic text-muted">
         Loading portfolio metrics...
@@ -275,10 +307,11 @@ export const StatsPage = memo(function StatsPage({
     );
   }
 
-  const rarestPressings = stats.rarest_pressings ?? [];
-  const highestDemand = stats.highest_demand ?? [];
-  const hasRaritySection = rarestPressings.length > 0 || highestDemand.length > 0;
-  const raritySummary = stats.rarity_summary;
+  const rarestPressings = stats?.rarest_pressings ?? [];
+  const highestDemand = stats?.highest_demand ?? [];
+  const hasRaritySection =
+    !sandboxReplaceMode && (rarestPressings.length > 0 || highestDemand.length > 0);
+  const raritySummary = stats?.rarity_summary;
   const visibleRarest = showAllRarest
     ? rarestPressings
     : rarestPressings.slice(0, RARITY_PREVIEW_LIMIT);
@@ -286,7 +319,9 @@ export const StatsPage = memo(function StatsPage({
     ? highestDemand
     : highestDemand.slice(0, RARITY_PREVIEW_LIMIT);
 
-  const pressingBreakdown = stats.pressing_breakdown;
+  const pressingBreakdown = sandboxReplaceMode
+    ? localPressingBreakdown
+    : stats?.pressing_breakdown;
   const hasPressingBreakdown = Boolean(
     pressingBreakdown && pressingBreakdown.by_finish.length > 0,
   );
@@ -352,11 +387,39 @@ export const StatsPage = memo(function StatsPage({
           </button>
         </div>
         <span className="hidden pb-2.5 font-mono text-[10px] text-dim tabular-nums sm:inline">
-          {stats.total_records} records
+          {sandboxReplaceMode
+            ? `${items.length} mock ${items.length === 1 ? "release" : "releases"}`
+            : `${stats?.total_records ?? 0} records`}
         </span>
       </div>
 
-      {currentSubTab === "portfolio" && (
+      {currentSubTab === "portfolio" &&
+        (sandboxReplaceMode ? (
+          <div
+            role="tabpanel"
+            aria-label="Portfolio"
+            data-testid="sandbox-portfolio-hidden"
+            className="border-b border-ink/[0.12] py-16 text-center"
+          >
+            <Layers className="mx-auto h-6 w-6 text-accent" />
+            <h2 className="mt-3 font-serif text-xl text-ink">
+              Live portfolio stats are hidden
+            </h2>
+            <p className="mx-auto mt-1 max-w-md text-xs text-muted">
+              Hide-my-collection sandbox mode is active, so live valuation totals, gain/loss history, and retailer spend are hidden.
+            </p>
+            {onOpenSandboxDrawer && (
+              <button
+                type="button"
+                onClick={onOpenSandboxDrawer}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-[2px] bg-[#d6a054] px-4 py-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#161310] transition hover:bg-[#e1ae64]"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                Open Sandbox Drawer
+              </button>
+            )}
+          </div>
+        ) : stats ? (
         <div role="tabpanel" aria-label="Portfolio" className="space-y-5 sm:space-y-8">
           {/* Flat hairline KPI strip */}
       <div className="grid grid-cols-2 gap-x-4 gap-y-3 border-b border-ink/[0.12] pb-4 sm:gap-x-6 sm:gap-y-5 sm:pb-6 lg:grid-cols-4">
@@ -870,22 +933,59 @@ export const StatsPage = memo(function StatsPage({
         </section>
       </div>
         </div>
-      )}
+        ) : null)}
 
       {currentSubTab === "dna" && (
         <div role="tabpanel" aria-label="Collector DNA" className="space-y-6 sm:space-y-8">
-          {items.length > 0 && (
+          {pressingItems.length === 0 ? (
+            <div
+              data-testid="dna-vinyl-only-empty"
+              className="border-b border-ink/[0.12] py-16 text-center"
+            >
+              <Palette className="mx-auto h-6 w-6 text-accent" />
+              <h2 className="mt-3 font-serif text-xl text-ink">
+                {items.length > 0
+                  ? "No vinyl pressings in this view"
+                  : sandboxReplaceMode
+                    ? "Sandbox Collector DNA is empty"
+                    : "No vinyl pressings yet"}
+              </h2>
+              <p className="mx-auto mt-1 max-w-md text-xs text-muted">
+                {items.length > 0
+                  ? "Collector DNA profiles vinyl pressings only. Add a vinyl release to explore the sleeve spectrum, wax crate, and finish breakdown."
+                  : sandboxReplaceMode
+                    ? "Hide-my-collection sandbox mode is active with no mock releases loaded yet."
+                    : "Sync a vinyl release to explore the sleeve spectrum, wax crate, and finish breakdown."}
+              </p>
+              {sandboxReplaceMode && onOpenSandboxDrawer && (
+                <button
+                  type="button"
+                  onClick={onOpenSandboxDrawer}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-[2px] bg-[#d6a054] px-4 py-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#161310] transition hover:bg-[#e1ae64]"
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  Open Sandbox Drawer
+                </button>
+              )}
+            </div>
+          ) : (
             <>
               <ColorSpectrumLab
-                items={items}
-                palettes={palettes}
-                paletteStatus={paletteStatus === "ready" || paletteStatus === "error" ? paletteStatus : "loading"}
+                items={pressingItems}
+                palettes={mergedPalettes}
+                paletteStatus={
+                  sandboxReplaceMode
+                    ? "ready"
+                    : paletteStatus === "ready" || paletteStatus === "error"
+                      ? paletteStatus
+                      : "loading"
+                }
                 onOpenRelease={handleOpenLabRelease}
                 formatCoverSrc={formatDnaCoverSrc}
               />
 
               <PhysicsPressingCrate
-                items={items}
+                items={pressingItems}
                 onOpenRelease={handleOpenLabRelease}
                 paused={overlayOpen}
                 formatCoverSrc={formatDnaCoverSrc}
@@ -1031,7 +1131,7 @@ export const StatsPage = memo(function StatsPage({
           {/* Pressing & Variant Breakdowns */}
           {hasPressingBreakdown && pressingBreakdown ? (
             <PressingBreakdownSection breakdown={pressingBreakdown} />
-          ) : (
+          ) : !sandboxReplaceMode && stats ? (
             <section className="border-t border-ink/[0.12] pt-6">
               <h3 className="mb-3 font-serif text-base font-medium text-ink">
                 Formats &amp; Editions
@@ -1050,9 +1150,10 @@ export const StatsPage = memo(function StatsPage({
                 ))}
               </div>
             </section>
-          )}
+          ) : null}
 
           {/* Top Styles & Release Year Distribution */}
+          {!sandboxReplaceMode && stats && (
           <div className="grid grid-cols-1 gap-8 border-t border-ink/[0.12] pt-6 lg:grid-cols-2">
             <section>
               <h3 className="mb-3 font-serif text-base font-medium text-ink">Top Styles</h3>
@@ -1109,9 +1210,10 @@ export const StatsPage = memo(function StatsPage({
               </div>
             </section>
           </div>
+          )}
 
           {/* Genres */}
-          {stats.by_genre.length > 0 && (
+          {!sandboxReplaceMode && stats && stats.by_genre.length > 0 && (
             <section className="border-t border-ink/[0.12] pt-5">
               <h3 className="mb-3 font-serif text-base font-medium text-ink">Genres</h3>
               <div className="flex flex-wrap gap-2">

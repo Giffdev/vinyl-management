@@ -42,8 +42,9 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
 ## Highlights & Features
 
 ### Collection & Walnut Record Shelves (`#/`)
-- **Shelf sorting:** Use **Sort by** on the dashboard or showcase toolbar. Title and Artist start A–Z; toggle to Z–A to reverse. Artist order ignores leading “The”, “A”, and “An” without changing displayed names. Each shelf remembers its own order in this browser, even when you clear filters.
-- **By Artist:** Groups start in name order (A–Z). Use **Sort artists by** to reverse names or choose **Record count** (most or fewest matching records first, ties A–Z). **Sort records by** controls the albums inside each group independently.
+- **Shelf sorting:** Use **Sort by** on the dashboard or showcase toolbar. Title and Artist start A–Z; toggle to Z–A to reverse. Artist order ignores leading “The”, “A”, and “An” without changing displayed names. **Artist Last Name** files people by surname (“Lana Del Rey” under Del Rey) and bands named after someone under that person (“Steve Miller Band” under Miller, “Tom Petty And The Heartbreakers” under Petty), while names like “The Beatles” or “Simon & Garfunkel” stay as written. Artists found on MusicBrainz use its sort name, so “Daft Punk” stays under D; for anyone it doesn't know, a two-word band can't be told apart from a person and files under its last word. Each shelf remembers its own order in this browser, even when you clear filters.
+- **By Artist:** Groups start in last-name order (A–Z, same rules as above; combined artist shelves file under their first credited artist). Use **Sort artists by** to reverse that, choose **Name** to sort by the name as written, or choose **Record count** (most or fewest matching records first, ties A–Z). **Sort records by** controls the albums inside each group independently.
+- **Time-of-Day Room Lighting:** The listening room follows your local clock: a cool slate-blue **Morning**, a honey-gold **Afternoon**, the classic warm **Evening**, and a darker **Late Night** with a single amber lamp and dimmed sleeves. It fades between them gradually. Use the lamp icon in the header to pin one palette or go back to **Auto**. The choice is saved in this browser and works in the public showcase too. Text colours never change, and every palette keeps header text readable.
 - **Warm Analog Listening Room UI:** Tactile walnut planks with overhead jacket lighting, proportional sleeve sizing (**12"**, **10"**, and **7"** singles resting flush on the shelf while mixed `2LP + bonus 7"` sets stay full 12" size), sleeve **artist captions** underneath each jacket, **numbered edition** badge stamps, and a compact sortable table toggle displaying cleaned Discogs artist names.
 - **Coupled-Carousel Grouping:** Switch smoothly between **All**, **By Franchise** (AI-assisted or manual Anime / Game / Movie / TV / Other grouping with a single-record franchise toggle and Franchise Manager batch **Save all**), and **By Artist** with animated shelf sweeps and synchronized walnut plank motion.
 - **Instant Navigation:** Sticky search & filter bar (`/` or `⌘K` / `Ctrl+K` across title, artist, label, catalog #, tracklist, and notes), multi-facet filters (Style, Franchise, Artist, Genre, Format, Edition, Retailer, Purchase / Receipt status, Rating), and a floating **↑ Top** button.
@@ -56,6 +57,7 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
   - *Classic Black*, *Solid*, *Translucent / Clear*, *Glow in the Dark*, *Splatter*, *Swirl / Marble*, *Striped*, *Smoke / Haze*, *Split (Half/Half)*, *Metallic*, *Galaxy*, *Liquid / Oil Fill* (with live gravity & drag slosh physics), and *Picture Disc* (full-bleed cover art under pressed grooves).
   - Discogs formats marked `Glow In The Dark`, `Glow-in-the-Dark`, or `GITD` use the stated color or default to pale green. Adjust the body and glow tints under **Manage & Ledger → Vinyl Pressing Appearance**.
 - **Audio Previews & Floating Vinyl Mini-Player:** Play Apple Music **30s/90s track previews** with continuous side/disc auto-advance and automatic 3D flip/swap across discs. Playback stays active in a draggable 4-corner spinning vinyl mini-player (`FloatingVinylPuck`) with a corner-aware animated vertical volume fader and mute toggle (`M` shortcut, `localStorage`-persisted volume/mute, automatic mute-only fallback on iOS/iPadOS), plus per-release preview curation and live detail refresh during active first sync.
+- **Play on Plex (optional):** When Plex is connected, records that match an album on your Plex server get a **Play on Plex ↗** link that opens the full album in Plex (the Plex app on iOS/iPadOS, Plex Web elsewhere). In the admin app, tracks that match a song in that Plex album play in full from your Plex server instead of the 30-second Apple Music preview.
 - **Physical Packaging & Motion:** Weight-ordered FLIP open/close animations (`1LP` → `2LP` → `3LP` → `Box Set`), cover-matched 3D box thickness, 4-beat sibling album switching (`←` / `→`), click-or-drag disc pull-out & return, and manual per-disc pressing visual overrides.
 - **Integrated Collector Management (`Manage & Ledger` tab):**
   - Local purchase ledger with retailer autocomplete and built-in **FX & proportional shipping split calculator**.
@@ -70,6 +72,7 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
 ### Zero-API Public Static Showcase (`SHOWCASE_EXPORT_DIR`)
 Share your collection publicly without exposing FastAPI, SQLite, Discogs tokens, or financial data:
 - **Shelf & Collector DNA:** Exports both the interactive walnut **Shelf** (`#/`) and price-free **Collector DNA** (`#/dna`) views, along with static resized cover thumbnails (`160px` / `512px`), per-side disc artwork, Apple Music track previews with persisted volume, and independent shelf sort persistence.
+- **Shareable Views:** The shelf's search, filters, grouping, sort, and list/grid layout stay in the link (for example `#/?group=artist&sort=year&dir=asc&style=Soundtrack`), so a copied or shared URL opens the same view.
 - **Strict Allowlist Exporter:** Exports only public catalog metadata (title, artists, year, genres, styles, labels, formats, cached HD covers, extracted palettes, franchises, pressing overrides, tracklist, videos). All prices, valuations, receipts, notes, conditions, ratings, `date_added`, wantlist, and preorders are stripped at export time.
 - **Standalone Static Bundle (`dist-showcase/`):** Built as a separate Vite entry (`~350 kB` JS, CI-verified **0 `/api/` references**) that fetches a single static `./data/collection.json` and `./covers/*`.
 - **Automatic Refresh:** Debounced atomic exports run on startup and whenever your collection, covers, franchises, or pressing overrides change — plus an on-demand **Rebuild Now** button in Settings.
@@ -80,8 +83,8 @@ Share your collection publicly without exposing FastAPI, SQLite, Discogs tokens,
 - **Purchases (`#/purchases`):**
   - **Inbox & Receipt Intake:** Persistent background AI intake queue supporting multi-file screenshots and PDF batch intake (OpenRouter vision/PDF), direct **mobile camera receipt capture**, structured order extraction, inline item editing, multi-record bundle splitting, and local receipt archiving.
   - **Orders & Pre-orders:** Unified view with an `order` / `preorder` type toggle, full CRUD, *Arrived → Link Release*, and *Match to Release* workflows.
-- **Wantlist (`#/wantlist`):** Tiered lowest-price monitoring (`High` 5 min, `Normal` 30 min, `Paused` daily sync), a fast **`Sync Wantlist`** button alongside 15-minute background Discogs membership sync, in-app deal alerts (`target_hit`, `back_in_stock`, `price_drop`, `new_low`) with cooldown deduplication, and change-only price history charts.
-- **Settings (`#/settings`):** Manual Light Sync, Refresh All Prices, Full Sync, configurable Price Refresh Cadence (`daily` / `weekly` / `rolling`), editable FX rates, Static Showcase Export status/rebuild, and one-click JSON/CSV backups.
+- **Wantlist (`#/wantlist`):** Tiered lowest-price monitoring (`High` 5 min, `Normal` 30 min, `Paused` daily sync), a fast **`Sync Wantlist`** button alongside 15-minute background Discogs membership sync, in-app deal alerts (`target_hit`, `back_in_stock`, `price_drop`, `new_low`) with cooldown deduplication, change-only price history charts, and optional **Telegram & Discord push notifications** (Telegram cover-art photo cards with automatic text fallback, Discord rich embeds with square cover thumbnails and automatic JSON fallback, direct **Buy on Discogs** links, optional dashboard links via `APP_PUBLIC_URL`, and forum/topic support).
+- **Settings (`#/settings`):** Manual Light Sync, Refresh All Prices, Full Sync, configurable Price Refresh Cadence (`daily` / `weekly` / `rolling`), editable FX rates, **Telegram Push Alerts** (enable toggle, Chat ID / Thread ID overrides, delivery status, and **Send Test Alert**), **Discord Webhook Alerts** (enable toggle, Forum / Thread ID override, independent delivery status, and **Send Test Embed**), Static Showcase Export status/rebuild, and one-click JSON/CSV backups.
 
 ---
 
@@ -162,7 +165,7 @@ A **Discogs Personal Access Token** is the only credential required to run Vinyl
 
 | Tier | Features | Credentials |
 | :--- | :--- | :--- |
-| **Core (Keyless — zero AI keys)** | Collection sync & walnut shelves · Gatefold vinyl physics & pressing overrides · Numbered editions tracking · Deterministic HD cover search (iTunes, Deezer, Discogs Master) · Apple Music 30s/90s track previews · Wantlist price monitor & restock alerts · Manual ledger & direct receipt archiving · Zero-API static showcase export | `DISCOGS_TOKEN` only |
+| **Core (Keyless — zero AI keys)** | Collection sync & walnut shelves · Gatefold vinyl physics & pressing overrides · Numbered editions tracking · Deterministic HD cover search (iTunes, Deezer, Discogs Master) · Apple Music 30s/90s track previews · Wantlist price monitor, restock alerts & optional Telegram / Discord push alerts · Manual ledger & direct receipt archiving · Zero-API static showcase export | `DISCOGS_TOKEN` only *(optional `TELEGRAM_BOT_TOKEN` / `DISCORD_WEBHOOK_URL` for push alerts)* |
 | **Optional AI Add-ons** | AI receipt intake & pre-order OCR · AI franchise auto-tagging · AI preview fallback | `LLM_API_KEY` (OpenRouter, any OpenAI-compatible endpoint, or local Ollama via `LLM_BASE_URL` & `LLM_MODEL`) |
 
 ---
@@ -177,6 +180,7 @@ All secrets and paths are supplied at runtime via environment variables or optio
 | `DISCOGS_ENV_FILE` | Optional path to read-only `.env` file providing `DISCOGS_TOKEN` | — |
 | `DISCOGS_USERNAME` | Optional Discogs username (auto-discovered via `/oauth/identity` if omitted) | auto |
 | `DISCOGS_API_BASE` | Optional Discogs API base URL (override for testing) | `https://api.discogs.com` |
+| `MUSICBRAINZ_API_BASE` | MusicBrainz API used once per artist for "Last name" sort names (so bands like Daft Punk aren't reversed) and official website links (rechecked monthly); set empty to turn off | `https://musicbrainz.org/ws/2` |
 | `DATA_DIR` | Directory holding `vinyl.db`, cached `covers/`, `receipts/`, and optional showcase export | `./data` |
 | `DATA_HOST_DIR` | Host directory bind-mounted to `/data` in Docker Compose | `./data` |
 | `LEGACY_VINYL_DIR` | Optional read-only path to legacy JSON/JSONL files for one-time auto-import | — |
@@ -206,6 +210,15 @@ All secrets and paths are supplied at runtime via environment variables or optio
 | `LLM_BASE_URL` | Optional OpenAI-compatible API base URL (e.g. `http://host.docker.internal:11434/v1` for Ollama) | `https://openrouter.ai/api/v1` |
 | `LLM_MODEL` | Optional model ID for AI receipt intake, franchise tagging & preview fallback | `google/gemini-2.5-flash-lite` |
 | `LLM_TIMEOUT_SECONDS` | Request timeout in seconds for LLM API calls | `45` |
+| `TELEGRAM_ENV_FILE` | Optional read-only `.env` file supplying `TELEGRAM_*` / `APP_PUBLIC_URL` values | — |
+| `TELEGRAM_BOT_TOKEN` | Optional Telegram Bot API token for wantlist deal alerts (env-only) | — |
+| `TELEGRAM_CHAT_ID` | Optional default Telegram chat/group ID (overridable in Settings UI) | — |
+| `TELEGRAM_THREAD_ID` | Optional default Telegram forum topic / thread ID (overridable in Settings UI) | — |
+| `DISCORD_ENV_FILE` | Optional read-only `.env` file supplying `DISCORD_*` / `APP_PUBLIC_URL` values | — |
+| `DISCORD_WEBHOOK_URL` | Optional Discord webhook URL for wantlist deal alert embeds (env-only) | — |
+| `DISCORD_THREAD_ID` | Optional default Discord forum/thread ID (overridable in Settings UI) | — |
+| `DISCORD_TIMEOUT_SECONDS` | Request timeout in seconds for Discord webhook calls | `10` |
+| `APP_PUBLIC_URL` | Optional dashboard URL added as a link in Telegram and Discord alerts | — |
 
 ---
 
@@ -230,7 +243,40 @@ All secrets and paths are supplied at runtime via environment variables or optio
    ```
    Open `http://localhost:7578`. The `vinyl-showcase` sidecar (`nginx:alpine`) mounts only `${DATA_HOST_DIR}/showcase-site` read-only — with zero database, secrets, or API access.
 
-> Prefer mounted read-only secret files (`DISCOGS_ENV_FILE`, `LLM_ENV_FILE`, `VINYL_AUTH_ENV_FILE`) over inline `.env` values? Create the host files first, then uncomment the matching lines in both `.env` and `docker-compose.yml`.
+> Prefer mounted read-only secret files (`DISCOGS_ENV_FILE`, `LLM_ENV_FILE`, `VINYL_AUTH_ENV_FILE`, `TELEGRAM_ENV_FILE`, `DISCORD_ENV_FILE`) over inline `.env` values? Create the host files first, then uncomment the matching lines in both `.env` and `docker-compose.yml`.
+
+### Optional: Telegram Wantlist Deal Alerts
+
+Get rich cover-art photo cards (with automatic text fallback) and a direct **Buy on Discogs** button whenever a new deduplicated wantlist alert triggers:
+
+1. Create a bot with `@BotFather` in Telegram, copy the bot token, and tap **Start** in a DM with your bot (or add it to a private group with **Topics** enabled).
+2. Set `TELEGRAM_BOT_TOKEN` in `.env` (or mount a read-only env file via `TELEGRAM_ENV_FILE`) and restart the container. Optionally set `TELEGRAM_CHAT_ID`, `TELEGRAM_THREAD_ID`, and `APP_PUBLIC_URL` (adds an **Open Dashboard** button).
+3. Find your **Chat ID**:
+   - **1-on-1 DM:** Message `@userinfobot` for your numeric user ID (leave **Topic / Thread ID** blank).
+   - **Private group / topic:** Copy a message link from that topic (`https://t.me/c/<GROUP_DIGITS>/<TOPIC_ID>/<MSG_ID>`) — use `-100<GROUP_DIGITS>` as **Chat ID** and `<TOPIC_ID>` as **Topic / Thread ID**.
+4. Open **Settings → Wantlist & Alerts → Telegram Push Alerts**, enter your **Chat ID** (if not set via env), click **Save Settings**, and click **Send Test Alert**.
+
+### Optional: Discord Wantlist Deal Alerts
+
+Get compact rich embeds with a right-aligned album cover thumbnail (automatic JSON fallback if image upload fails), color-coded alert accents, inline `Price` / `Target` / `Available` fields, and direct **Buy on Discogs** links:
+
+1. In Discord, open **Channel Settings → Integrations → Webhooks → New Webhook** (or pick an existing channel webhook) and copy the webhook URL.
+2. Set `DISCORD_WEBHOOK_URL` in `.env` (or mount a read-only env file via `DISCORD_ENV_FILE`) and restart the container. Optionally set `DISCORD_THREAD_ID` (for forum posts or threads) and `APP_PUBLIC_URL` (adds an **Open Dashboard** link).
+3. Open **Settings → Wantlist & Alerts → Discord Webhook Alerts**, optionally set a **Forum / Thread ID**, click **Save Settings**, and click **Send Test Embed**.
+
+Both Telegram and Discord can be enabled simultaneously; alerts fan out independently to each configured and enabled provider.
+
+### Optional: Play on Plex Links
+
+Link records to the same albums on your Plex Media Server, so a record's page can open the full digital album in Plex and play its songs in full:
+
+1. Open **Settings → Integrations → Plex** and click **Sign in with Plex**, then approve access in the Plex window.
+2. Pick your server (skipped when there is only one). Records are matched to Plex albums by artist and title, and re-matched after every sync.
+3. Optionally tick **Show "Play on Plex" on the public showcase**. Those links only open for friends your Plex server is shared with.
+
+The integration is read-only: it only reads your Plex music library and never changes anything on your Plex server. Plex albums are never added to the collection; only records you own get links.
+
+In the admin app, the play button on a track whose title matches a song in the linked Plex album plays the whole song. The server streams it from Plex, so your Plex token never reaches the browser, and seeking works. Songs in formats browsers can't play (such as ALAC) and tracks without a Plex match keep the Apple Music preview. The public showcase always uses Apple Music previews.
 
 ---
 
@@ -267,7 +313,8 @@ backend/.venv/bin/python -m app.services.importer \
 
 ## Security Notes
 
-- `DISCOGS_TOKEN` and LLM API keys are loaded strictly server-side from environment variables or read-only mounted `.env` files and are never returned in API responses or logs.
+- `DISCOGS_TOKEN`, `TELEGRAM_BOT_TOKEN`, `DISCORD_WEBHOOK_URL`, and LLM API keys are loaded strictly server-side from environment variables or read-only mounted `.env` files and are never stored in SQLite, returned in API responses, or logged.
+- The optional Plex sign-in token is stored in SQLite (outside the settings table), is left out of JSON/CSV backups and the static showcase, and is never returned in API responses.
 - Cross-origin CSRF protection (`Sec-Fetch-Site`, `Origin`, and `Referer` checks) is **always enabled** on state-mutating (`POST`/`PUT`/`PATCH`/`DELETE`) routes, plus double-submit `X-CSRF-Token` validation for cookie sessions.
 - Authentication is **opt-in** via `VINYL_AUTH_PASSWORD_HASH`, `VINYL_AUTH_TOKEN`, or `VINYL_AUTH_TRUSTED_HEADER`; set `VINYL_READ_ONLY=true` to disable writes.
 - The **private dashboard** is designed for **LAN / VPN** access; use the **zero-API static showcase** (`SHOWCASE_EXPORT_DIR` + `:ro` static server) for public sharing so no database, secrets, or API endpoints are internet-facing.

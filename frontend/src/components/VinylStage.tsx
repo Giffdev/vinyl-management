@@ -20,6 +20,7 @@ import {
   computeDiscLayout,
   type DiscFace,
   type DiscSideGroup,
+  discName,
   getDiscSideLabels,
   PKG_PHYSICS,
   type VinylDiscSpec,
@@ -347,6 +348,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   isPlayingPreviewRef.current = isPlayingPreview;
   const discSidesRef = useRef(discSides);
   discSidesRef.current = discSides;
+  const isVinylRef = useRef(pressing.isVinyl);
+  isVinylRef.current = pressing.isVinyl;
   const focusSeqRef = useRef<number>(0);
   const enterDelayMsRef = useRef(enterDelayMs);
   enterDelayMsRef.current = enterDelayMs;
@@ -1367,7 +1370,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       if (!discSpec) return;
       const isBackFace = (displayedFacesRef.current[drag.idx] ?? "front") === "back";
       const faces = getDiscSideLabels(discSidesRef.current, drag.idx);
-      const sideLabel = isBackFace ? faces.back : faces.front;
+      const sideLabel =
+        isVinylRef.current && !discSpec.medium ? (isBackFace ? faces.back : faces.front) : "";
 
       flushSync(() => {
         setDragPortal({
@@ -2223,9 +2227,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const readout =
     activeDiscIdx === -1
       ? pressing.discs.length === 1
-        ? `LP 1 · ${pressing.discs[0].label} · Click or drag to inspect`
+        ? `${discName(pressing, 0)} · ${pressing.discs[0].label} · Click or drag to inspect`
         : `${pressing.discs.length} Discs · Click or drag any disc out to inspect`
-      : `LP ${activeDiscIdx + 1} · ${pressing.discs[activeDiscIdx]?.label ?? ""} · Drag right to tuck back`;
+      : `${discName(pressing, activeDiscIdx)} · ${pressing.discs[activeDiscIdx]?.label ?? ""} · Drag right to tuck back`;
 
   return (
     <div
@@ -2247,7 +2251,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       >
         <div
           ref={stageRef}
-          className={`sleeve-stage pkg-${pressing.packaging}`}
+          className={`sleeve-stage pkg-${pressing.packaging}${
+            pressing.discs.length === 0 ? " no-discs" : ""
+          }`}
           style={{ isolation: "isolate" }}
         >
           {Array.from({ length: pressing.discs.length }, (_, k) => {
@@ -2277,6 +2283,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                 data-disc-idx={i}
                 data-disc-layer={layer}
                 data-disc-spinning={spinningState}
+                data-packed={disc.medium}
                 data-testid={i === 0 ? "release-hero-vinyl-peek" : undefined}
                 className="vinyl-disc"
                 style={{ zIndex: 14 - i }}
@@ -2295,7 +2302,13 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                       patternSeed={`${releaseId}-${i}`}
                       discIdx={i}
                       coverSrc={coverSrc}
-                      sideLabel={isFlipped ? faces.back : faces.front}
+                      sideLabel={
+                        pressing.isVinyl && !disc.medium
+                          ? isFlipped
+                            ? faces.back
+                            : faces.front
+                          : undefined
+                      }
                       isBackFace={isFlipped}
                       paused={dragPortal?.idx === i}
                       onHitClick={handleHitClick}
@@ -2341,75 +2354,77 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         )}
       </div>
 
-      <div
-        data-testid="stage-swatch-controls"
-        data-collapsed={focusedMode ? "true" : "false"}
-        className="mobile-focus-collapse w-full max-w-[492px]"
-      >
-        <div className="collapse-inner">
-          <div className={`flex w-full flex-col items-center gap-2 ${animateMetaClass}`}>
-            <div className="flex flex-wrap justify-center gap-1.5">
-              {pressing.discs.map((disc, i) => {
-                const isLoadedPlaying = playingDiscIdx === i;
-                const isSpinningPlaying = isLoadedPlaying && isPlayingPreview;
-                const shownFace: DiscFace = displayedFaces[i] ?? "front";
-                const isLiquidDisc = disc.finish === "liquid";
-                return (
-                  <button
-                    key={`${releaseId}-swatch-${i}`}
-                    type="button"
-                    data-swatch-idx={i}
-                    data-swatch-playing={
-                      isSpinningPlaying ? "playing" : isLoadedPlaying ? "paused" : undefined
-                    }
-                    aria-label={`Highlight LP ${i + 1}: ${disc.label}`}
-                    aria-pressed={activeDiscIdx === i}
-                    onClick={() => {
-                      if (isClosing) return;
-                      dismissInteractHint(true);
-                      onSelectDisc(activeDiscIdx === i ? -1 : i);
-                    }}
-                    className={`disc-swatch-btn ${isCompact ? "compact" : ""} ${
-                      activeDiscIdx === i ? "active" : ""
-                    } ${isLoadedPlaying ? "is-playing" : ""}`}
-                  >
-                    <span
-                      className={`swatch-mini ${
-                        isLoadedPlaying ? (isLiquidDisc ? "is-liquid-playing" : "is-spinning") : ""
-                      }`}
-                      data-spin-state={isSpinningPlaying ? "running" : "paused"}
+      {pressing.discs.length > 0 && (
+        <div
+          data-testid="stage-swatch-controls"
+          data-collapsed={focusedMode ? "true" : "false"}
+          className="mobile-focus-collapse w-full max-w-[492px]"
+        >
+          <div className="collapse-inner">
+            <div className={`flex w-full flex-col items-center gap-2 ${animateMetaClass}`}>
+              <div className="flex flex-wrap justify-center gap-1.5">
+                {pressing.discs.map((disc, i) => {
+                  const isLoadedPlaying = playingDiscIdx === i;
+                  const isSpinningPlaying = isLoadedPlaying && isPlayingPreview;
+                  const shownFace: DiscFace = displayedFaces[i] ?? "front";
+                  const isLiquidDisc = disc.finish === "liquid";
+                  return (
+                    <button
+                      key={`${releaseId}-swatch-${i}`}
+                      type="button"
+                      data-swatch-idx={i}
+                      data-swatch-playing={
+                        isSpinningPlaying ? "playing" : isLoadedPlaying ? "paused" : undefined
+                      }
+                      aria-label={`Highlight ${discName(pressing, i)}: ${disc.label}`}
+                      aria-pressed={activeDiscIdx === i}
+                      onClick={() => {
+                        if (isClosing) return;
+                        dismissInteractHint(true);
+                        onSelectDisc(activeDiscIdx === i ? -1 : i);
+                      }}
+                      className={`disc-swatch-btn ${isCompact ? "compact" : ""} ${
+                        activeDiscIdx === i ? "active" : ""
+                      } ${isLoadedPlaying ? "is-playing" : ""}`}
                     >
-                      <VinylDiscSvg
-                        disc={disc}
-                        uid={`${releaseId}-${i}`}
-                        patternSeed={`${releaseId}-${i}`}
-                        coverSrc={coverSrc}
-                        isBackFace={shownFace === "back"}
-                        liveLiquid
-                        miniSpinState={
-                          isLoadedPlaying ? (isSpinningPlaying ? "running" : "paused") : undefined
-                        }
-                        mini
-                      />
-                    </span>
-                    <span>{isCompact ? `LP ${i + 1}` : `LP ${i + 1} · ${disc.label}`}</span>
-                    {isLoadedPlaying && activeDiscIdx !== i && (
                       <span
-                        className="now-playing-dot"
-                        data-playing={isSpinningPlaying ? "true" : "false"}
-                        aria-hidden="true"
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="min-h-[15px] text-center font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.62)]">
-              {readout}
+                        className={`swatch-mini ${
+                          isLoadedPlaying ? (isLiquidDisc ? "is-liquid-playing" : "is-spinning") : ""
+                        }`}
+                        data-spin-state={isSpinningPlaying ? "running" : "paused"}
+                      >
+                        <VinylDiscSvg
+                          disc={disc}
+                          uid={`${releaseId}-${i}`}
+                          patternSeed={`${releaseId}-${i}`}
+                          coverSrc={coverSrc}
+                          isBackFace={shownFace === "back"}
+                          liveLiquid
+                          miniSpinState={
+                            isLoadedPlaying ? (isSpinningPlaying ? "running" : "paused") : undefined
+                          }
+                          mini
+                        />
+                      </span>
+                      <span>{isCompact ? discName(pressing, i) : `${discName(pressing, i)} · ${disc.label}`}</span>
+                      {isLoadedPlaying && activeDiscIdx !== i && (
+                        <span
+                          className="now-playing-dot"
+                          data-playing={isSpinningPlaying ? "true" : "false"}
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="min-h-[15px] text-center font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.62)]">
+                {readout}
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
 
       {dragPortal &&
         createPortal(

@@ -18,11 +18,19 @@ from app.services.cover_service import (
     effective_cover_url,
     ensure_cover_thumbnail,
 )
+from app.services.media import (
+    is_non_vinyl_release,
+    is_vinyl_format,
+    other_medium,
+    release_other_medium,
+    shelf_releases,
+)
 from app.services.palette import (
     TRUE_PALETTES_CACHE_NAME,
     extract_true_cover_colors,
     load_true_palettes_cache,
 )
+from app.services.plex_service import plex_release_urls
 from app.services.preview_service import (
     infer_external_listen_label,
     is_valid_external_listen_url,
@@ -33,6 +41,15 @@ from app.services.valuation import extract_clean_artists, extract_format_tags
 logger = logging.getLogger(__name__)
 
 
+def _format_qty(fmt: dict[str, Any]) -> int:
+    raw_qty = fmt.get("qty")
+    try:
+        qty = int(str(raw_qty).strip()) if raw_qty is not None else 1
+    except (TypeError, ValueError):
+        qty = 1
+    return max(1, qty)
+
+
 def _count_release_discs(
     formats: list[dict[str, Any]],
     pressing_override: dict[str, Any] | None,
@@ -41,26 +58,13 @@ def _count_release_discs(
         override_count = len(pressing_override["discs"])
         if override_count > 0:
             return min(override_count, 8)
-    total = 0
-    for fmt in formats:
-        name = str(fmt.get("name") or "").lower()
-        descs = [str(d).lower() for d in (fmt.get("descriptions") or [])]
-        is_vinyl = (
-            "vinyl" in name
-            or "lp" in descs
-            or '12"' in descs
-            or '7"' in descs
-            or '10"' in descs
-        )
-        if not is_vinyl:
-            continue
-        raw_qty = fmt.get("qty")
-        try:
-            qty = int(str(raw_qty).strip()) if raw_qty is not None else 1
-        except (TypeError, ValueError):
-            qty = 1
-        total += max(1, qty)
-    return max(1, total)
+    medium = release_other_medium(formats)
+    counted = (
+        [fmt for fmt in formats if other_medium(fmt) == medium]
+        if medium
+        else [fmt for fmt in formats if is_vinyl_format(fmt)]
+    )
+    return max(1, sum(_format_qty(fmt) for fmt in counted))
 
 
 def _atomic_write_bytes(dest: Path, data: bytes) -> None:
@@ -284,7 +288,11 @@ def _resolve_stub_image_url(cover_url: str | None, public_url: str | None) -> st
 def _format_stub_pkg_summary(formats: list[dict[str, Any]], disc_count: int) -> str:
     tags = extract_format_tags(formats)
     is_box = "Box Set" in tags
-    base = f"{disc_count}×LP" if disc_count > 1 else "LP"
+    medium = release_other_medium(formats)
+    if medium is None:
+        base = f"{disc_count}×LP" if disc_count > 1 else "LP"
+    else:
+        base = f"{disc_count}×{medium[1]}" if disc_count > 1 else medium[0]
     return f"{base} Box Set" if is_box else base
 
 
@@ -426,7 +434,10 @@ def build_showcase_payload(
     github_url: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Path]]:
     """Build a strict allowlist public showcase JSON payload and cover file mapping."""
-    releases = store.list_releases()
+    releases = shelf_releases(
+        store.list_releases(),
+        show_non_vinyl=bool(store.get_settings().get("show_non_vinyl")),
+    )
     purchases = store.list_purchases()
     cover_overrides = store.list_cover_overrides()
     pressing_overrides = store.list_pressing_overrides()
@@ -436,6 +447,9 @@ def build_showcase_payload(
     true_palettes = load_true_palettes_cache(covers_dir.parent / TRUE_PALETTES_CACHE_NAME)
     previews_map = store.list_all_track_previews()
     meta_map = store.list_release_preview_meta()
+    plex_connection = store.get_plex_connection()
+    # Plex links only work for friends the server is shared with, so they stay opt-in.
+    plex_links = store.list_plex_links() if plex_connection["public_links"] else {}
     thumbs_dir = covers_dir / "thumbs"
 
     items: list[dict[str, Any]] = []
@@ -444,8 +458,10 @@ def build_showcase_payload(
     styles: set[str] = set()
     formats_set: set[str] = set()
     artists_by_lower: dict[str, str] = {}
+    artist_names: set[str] = set()
     series_names: set[str] = set()
     seen_release_ids: set[int] = set()
+    non_vinyl_ids: set[int] = set()
 
     for rel in releases:
         rid = int(rel["release_id"])
@@ -465,6 +481,8 @@ def build_showcase_payload(
         pressing_override = _sanitize_pressing_override(rid, pressing_overrides.get(rid))
         edition = _sanitize_edition(editions_map.get(rid))
         disc_count = _count_release_discs(formats, pressing_override)
+        if is_non_vinyl_release(formats):
+            non_vinyl_ids.add(rid)
 
         series_row = series_map.get(rid)
         series_tag: dict[str, str] | None = None
@@ -577,6 +595,12 @@ def build_showcase_payload(
             if ext_url
             else None
         )
+        plex_link = plex_links.get(rid)
+        plex_urls = (
+            plex_release_urls(plex_connection.get("server_id"), plex_link["rating_key"])
+            if plex_link
+            else None
+        )
 
         purchase_row = purchases.get(rid)
         raw_pdate = str(purchase_row.get("purchase_date") or "").strip() if purchase_row else ""
@@ -616,6 +640,7 @@ def build_showcase_payload(
                 "disc_count": disc_count,
                 "external_listen_url": ext_url,
                 "external_listen_label": ext_label,
+                **(plex_urls or {}),
                 "purchase_date": purchase_date,
             }
         )
@@ -625,6 +650,7 @@ def build_showcase_payload(
         formats_set.update(extract_format_tags(formats))
         for artist in extract_clean_artists(artists):
             artists_by_lower.setdefault(artist.casefold(), artist)
+            artist_names.add(artist)
 
     items.sort(key=lambda r: (r["title"].casefold(), r["release_id"]))
     items.sort(key=lambda r: r["purchase_date"] or "", reverse=True)
@@ -636,7 +662,9 @@ def build_showcase_payload(
         "pending_details": any(
             not (rel.get("details_fetched_at") or rel.get("tracklist")) for rel in releases
         ),
-        "total_discs": sum(i["disc_count"] for i in items),
+        "total_discs": sum(
+            i["disc_count"] for i in items if i["release_id"] not in non_vinyl_ids
+        ),
         "items": items,
         "facets": {
             "genres": sorted(genres, key=str.casefold),
@@ -644,6 +672,18 @@ def build_showcase_payload(
             "formats": sorted(formats_set, key=str.casefold),
             "artists": sorted(artists_by_lower.values(), key=str.casefold),
             "series": sorted(series_names, key=str.casefold),
+        },
+        # Public MusicBrainz sort names ("Dylan, Bob") for the exported artists only.
+        "artist_sort_names": {
+            name: sort_name
+            for name, sort_name in store.get_artist_sort_names().items()
+            if name in artist_names
+        },
+        # Official websites from MusicBrainz for the exported artists, http/https only.
+        "artist_websites": {
+            name: cleaned
+            for name, url in store.get_artist_websites().items()
+            if name in artist_names and (cleaned := _sanitize_public_url(url))
         },
     }
     return payload, covers_to_sync

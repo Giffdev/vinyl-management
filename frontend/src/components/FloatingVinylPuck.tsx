@@ -3,20 +3,20 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader2,
+  Music2,
   Pause,
   Play,
   SkipForward,
   Volume1,
   Volume2,
   VolumeX,
-  X,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { flipLiquidSim, pushLiquidMotion } from "../lib/liquidSim";
 import { prefersReducedMotion, useAnimatedMount } from "../lib/useAnimatedMount";
 import {
-  formatPreviewTime,
+  formatPreviewTimer,
   type NowPlayingMeta,
   type TrackPreviewState,
   usePreviewPlaybackTime,
@@ -37,6 +37,7 @@ const SUPPRESS_CLICK_TIMEOUT_MS = 250;
 
 export type PuckCorner = "bottom-right" | "bottom-left" | "top-right" | "top-left";
 export const PUCK_CORNER_STORAGE_KEY = "vinyl_puck_corner_v1";
+export const PUCK_DOCKED_STORAGE_KEY = "vinyl_puck_docked_v1";
 
 const VALID_PUCK_CORNERS: ReadonlySet<string> = new Set<PuckCorner>([
   "bottom-right",
@@ -55,6 +56,11 @@ const CORNER_POSITION_CLASSES: Record<PuckCorner, string> = {
   "top-left":
     "top-[calc(20px+env(safe-area-inset-top,0px))] left-[calc(16px+env(safe-area-inset-left,0px))] sm:top-7 sm:left-7",
 };
+
+const EDGE_TAB_VERTICAL_CLASSES = {
+  bottom: "bottom-[calc(20px+env(safe-area-inset-bottom,0px))] sm:bottom-7",
+  top: "top-[calc(20px+env(safe-area-inset-top,0px))] sm:top-7",
+} as const;
 
 const PUCK_BADGE_CLS =
   "flex h-6 w-6 items-center justify-center rounded-full bg-[#15120f]/90 ring-1 ring-[var(--puck-accent)] text-[var(--puck-accent)] shadow-[0_2px_6px_rgba(0,0,0,0.6)]";
@@ -78,6 +84,24 @@ function writeSavedPuckCorner(corner: PuckCorner): void {
   }
 }
 
+export function readSavedPuckDocked(): boolean {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return false;
+    return window.localStorage.getItem(PUCK_DOCKED_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeSavedPuckDocked(docked: boolean): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    window.localStorage.setItem(PUCK_DOCKED_STORAGE_KEY, docked ? "1" : "0");
+  } catch {
+    // ignore storage quota/privacy mode failures
+  }
+}
+
 function pickPuckCorner(centerX: number, centerY: number, vx: number, vy: number, useMomentum: boolean): PuckCorner {
   const projX = useMomentum ? centerX + clamp(vx * 140, -220, 220) : centerX;
   const projY = useMomentum ? centerY + clamp(vy * 140, -220, 220) : centerY;
@@ -94,9 +118,7 @@ function clamp(v: number, lo: number, hi: number): number {
 function PuckTimeLabel({ preview }: { preview: TrackPreviewState }) {
   const { currentTime, duration } = usePreviewPlaybackTime(preview);
   return (
-    <span className="shrink-0">
-      {formatPreviewTime(currentTime)} / {formatPreviewTime(duration)}
-    </span>
+    <span className="shrink-0">{formatPreviewTimer(currentTime, duration)}</span>
   );
 }
 
@@ -143,10 +165,12 @@ export interface FloatingVinylPuckProps {
   canJump?: boolean;
   jumpLabel?: string;
   onJump?: () => void;
-  onDismiss: () => void;
+  onDismiss?: () => void;
   isViewingPlayingAlbum?: boolean;
   corner?: PuckCorner;
   onCornerChange?: (corner: PuckCorner) => void;
+  docked?: boolean;
+  onDockedChange?: (docked: boolean) => void;
 }
 
 export function FloatingVinylPuck({
@@ -158,15 +182,19 @@ export function FloatingVinylPuck({
   canJump = false,
   jumpLabel,
   onJump,
-  onDismiss,
   isViewingPlayingAlbum = false,
   corner,
   onCornerChange,
+  docked,
+  onDockedChange,
 }: FloatingVinylPuckProps) {
   const { mounted, exiting } = useAnimatedMount(open, 250);
   const [expanded, setExpanded] = useState(false);
   const [internalCorner, setInternalCorner] = useState<PuckCorner>(
     () => corner ?? readSavedPuckCorner(),
+  );
+  const [internalDocked, setInternalDocked] = useState<boolean>(
+    () => docked ?? readSavedPuckDocked(),
   );
   const [isDragging, setIsDragging] = useState(false);
   const [previewCorner, setPreviewCorner] = useState<PuckCorner | null>(null);
@@ -179,7 +207,28 @@ export function FloatingVinylPuck({
     }
   }, [corner]);
 
+  useEffect(() => {
+    if (docked !== undefined) {
+      setInternalDocked(docked);
+    }
+  }, [docked]);
+
   const effectiveCorner: PuckCorner = corner ?? internalCorner;
+  const effectiveDocked: boolean = docked ?? internalDocked;
+  const lastDockedRef = useRef<boolean>(effectiveDocked);
+  if (open) {
+    lastDockedRef.current = effectiveDocked;
+  }
+  const visualDocked = open ? effectiveDocked : lastDockedRef.current;
+  const wasOpenForDockResetRef = useRef(open);
+  useEffect(() => {
+    const prevOpen = wasOpenForDockResetRef.current;
+    wasOpenForDockResetRef.current = open;
+    if (docked === undefined && prevOpen && !open) {
+      setInternalDocked(false);
+      writeSavedPuckDocked(false);
+    }
+  }, [open, docked]);
   const hasVolumeControl = Boolean(preview.toggleMute || preview.setVolume);
   const volumeSupported = preview.volumeSupported ?? true;
   const currentVolume =
@@ -203,18 +252,24 @@ export function FloatingVinylPuck({
   if (open && meta) {
     lastMetaRef.current = meta;
   }
-  const liveShowDismiss = open && !expanded && !preview.isPlaying && !preview.isLoading;
-  const lastShowDismissRef = useRef(false);
+  const liveShowTuck = open && !effectiveDocked && !expanded && !isDragging;
+  const lastShowTuckRef = useRef(false);
   if (open) {
-    lastShowDismissRef.current = liveShowDismiss;
+    lastShowTuckRef.current = liveShowTuck;
   }
-  const showDismiss = open ? liveShowDismiss : lastShowDismissRef.current;
+  const showTuck = open ? liveShowTuck : lastShowTuckRef.current;
 
   const activeMeta = open && meta ? meta : lastMetaRef.current;
   const isRendered = Boolean(mounted && activeMeta);
 
   const [displayedMeta, setDisplayedMeta] = useState<NowPlayingMeta | null>(() => activeMeta);
   const [discTransitionKind, setDiscTransitionKind] = useState<"none" | "flip" | "swap">("none");
+  const [coverFailed, setCoverFailed] = useState(false);
+
+  const displayedCoverSrc = (displayedMeta ?? activeMeta)?.coverSrc ?? null;
+  useEffect(() => {
+    setCoverFailed(false);
+  }, [displayedCoverSrc]);
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const puckRef = useRef<HTMLDivElement | null>(null);
@@ -316,12 +371,40 @@ export function FloatingVinylPuck({
     preview.setVolume(next);
   };
 
+  const setDockedState = useCallback(
+    (next: boolean) => {
+      if (docked === undefined) {
+        setInternalDocked(next);
+        writeSavedPuckDocked(next);
+      }
+      onDockedChange?.(next);
+    },
+    [docked, onDockedChange],
+  );
+
+  const handleTuck = useCallback(() => {
+    clearHoverCloseTimer();
+    setVolumePopoverOpen(false);
+    setExpanded(false);
+    cancelSnapAnim();
+    setDockedState(true);
+  }, [clearHoverCloseTimer, cancelSnapAnim, setDockedState]);
+
   useEffect(() => {
-    if (!expanded || isDragging || exiting || !open || !volumeSupported) {
+    if (effectiveDocked) {
+      clearHoverCloseTimer();
+      setVolumePopoverOpen(false);
+      setExpanded(false);
+      cancelSnapAnim();
+    }
+  }, [effectiveDocked, clearHoverCloseTimer, cancelSnapAnim]);
+
+  useEffect(() => {
+    if (!expanded || effectiveDocked || isDragging || exiting || !open || !volumeSupported) {
       clearHoverCloseTimer();
       setVolumePopoverOpen(false);
     }
-  }, [expanded, isDragging, exiting, open, volumeSupported, clearHoverCloseTimer]);
+  }, [expanded, effectiveDocked, isDragging, exiting, open, volumeSupported, clearHoverCloseTimer]);
 
   useEffect(() => {
     if (!volumePopoverOpen) return;
@@ -659,7 +742,7 @@ export function FloatingVinylPuck({
           ? "swap"
           : "none";
 
-    if (kind === "none") {
+    if (kind === "none" || (prev && prev.releaseId === meta.releaseId && meta.hasDisc === false)) {
       if (discAnimRef.current === null) {
         setDisplayedMeta(meta);
       }
@@ -810,7 +893,8 @@ export function FloatingVinylPuck({
   }
 
   const shownMeta = displayedMeta ?? activeMeta;
-  const isShownLiquid = shownMeta.disc.finish === "liquid";
+  const shownHasDisc = shownMeta.hasDisc !== false;
+  const isShownLiquid = shownHasDisc && shownMeta.disc.finish === "liquid";
   const shownSeed = `${shownMeta.releaseId}-${shownMeta.discIdx}`;
   isShownLiquidRef.current = isShownLiquid;
   shownSeedRef.current = shownSeed;
@@ -819,6 +903,8 @@ export function FloatingVinylPuck({
   const accentColor = activeMeta.accentColor || "#d6a054";
   const ExpandIcon = isLeft ? ChevronRight : ChevronLeft;
   const RetractIcon = isLeft ? ChevronLeft : ChevronRight;
+  const TuckIcon = isLeft ? ChevronLeft : ChevronRight;
+  const RestoreIcon = isLeft ? ChevronRight : ChevronLeft;
   const VolumeIcon = isEffectivelyMuted
     ? VolumeX
     : volumeSupported && currentVolume > 0 && currentVolume < 0.5
@@ -835,14 +921,23 @@ export function FloatingVinylPuck({
   const pos = (activeMeta.position || "").trim();
   const trackTitle = activeMeta.title || preview.playingTitle || activeMeta.disc.label;
   const trackLine = pos ? `${pos} · ${trackTitle}` : trackTitle;
+  const unitLabel = activeMeta.unit || "LP";
+  const discTag = activeMeta.disc.medium
+    ? activeMeta.sideLabel || activeMeta.disc.medium
+    : `${unitLabel} ${activeMeta.discIdx + 1}`;
   const metaLabel =
     activeMeta.discCount > 1
-      ? `LP ${activeMeta.discIdx + 1} · ${activeMeta.sideLabel}`
+      ? activeMeta.sideLabel && activeMeta.sideLabel !== discTag
+        ? `${discTag} · ${activeMeta.sideLabel}`
+        : discTag
       : activeMeta.sideLabel || activeMeta.releaseTitle;
   const animClass = exiting ? "floating-puck-slide-out" : "floating-puck-pop-in";
   const resolvedJumpLabel = jumpLabel || "Open playing album";
-  const trayTabIndex = expanded ? 0 : -1;
-  const showVolumePopover = expanded && volumeSupported && volumePopoverOpen && !isDragging;
+  const trayTabIndex = expanded && !visualDocked ? 0 : -1;
+  const showVolumePopover =
+    expanded && !visualDocked && volumeSupported && volumePopoverOpen && !isDragging;
+  const showEdgeTab = open && effectiveDocked;
+  const showEdgePlayingDot = preview.isPlaying || preview.isLoading;
 
   return (
     <>
@@ -860,9 +955,16 @@ export function FloatingVinylPuck({
         className={`pointer-events-none fixed z-[32] ${CORNER_POSITION_CLASSES[effectiveCorner]}`}
       >
         <div
+          data-docked={visualDocked ? "true" : "false"}
+          data-side={isLeft ? "left" : "right"}
+          aria-hidden={visualDocked || undefined}
+          className={`floating-puck-dock-shell ${visualDocked ? "pointer-events-none" : ""}`.trim()}
+        >
+        <div
           ref={puckRef}
           data-testid="floating-vinyl-puck"
           data-corner={effectiveCorner}
+          data-docked={visualDocked ? "true" : "false"}
           data-dragging={isDragging ? "true" : "false"}
           data-state={exiting ? "exiting" : "open"}
           data-expanded={expanded ? "true" : "false"}
@@ -875,7 +977,7 @@ export function FloatingVinylPuck({
             ["--puck-accent" as string]: accentColor,
             ["--puck-exit-x" as string]: isLeft ? "-76px" : "76px",
           }}
-          className={`pointer-events-auto relative inline-flex items-center ${isLeft ? "flex-row-reverse " : ""}rounded-full bg-[#191512] shadow-[0_14px_34px_rgba(0,0,0,0.74)] ring-1 ring-[rgba(246,241,232,0.18)] ${animClass}`.trim()}
+          className={`${visualDocked ? "pointer-events-none" : "pointer-events-auto"} relative inline-flex items-center ${isLeft ? "flex-row-reverse " : ""}rounded-full bg-[#191512] shadow-[0_14px_34px_rgba(0,0,0,0.74)] ring-1 ring-[rgba(246,241,232,0.18)] ${animClass}`.trim()}
         >
           <div
             data-expanded={expanded ? "true" : "false"}
@@ -1007,14 +1109,14 @@ export function FloatingVinylPuck({
 
                 <button
                   type="button"
-                  data-testid="floating-puck-stop-btn"
+                  data-testid="floating-puck-tray-tuck-btn"
                   tabIndex={trayTabIndex}
-                  aria-label="Stop and dismiss preview"
-                  title="Stop preview"
-                  onClick={onDismiss}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[rgba(246,241,232,0.14)] text-[rgba(246,241,232,0.58)] transition hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8] active:scale-[0.93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)]"
+                  aria-label="Tuck mini player to edge"
+                  title="Tuck to edge"
+                  onClick={handleTuck}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[rgba(246,241,232,0.14)] text-[rgba(246,241,232,0.58)] transition hover:border-[var(--puck-accent)] hover:text-[#f6f1e8] active:scale-[0.93] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)]"
                 >
-                  <X className="h-3 w-3" />
+                  <TuckIcon className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
@@ -1025,6 +1127,7 @@ export function FloatingVinylPuck({
           ref={toggleBtnRef}
           type="button"
           data-testid="floating-puck-toggle-btn"
+          tabIndex={visualDocked ? -1 : 0}
           aria-expanded={expanded}
           aria-label={expanded ? "Collapse mini player" : "Expand mini player"}
           title={`${trackLine} — ${activeMeta.releaseTitle} · Click to ${expanded ? "collapse" : "expand"} · Drag to move`}
@@ -1104,22 +1207,46 @@ export function FloatingVinylPuck({
               data-displayed-face={shownMeta.face}
               className="block h-full w-full will-change-transform"
             >
-              <span
-                data-spin-state={preview.isPlaying ? "running" : "paused"}
-                className={`${isShownLiquid ? "" : "now-playing-mini-spin "}block h-full w-full overflow-hidden rounded-full [&_svg]:block [&_svg]:h-full [&_svg]:w-full`}
-              >
-                <VinylDiscSvg
-                  disc={shownMeta.disc}
-                  uid={`floating-puck-${shownMeta.releaseId}-${shownMeta.discIdx}`}
-                  patternSeed={shownSeed}
-                  coverSrc={shownMeta.coverSrc}
-                  sideLabel={shownMeta.sideLabel}
-                  isBackFace={shownMeta.face === "back"}
-                  mini
-                  liveLiquid
-                  miniSpinState={preview.isPlaying ? "running" : "paused"}
-                />
-              </span>
+              {shownHasDisc ? (
+                <span
+                  data-spin-state={preview.isPlaying ? "running" : "paused"}
+                  className={`${isShownLiquid ? "" : "now-playing-mini-spin "}block h-full w-full overflow-hidden rounded-full [&_svg]:block [&_svg]:h-full [&_svg]:w-full`}
+                >
+                  <VinylDiscSvg
+                    disc={shownMeta.disc}
+                    uid={`floating-puck-${shownMeta.releaseId}-${shownMeta.discIdx}`}
+                    patternSeed={shownSeed}
+                    coverSrc={shownMeta.coverSrc}
+                    sideLabel={shownMeta.sideLabel}
+                    isBackFace={shownMeta.face === "back"}
+                    mini
+                    liveLiquid
+                    miniSpinState={preview.isPlaying ? "running" : "paused"}
+                  />
+                </span>
+              ) : (
+                <span
+                  data-testid="floating-puck-cover-art"
+                  data-puck-media="cover"
+                  data-spin-state="static"
+                  className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[#201b16] ring-1 ring-inset ring-[rgba(246,241,232,0.18)]"
+                >
+                  {shownMeta.coverSrc && !coverFailed ? (
+                    <img
+                      src={shownMeta.coverSrc}
+                      alt=""
+                      draggable={false}
+                      onError={() => setCoverFailed(true)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <Music2
+                      className="h-4 w-4 text-[var(--puck-accent)]"
+                      aria-hidden="true"
+                    />
+                  )}
+                </span>
+              )}
             </span>
           </span>
 
@@ -1237,20 +1364,45 @@ export function FloatingVinylPuck({
           </div>
         )}
 
-        {showDismiss && (
+        {showTuck && (
           <button
             type="button"
-            data-testid="floating-puck-dismiss-btn"
-            aria-label="Stop and dismiss preview"
-            title="Stop preview"
-            onClick={onDismiss}
-            className={`absolute ${isLeft ? "-left-1" : "-right-1"} -top-1 z-10 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[rgba(246,241,232,0.28)] bg-[#1d1915] text-[rgba(246,241,232,0.85)] shadow-[0_4px_10px_rgba(0,0,0,0.6)] transition hover:border-[var(--puck-accent)] hover:text-[#f6f1e8] active:scale-[0.92]`}
+            data-testid="floating-puck-tuck-btn"
+            aria-label="Tuck mini player to edge"
+            title="Tuck to edge"
+            onClick={handleTuck}
+            className={`absolute ${isLeft ? "-left-1" : "-right-1"} -top-1 z-10 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[rgba(246,241,232,0.28)] bg-[#1d1915] text-[rgba(246,241,232,0.85)] shadow-[0_4px_10px_rgba(0,0,0,0.6)] transition hover:border-[var(--puck-accent)] hover:text-[#f6f1e8] active:scale-[0.92] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)]`}
           >
-            <X className="h-3 w-3" />
+            <TuckIcon className="h-3 w-3" />
           </button>
         )}
       </div>
+      </div>
     </div>
+      <button
+        type="button"
+        data-testid="floating-puck-edge-tab"
+        data-side={isLeft ? "left" : "right"}
+        data-corner={effectiveCorner}
+        data-visible={showEdgeTab ? "true" : "false"}
+        data-puck-state={preview.isPlaying ? "playing" : "paused"}
+        aria-hidden={!showEdgeTab || undefined}
+        tabIndex={showEdgeTab ? 0 : -1}
+        aria-label="Show mini player"
+        title={`Show mini player · ${trackLine}`}
+        style={{ ["--puck-accent" as string]: accentColor }}
+        onClick={() => setDockedState(false)}
+        className={`floating-puck-edge-tab fixed z-[32] flex h-[50px] w-[25px] flex-col items-center justify-center gap-1 border bg-[#191512] text-[var(--puck-accent)] shadow-[0_10px_24px_rgba(0,0,0,0.68)] hover:bg-[#221c17] hover:text-[#f6f1e8] active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--puck-accent)] sm:h-[54px] sm:w-[27px] ${EDGE_TAB_VERTICAL_CLASSES[isBottom ? "bottom" : "top"]} ${isLeft ? "left-0 rounded-r-full border-l-0 pr-1" : "right-0 rounded-l-full border-r-0 pl-1"}`}
+      >
+        {showEdgePlayingDot && (
+          <span
+            data-testid="floating-puck-edge-playing-dot"
+            aria-hidden="true"
+            className="h-1.5 w-1.5 rounded-full bg-[var(--puck-accent)] animate-pulse motion-reduce:animate-none"
+          />
+        )}
+        <RestoreIcon className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
     </>
   );
 }

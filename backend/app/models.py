@@ -267,6 +267,7 @@ class TrackItem(BaseModel):
     duration: str = ""
     type: str = "track"
     preview_url: str | None = None
+    plex_stream_url: str | None = None
     matched_title: str | None = None
     matched_artist: str | None = None
     match_score: float | None = None
@@ -381,6 +382,8 @@ class ReleaseDetail(ReleaseSummary):
     cover_palette: CoverPaletteInfo | None = None
     external_listen_url: str | None = None
     external_listen_label: str | None = None
+    plex_url: str | None = None
+    plex_app_url: str | None = None
     edition_hint: EditionHint | None = None
 
 
@@ -414,6 +417,10 @@ class CollectionResponse(BaseModel):
     facets: CollectionFacets
     total: int
     price_floor_usd: float
+    # Artist name -> MusicBrainz sort name ("Dylan, Bob"), for "Last name" sorting.
+    artist_sort_names: dict[str, str] = Field(default_factory=dict)
+    # Artist name -> official website (http/https) listed on MusicBrainz.
+    artist_websites: dict[str, str] = Field(default_factory=dict)
 
 
 class PortfolioSeriesPoint(BaseModel):
@@ -729,6 +736,43 @@ class WantlistAlertRecord(BaseModel):
     num_for_sale: int | None = None
     acknowledged: bool = False
     created_at: str
+    notify_status: str | None = None
+    notified_at: str | None = None
+    notify_error: str | None = None
+
+
+class DiscordNotificationStatus(BaseModel):
+    webhook_configured: bool
+    ready: bool
+    enabled: bool
+    webhook_id_masked: str | None = None
+    thread_id_source: Literal["env", "settings", "none"]
+    effective_thread_id: str | None = None
+    last_sent_at: str | None = None
+    last_status: str | None = None
+    last_error: str | None = None
+
+
+class TelegramNotificationStatus(BaseModel):
+    bot_configured: bool
+    chat_configured: bool
+    ready: bool
+    enabled: bool
+    chat_id_source: Literal["env", "settings", "none"]
+    chat_id_masked: str | None = None
+    thread_id_source: Literal["env", "settings", "none"]
+    effective_thread_id: int | None = None
+    last_sent_at: str | None = None
+    last_status: str | None = None
+    last_error: str | None = None
+    discord: DiscordNotificationStatus | None = None
+
+
+class TelegramTestResponse(BaseModel):
+    ok: bool
+    used_photo: bool = False
+    detail: str
+    sent_at: str | None = None
 
 
 class WantlistDetail(WantlistItem):
@@ -812,6 +856,12 @@ class AppSettings(BaseModel):
     wantlist_normal_interval_minutes: int = Field(default=30, ge=5, le=1440)
     wantlist_drop_pct_threshold: float = Field(default=15.0, ge=1.0, le=95.0)
     wantlist_alert_cooldown_hours: int = Field(default=24, ge=1, le=720)
+    show_non_vinyl: bool = False
+    telegram_enabled: bool = True
+    telegram_chat_id: str = ""
+    telegram_thread_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    discord_enabled: bool = True
+    discord_thread_id: str = ""
 
 
 class SettingsUpdate(BaseModel):
@@ -831,6 +881,12 @@ class SettingsUpdate(BaseModel):
     wantlist_normal_interval_minutes: int | None = Field(default=None, ge=5, le=1440)
     wantlist_drop_pct_threshold: float | None = Field(default=None, ge=1.0, le=95.0)
     wantlist_alert_cooldown_hours: int | None = Field(default=None, ge=1, le=720)
+    show_non_vinyl: bool | None = None
+    telegram_enabled: bool | None = None
+    telegram_chat_id: str | None = None
+    telegram_thread_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    discord_enabled: bool | None = None
+    discord_thread_id: str | None = None
 
 
 class SyncStatus(BaseModel):
@@ -1433,6 +1489,46 @@ class PreviewUpgradeExtendedResponse(BaseModel):
     upgraded: int = 0
     unchanged: int = 0
     albums_fetched: int = 0
+
+
+class PlexStatusResponse(BaseModel):
+    signed_in: bool = False
+    server_id: str | None = None
+    server_name: str | None = None
+    public_links: bool = False
+    matched_at: str | None = None
+    linked_count: int = 0
+    release_count: int = 0
+    album_count: int | None = None
+    matching: bool = False
+    last_error: str | None = None
+
+
+class PlexPinResponse(BaseModel):
+    pin_id: int
+    auth_url: str
+
+
+class PlexPinCheckResponse(BaseModel):
+    signed_in: bool
+
+
+class PlexServer(BaseModel):
+    id: str
+    name: str
+    owned: bool
+
+
+class PlexServersResponse(BaseModel):
+    servers: list[PlexServer]
+
+
+class PlexServerInput(BaseModel):
+    server_id: str = Field(min_length=1, max_length=128)
+
+
+class PlexSettingsInput(BaseModel):
+    public_links: bool
 
 
 class ResolvePreviewResponse(BaseModel):

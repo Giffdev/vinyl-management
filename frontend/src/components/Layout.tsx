@@ -4,6 +4,7 @@ import { formatPct, formatRelativeTime } from "../lib/format";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type { NavTab, SyncStatus } from "../types";
+import { RoomLightControl } from "./RoomLightControl";
 
 interface LayoutProps {
   activeTab: NavTab;
@@ -25,6 +26,7 @@ interface LayoutProps {
   showLogout?: boolean;
   onLogout?: () => void;
   readOnly?: boolean;
+  topBanner?: ReactNode;
   children: ReactNode;
 }
 
@@ -56,6 +58,7 @@ export function Layout({
   showLogout = false,
   onLogout,
   readOnly = false,
+  topBanner = null,
   children,
 }: LayoutProps) {
   const running = syncStatus?.progress.running ?? false;
@@ -102,6 +105,7 @@ export function Layout({
         className="layout-header-collapse relative z-30 shrink-0"
       >
         <div className="collapse-inner">
+          {topBanner}
           <header
             aria-hidden={hideHeader || undefined}
             data-immersive={immersiveHeader ? "true" : "false"}
@@ -122,6 +126,7 @@ export function Layout({
                   Read-only
                 </span>
               )}
+              <RoomLightControl toneClassName={mutedChromeText} />
               <button
                 type="button"
                 onClick={onQuickSync}
@@ -228,6 +233,7 @@ export function Layout({
                   Read-only
                 </span>
               )}
+              <RoomLightControl toneClassName={mutedChromeText} />
               <button
                 type="button"
                 onClick={onQuickSync}
