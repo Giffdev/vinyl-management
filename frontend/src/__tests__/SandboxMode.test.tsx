@@ -934,7 +934,9 @@ describe("sandbox UI integration", () => {
     expect(screen.queryByText(/Portfolio Value \(Fallback\)/i)).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: /collector dna/i }));
-    expect(await screen.findByTestId("dna-vinyl-only-empty")).toBeInTheDocument();
+    // The CD-only pack is profiled as CDs, while live rarity and style stats stay hidden.
+    expect(await screen.findByText("Format & Edition Breakdowns")).toBeInTheDocument();
+    expect(screen.queryByTestId("dna-vinyl-only-empty")).not.toBeInTheDocument();
     expect(screen.queryByText(/Rarity & Demand Insights/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Top Styles/i)).not.toBeInTheDocument();
   });

@@ -17,12 +17,22 @@ import {
 import { ColorSpectrumLab } from "../components/ColorSpectrumLab";
 import { CoverArt } from "../components/CoverArt";
 import { PhysicsPressingCrate } from "../components/PhysicsPressingCrate";
-import { PressingBreakdownSection } from "../components/PressingBreakdownSection";
+import {
+  DnaMediaFilter,
+  MediaBreakdownSection,
+  PressingBreakdownSection,
+} from "../components/PressingBreakdownSection";
 import { api } from "../lib/api";
 import { withCoverWidth } from "../lib/coverUrl";
 import { formatPct, formatUsd } from "../lib/format";
-import { isNonVinylRelease } from "../lib/media";
-import { computePressingBreakdown } from "../lib/pressingBreakdown";
+import {
+  dnaMediaScopes,
+  filterByMediaScope,
+  isNonVinylRelease,
+  resolveDnaMediaScope,
+  VINYL_MEDIUM,
+} from "../lib/media";
+import { computeMediaBreakdown, computePressingBreakdown } from "../lib/pressingBreakdown";
 import { prepareTransitionFromElement } from "../lib/transitionOrigin";
 import { useSlidingPill } from "../lib/useSlidingPill";
 import type {
@@ -252,6 +262,19 @@ export const StatsPage = memo(function StatsPage({
   const localPressingBreakdown = useMemo(
     () => (sandboxReplaceMode ? computePressingBreakdown(pressingItems) : null),
     [sandboxReplaceMode, pressingItems],
+  );
+
+  const dnaScopes = useMemo(() => dnaMediaScopes(items), [items]);
+  const [chosenDnaScope, setChosenDnaScope] = useState<string | null>(null);
+  const dnaScope = resolveDnaMediaScope(dnaScopes, chosenDnaScope);
+  const dnaItems = useMemo(() => filterByMediaScope(items, dnaScope), [items, dnaScope]);
+  const crateItems = useMemo(
+    () => dnaItems.filter((item) => !isNonVinylRelease(item.formats)),
+    [dnaItems],
+  );
+  const mediaBreakdown = useMemo(
+    () => (dnaScope === VINYL_MEDIUM.type ? null : computeMediaBreakdown(dnaItems)),
+    [dnaScope, dnaItems],
   );
 
   const [range, setRange] = useState<RangeKey>("ALL");
@@ -936,26 +959,25 @@ export const StatsPage = memo(function StatsPage({
         ) : null)}
 
       {currentSubTab === "dna" && (
-        <div role="tabpanel" aria-label="Collector DNA" className="space-y-6 sm:space-y-8">
-          {pressingItems.length === 0 ? (
+        <div
+          role="tabpanel"
+          aria-label="Collector DNA"
+          className="space-y-6 sm:space-y-8 [&>.border-b+section]:border-t-0"
+        >
+          <DnaMediaFilter scopes={dnaScopes} value={dnaScope} onChange={setChosenDnaScope} />
+          {dnaItems.length === 0 ? (
             <div
               data-testid="dna-vinyl-only-empty"
               className="border-b border-ink/[0.12] py-16 text-center"
             >
               <Palette className="mx-auto h-6 w-6 text-accent" />
               <h2 className="mt-3 font-serif text-xl text-ink">
-                {items.length > 0
-                  ? "No vinyl pressings in this view"
-                  : sandboxReplaceMode
-                    ? "Sandbox Collector DNA is empty"
-                    : "No vinyl pressings yet"}
+                {sandboxReplaceMode ? "Sandbox Collector DNA is empty" : "No vinyl pressings yet"}
               </h2>
               <p className="mx-auto mt-1 max-w-md text-xs text-muted">
-                {items.length > 0
-                  ? "Collector DNA profiles vinyl pressings only. Add a vinyl release to explore the sleeve spectrum, wax crate, and finish breakdown."
-                  : sandboxReplaceMode
-                    ? "Hide-my-collection sandbox mode is active with no mock releases loaded yet."
-                    : "Sync a vinyl release to explore the sleeve spectrum, wax crate, and finish breakdown."}
+                {sandboxReplaceMode
+                  ? "Hide-my-collection sandbox mode is active with no mock releases loaded yet."
+                  : "Sync a vinyl release to explore the sleeve spectrum, wax crate, and finish breakdown."}
               </p>
               {sandboxReplaceMode && onOpenSandboxDrawer && (
                 <button
@@ -971,7 +993,7 @@ export const StatsPage = memo(function StatsPage({
           ) : (
             <>
               <ColorSpectrumLab
-                items={pressingItems}
+                items={dnaItems}
                 palettes={mergedPalettes}
                 paletteStatus={
                   sandboxReplaceMode
@@ -984,12 +1006,14 @@ export const StatsPage = memo(function StatsPage({
                 formatCoverSrc={formatDnaCoverSrc}
               />
 
-              <PhysicsPressingCrate
-                items={pressingItems}
-                onOpenRelease={handleOpenLabRelease}
-                paused={overlayOpen}
-                formatCoverSrc={formatDnaCoverSrc}
-              />
+              {crateItems.length > 0 && (
+                <PhysicsPressingCrate
+                  items={crateItems}
+                  onOpenRelease={handleOpenLabRelease}
+                  paused={overlayOpen}
+                  formatCoverSrc={formatDnaCoverSrc}
+                />
+              )}
             </>
           )}
 
@@ -1129,7 +1153,9 @@ export const StatsPage = memo(function StatsPage({
           )}
 
           {/* Pressing & Variant Breakdowns */}
-          {hasPressingBreakdown && pressingBreakdown ? (
+          {mediaBreakdown ? (
+            dnaItems.length > 0 && <MediaBreakdownSection breakdown={mediaBreakdown} />
+          ) : hasPressingBreakdown && pressingBreakdown ? (
             <PressingBreakdownSection breakdown={pressingBreakdown} />
           ) : !sandboxReplaceMode && stats ? (
             <section className="border-t border-ink/[0.12] pt-6">

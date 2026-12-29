@@ -2448,7 +2448,7 @@ describe("ShowcaseApp", () => {
     }
   });
 
-  it("counts CDs as CDs in a CD-only header and shows vinyl-only DNA empty state", async () => {
+  it("counts CDs as CDs in a CD-only header and profiles them in Collector DNA", async () => {
     const cdOnlyData: ShowcaseCollectionData = {
       title: "Demo Optical Shelf",
       generated_at: "2026-12-28T09:00:00Z",
@@ -2503,10 +2503,12 @@ describe("ShowcaseApp", () => {
     expect(await screen.findByText("1 Release · 2 CDs")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Collector DNA" }));
-    expect(await screen.findByText("0 Records · 0 LPs")).toBeInTheDocument();
-    expect(
-      screen.getByText(/Collector DNA profiles vinyl pressings only/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("1 Record · 2 CDs")).toBeInTheDocument();
+    // A single medium needs no media picker; CDs get the format breakdown, not vinyl finishes.
+    expect(screen.queryByRole("radiogroup", { name: "Collector DNA media" })).not.toBeInTheDocument();
+    expect(screen.getByText("Format & Edition Breakdowns")).toBeInTheDocument();
+    expect(screen.getByText("2×CD")).toBeInTheDocument();
+    expect(screen.queryByText("Vinyl Finish Mix")).not.toBeInTheDocument();
   });
 
   it("hides floating puck jump button when viewing a playing non-disc release", async () => {

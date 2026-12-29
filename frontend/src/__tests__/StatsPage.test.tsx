@@ -571,4 +571,67 @@ describe("StatsPage Portfolio & Collector DNA sub-tabs", () => {
     expect(screen.getByRole("button", { name: /All Discs\s*1/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /All Colored\s*1/i })).toBeInTheDocument();
   });
+
+  it("scopes Collector DNA to vinyl by default and switches to CD or all media", () => {
+    vi.spyOn(api, "getCoverPalettes").mockResolvedValue({ palettes: {} });
+    const cd = {
+      ...makeRelease(2, "Compact Edition", "Silver"),
+      formats: [{ name: "CD", qty: "2", text: "", descriptions: ["Album", "Limited Edition"] }],
+    };
+
+    const { rerender } = render(
+      <StatsPage
+        items={[makeRelease(1, "Crimson Tide", "Red Splatter"), cd]}
+        stats={BASE_STATS}
+        activeSubTab="dna"
+        loading={false}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+
+    const media = screen.getByRole("radiogroup", { name: "Collector DNA media" });
+    expect(within(media).getAllByRole("radio").map((r) => r.textContent)).toEqual([
+      "Vinyl",
+      "CD",
+      "All",
+    ]);
+    expect(within(media).getByRole("radio", { name: "Vinyl" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: /All Discs\s*1/i })).toBeInTheDocument();
+    expect(screen.getByText("Formats & Editions")).toBeInTheDocument();
+    expect(screen.queryByText("Format & Edition Breakdowns")).not.toBeInTheDocument();
+
+    fireEvent.click(within(media).getByRole("radio", { name: "CD" }));
+    expect(within(media).getByRole("radio", { name: "CD" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(screen.queryByRole("button", { name: /All Discs/i })).not.toBeInTheDocument();
+    expect(screen.getByText("Format & Edition Breakdowns")).toBeInTheDocument();
+    expect(screen.getByText("1 release · 2 CDs")).toBeInTheDocument();
+    expect(screen.getByText("2×CD")).toBeInTheDocument();
+    expect(screen.getByText("Limited Edition")).toBeInTheDocument();
+    expect(screen.queryByText("Media Mix")).not.toBeInTheDocument();
+    expect(screen.queryByText("Formats & Editions")).not.toBeInTheDocument();
+
+    fireEvent.click(within(media).getByRole("radio", { name: "All" }));
+    expect(screen.getByText("Media Mix")).toBeInTheDocument();
+    expect(screen.getByText("2 releases · 1 LP · 2 CDs")).toBeInTheDocument();
+    // The crate still holds only the record.
+    expect(screen.getByRole("button", { name: /All Discs\s*1/i })).toBeInTheDocument();
+
+    rerender(
+      <StatsPage
+        items={[makeRelease(1, "Crimson Tide", "Red Splatter")]}
+        stats={BASE_STATS}
+        activeSubTab="dna"
+        loading={false}
+        onSelectRelease={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("radiogroup", { name: "Collector DNA media" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /All Discs\s*1/i })).toBeInTheDocument();
+  });
 });

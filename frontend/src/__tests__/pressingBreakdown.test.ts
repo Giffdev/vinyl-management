@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { computePressingBreakdown } from "../lib/pressingBreakdown";
+import { dnaMediaScopes, filterByMediaScope, resolveDnaMediaScope } from "../lib/media";
+import { computeMediaBreakdown, computePressingBreakdown } from "../lib/pressingBreakdown";
 
 describe("computePressingBreakdown", () => {
   it("handles empty collections", () => {
@@ -167,5 +168,69 @@ describe("computePressingBreakdown", () => {
     const raw = JSON.stringify(result);
     expect(raw).not.toContain("spend_usd");
     expect(raw).not.toContain("value_usd");
+  });
+});
+
+describe("Collector DNA media scopes", () => {
+  const lp = { formats: [{ name: "Vinyl", qty: "2", text: "Red", descriptions: ["LP"] }] };
+  const cd = {
+    formats: [{ name: "CD", qty: "2", text: "Jewel Case", descriptions: ["Album", "Limited Edition"] }],
+  };
+  const tapeBox = {
+    formats: [{ name: "Cassette", qty: "5", text: "", descriptions: ["Box Set", "Reissue"] }],
+  };
+  const lpWithCd = {
+    formats: [
+      { name: "Vinyl", qty: "1", text: "", descriptions: ["LP"] },
+      { name: "CD", qty: "1", text: "", descriptions: ["Album"] },
+    ],
+  };
+
+  it("offers each medium present, vinyl first, plus All only when media are mixed", () => {
+    expect(dnaMediaScopes([])).toEqual([]);
+    expect(dnaMediaScopes([lp, lpWithCd])).toEqual(["Vinyl"]);
+    expect(dnaMediaScopes([cd])).toEqual(["CD"]);
+    expect(dnaMediaScopes([cd, tapeBox, cd, lp])).toEqual(["Vinyl", "CD", "Cassette", "All"]);
+
+    const scopes = dnaMediaScopes([cd, lp]);
+    expect(resolveDnaMediaScope(scopes, null)).toBe("Vinyl");
+    expect(resolveDnaMediaScope(scopes, "CD")).toBe("CD");
+    expect(resolveDnaMediaScope(scopes, "Cassette")).toBe("Vinyl");
+    expect(resolveDnaMediaScope(["CD"], null)).toBe("CD");
+    expect(resolveDnaMediaScope([], null)).toBe("Vinyl");
+
+    const all = [lp, cd, lpWithCd, tapeBox];
+    expect(filterByMediaScope(all, "Vinyl")).toEqual([lp, lpWithCd]);
+    expect(filterByMediaScope(all, "CD")).toEqual([cd]);
+    expect(filterByMediaScope(all, "All")).toEqual(all);
+  });
+
+  it("breaks down CDs, tapes and mixed shelves by medium, disc count and traits", () => {
+    const result = computeMediaBreakdown([cd, cd, tapeBox, lp]);
+    expect(result.total_releases).toBe(4);
+    expect(result.units).toEqual(["2 LPs", "4 CDs", "5 Cassettes"]);
+    expect(result.by_medium).toEqual([
+      { label: "Vinyl", count: 1, pct: 25 },
+      { label: "CD", count: 2, pct: 50 },
+      { label: "Cassette", count: 1, pct: 25 },
+    ]);
+    expect(result.by_disc_config).toEqual([
+      { label: "2×CD", count: 2, pct: 50 },
+      { label: "2×LP", count: 1, pct: 25 },
+      { label: "Box Set", count: 1, pct: 25 },
+    ]);
+    expect(result.by_edition_trait).toEqual([
+      { label: "Limited Edition", count: 2, pct: 50 },
+      { label: "Box Set", count: 1, pct: 25 },
+      { label: "Reissue / Repress", count: 1, pct: 25 },
+    ]);
+
+    expect(computeMediaBreakdown([])).toEqual({
+      total_releases: 0,
+      units: [],
+      by_medium: [],
+      by_disc_config: [],
+      by_edition_trait: [],
+    });
   });
 });
