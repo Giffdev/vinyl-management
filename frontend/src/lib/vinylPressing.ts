@@ -958,10 +958,25 @@ function packedOpticalDiscs(formats: FormatInfo[], room: number): VinylDiscSpec[
   return discs;
 }
 
+/** "1LP + CD", "2LP + 2×CD + DVD BOX": the vinyl caption followed by the discs packed with it. */
+function withPackedMedia(shortPkg: string, packed: VinylDiscSpec[]): string {
+  const counts = new Map<string, number>();
+  for (const d of packed) if (d.medium) counts.set(d.medium, (counts.get(d.medium) ?? 0) + 1);
+  const box = shortPkg.endsWith(" BOX");
+  const parts = [box ? shortPkg.slice(0, -" BOX".length) : shortPkg];
+  for (const [medium, n] of counts) parts.push(n === 1 ? medium : `${n}×${medium}`);
+  return parts.join(" + ") + (box ? " BOX" : "");
+}
+
 function withPackedDiscs(spec: VinylPressingSpec, formats: FormatInfo[]): VinylPressingSpec {
   if (!spec.isVinyl) return spec;
   const packed = packedOpticalDiscs(formats, 8 - spec.discs.length);
-  return packed.length > 0 ? { ...spec, discs: [...spec.discs, ...packed] } : spec;
+  if (packed.length === 0) return spec;
+  return {
+    ...spec,
+    shortPkg: withPackedMedia(spec.shortPkg, packed),
+    discs: [...spec.discs, ...packed],
+  };
 }
 
 export function parseVinylPressing(formats: FormatInfo[]): VinylPressingSpec {

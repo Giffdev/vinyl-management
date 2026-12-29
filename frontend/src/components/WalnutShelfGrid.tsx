@@ -136,7 +136,7 @@ export const WalnutShelfGrid = memo(function WalnutShelfGrid({
                   ) : null}
                   {captionMode === "showcase" ? (
                     <div className="mt-0.5 flex items-baseline justify-between gap-2 font-mono text-[9.2px] tracking-[0.04em] text-[#a39686] tabular-nums sm:text-[9.8px]">
-                      <span className="truncate">
+                      <span className="truncate" title={pressing.shortPkg}>
                         {pressing.shortPkg}
                         {editionCompact ? (
                           <span
@@ -154,15 +154,15 @@ export const WalnutShelfGrid = memo(function WalnutShelfGrid({
                   ) : (
                     <>
                       <div className="mt-0.5 flex items-baseline justify-between gap-2 font-mono text-[9.2px] tracking-[0.04em] text-[#a39686] tabular-nums sm:text-[9.8px]">
-                        <span className="truncate">
+                        <span className="truncate" title={pressing.shortPkg}>
                           {pressing.shortPkg} · {formatUsd(item.valuation?.fallback_value ?? 0)}
                         </span>
                         {hasGain ? (
-                          <span className={isUp ? "text-[#85c299]" : "text-[#d98276]"}>
+                          <span className={`shrink-0 whitespace-nowrap ${isUp ? "text-[#85c299]" : "text-[#d98276]"}`}>
                             {formatPct(gainPct)}
                           </span>
                         ) : !item.purchase ? (
-                          <span className="text-[#d6a054]">No Cost</span>
+                          <span className="shrink-0 whitespace-nowrap text-[#d6a054]">No Cost</span>
                         ) : null}
                       </div>
                       {editionFull ? (
