@@ -100,25 +100,40 @@ def test_release_photos_and_per_side_showcase_art(tmp_path: Path):
 def test_back_cover_choice_reaches_release_detail_and_showcase(tmp_path: Path):
     client, store = _build_client(tmp_path)
     back = "https://i.discogs.com/cover/back.jpg"
+    found = "https://i.discogs.com/cover/barcode.jpg"
     path = "/api/covers/9001/back"
 
-    assert client.get("/api/collection/9001").json()["back_cover_image"] is None
+    def shown() -> tuple[str | None, bool, str | None]:
+        detail = client.get("/api/collection/9001").json()
+        payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
+        return (
+            detail["back_cover_image"],
+            detail["back_cover_automatic"],
+            payload["items"][0]["back_cover_image"],
+        )
+
+    assert shown() == (None, False, None)
+    # The photo scan found a barcode on one of the release's Discogs photos.
+    empty_art: dict[str, list[str]] = {"labels": [], "discs": [], "shells": []}
+    store.upsert_media_art(9001, source_key="k", art=empty_art, back_cover=found)
+    assert shown() == (found, True, found)
+    store.update_settings({"media_art_enabled": False})
+    assert shown() == (None, False, None)
+    store.update_settings({"media_art_enabled": True})
+
     assert client.put(path, json={"image_url": back}).json() == {
         "release_id": 9001,
         "back_cover_image": back,
     }
-    assert client.get("/api/collection/9001").json()["back_cover_image"] == back
-    payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
-    assert payload["items"][0]["back_cover_image"] == back
+    assert shown() == (back, False, back)
 
     bad = "https://i.discogs.com/cover/back.jpg?token=private"
     assert client.put(path, json={"image_url": bad}).status_code == 422
     assert client.put("/api/covers/999/back", json={"image_url": back}).status_code == 404
 
+    # Removed by the owner, it stays removed even though a barcode photo was found.
     assert client.put(path, json={"image_url": None}).json()["back_cover_image"] is None
-    assert client.get("/api/collection/9001").json()["back_cover_image"] is None
-    payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
-    assert payload["items"][0]["back_cover_image"] is None
+    assert shown() == (None, False, None)
 
 
 def test_glow_override_round_trip(tmp_path: Path):

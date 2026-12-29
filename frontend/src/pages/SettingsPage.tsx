@@ -702,11 +702,12 @@ export function SettingsPage({
                         onChange={(e) => setForm({ ...form, media_art_enabled: e.target.checked })}
                         className="accent-[#d6a054]"
                       />
-                      Use label, disc &amp; tape-shell photos from Discogs
+                      Use label, disc, tape-shell &amp; back-cover photos from Discogs
                     </label>
                     <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
                       Scans each release&apos;s Discogs photos and draws the matches on the detail
-                      stage and static showcase. Off stops the scan and goes back to the drawn
+                      stage and static showcase; a photo showing the barcode becomes the back
+                      cover unless one was picked. Off stops the scan and goes back to the drawn
                       labels, discs, and cassettes everywhere. A single release can also be
                       switched back from its detail page.
                     </p>

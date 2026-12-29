@@ -355,8 +355,10 @@ export interface ReleaseDetail extends ReleaseSummary {
   edition_hint?: EditionHint | null;
   media_art?: MediaArt | null;
   media_art_hidden?: boolean;
-  /** The Discogs photo of the back cover the owner picked, shown when the cover is flipped. */
+  /** The Discogs photo of the back cover, shown when the cover is flipped. */
   back_cover_image?: string | null;
+  /** The back cover was found by the barcode on the photo rather than picked by the owner. */
+  back_cover_automatic?: boolean;
 }
 
 export interface PlexStatus {

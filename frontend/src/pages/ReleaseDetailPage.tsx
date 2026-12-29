@@ -4511,10 +4511,13 @@ export function ReleaseDetailPage({
         }}
         onClose={() => setCoverPickerOpen(false)}
         backCoverImage={activeDetail?.back_cover_image ?? null}
+        backCoverAutomatic={activeDetail?.back_cover_automatic ?? false}
         onBackCoverChange={(url) => {
           const changedId = activeDetail?.release_id;
           setDetail((cur) =>
-            cur && cur.release_id === changedId ? { ...cur, back_cover_image: url } : cur,
+            cur && cur.release_id === changedId
+              ? { ...cur, back_cover_image: url, back_cover_automatic: false }
+              : cur,
           );
           showToast(url ? "Back cover saved" : "Back cover removed");
         }}

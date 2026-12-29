@@ -1,9 +1,10 @@
-"""Finds record labels, disc faces and tape shells among a release's Discogs photos.
+"""Finds record labels, disc faces, tape shells and back covers among a release's Discogs photos.
 
 Discogs galleries often hold close-ups of each side's label, the printed face of a CD or a scan of
 the tape shell next to the sleeve scans. A ring test on a small thumbnail picks out the round
 photos; the full-size photo is then cropped square to the disc (or the label at its centre) and
-cached on disk, so the detail stage and the static showcase can draw the real artwork.
+cached on disk, so the detail stage and the static showcase can draw the real artwork. The first
+other sleeve-shaped photo that shows a retail barcode is remembered as the back cover.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from PIL import Image, ImageFilter
 
 from app.db import VinylStore
 from app.models import discogs_image_url
+from app.services.barcode import find_barcode
 from app.services.discogs_client import DiscogsClient, DiscogsError
 from app.services.media import is_vinyl_format, release_other_medium
 
@@ -35,7 +37,7 @@ MEDIA_ART_KEYS = ("labels", "discs", "shells")
 # the files the cache still points to.
 MEDIA_ART_FILENAME_RE = re.compile(r"^rel_(\d+)_(?:face|label|shell)_\d+_[0-9a-f]{8}\.jpg$")
 # Bump when detection changes; releases scanned by an older detector are scanned again.
-DETECTOR_VERSION = "2"
+DETECTOR_VERSION = "3"
 REFRESH_AFTER = timedelta(days=30)
 MAX_PHOTOS = 16
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
@@ -44,6 +46,9 @@ OPTICAL_MEDIA = frozenset({"CD", "SACD", "DVD", "Blu-ray", "MiniDisc"})
 # A cassette shell is 100 x 64 mm; J-cards, inserts and case photos are other shapes.
 SHELL_ASPECT = (1.45, 1.75)
 ROUND_PHOTO_ASPECT = (0.8, 1.25)
+# Sleeves, tray cards and J-cards; spines, obi strips and unfolded inserts are longer.
+BACK_COVER_ASPECT = (0.6, 1.8)
+MAX_BACK_COVER_CHECKS = 6
 
 _DETECT_PX = 128
 _ANGLES = 64
@@ -347,7 +352,8 @@ class MediaArtService:
 
     async def _detect(
         self, release_id: int, kind: str, photos: list[_Photo], tag: str
-    ) -> dict[str, list[str]]:
+    ) -> tuple[dict[str, list[str]], str | None]:
+        """The release's media art and the URL of its back-cover photo, if one is found."""
         found: dict[str, list[str]] = {
             "close_ups": [],
             "record_labels": [],
@@ -358,16 +364,19 @@ class MediaArtService:
             timeout=15.0, headers={"User-Agent": self._user_agent}
         )
         try:
+            sleeves: list[_Photo] = []
             for n, photo in enumerate(photos):
                 try:
-                    await self._detect_photo(release_id, kind, n, photo, tag, client, found)
+                    if not await self._detect_photo(release_id, kind, n, photo, tag, client, found):
+                        sleeves.append(photo)
                 except (OSError, ValueError, Image.DecompressionBombError) as exc:
                     logger.info("Skipping unreadable Discogs photo %s: %s", photo.url, exc)
+            back_cover = await self._find_back_cover(client, sleeves)
         finally:
             if self._http_client is None:
                 await client.aclose()
         if kind != "vinyl":
-            return {"labels": [], "discs": found["discs"], "shells": found["shells"]}
+            return {"labels": [], "discs": found["discs"], "shells": found["shells"]}, back_cover
         # Vinyl sides come in pairs; a lone round photo is as likely a hype sticker as a label.
         # Label close-ups beat labels cut out of whole-record photos.
         labels = next(
@@ -375,7 +384,22 @@ class MediaArtService:
             [],
         )
         discs = found["discs"] if len(found["discs"]) >= 2 else []
-        return {"labels": labels, "discs": discs, "shells": []}
+        return {"labels": labels, "discs": discs, "shells": []}, back_cover
+
+    async def _find_back_cover(self, client: httpx.AsyncClient, photos: list[_Photo]) -> str | None:
+        """The first sleeve-shaped photo showing a barcode, which is nearly always the back."""
+        lo, hi = BACK_COVER_ASPECT
+        sleeves = [p for p in photos if p.aspect is None or lo <= p.aspect <= hi]
+        for photo in sleeves[:MAX_BACK_COVER_CHECKS]:
+            data = await self._fetch(client, photo.url)
+            if not data:
+                continue
+            try:
+                if await asyncio.to_thread(find_barcode, data):
+                    return photo.url
+            except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                logger.info("Skipping unreadable Discogs photo %s: %s", photo.url, exc)
+        return None
 
     async def _detect_photo(
         self,
@@ -386,34 +410,37 @@ class MediaArtService:
         tag: str,
         client: httpx.AsyncClient,
         found: dict[str, list[str]],
-    ) -> None:
+    ) -> bool:
+        """Saves the photo's disc or shell art; True when it was one."""
         if kind == "cassette":
             lo, hi = SHELL_ASPECT
             if photo.aspect is None or not lo <= photo.aspect <= hi:
-                return
+                return False
             data = await self._fetch(client, photo.url)
-            if data:
-                encoded = await asyncio.to_thread(encode_media_image, data)
-                found["shells"].append(self._save(release_id, "shell", n, encoded, tag))
-            return
+            if not data:
+                return False
+            encoded = await asyncio.to_thread(encode_media_image, data)
+            found["shells"].append(self._save(release_id, "shell", n, encoded, tag))
+            return True
         lo, hi = ROUND_PHOTO_ASPECT
         if photo.aspect is not None and not lo <= photo.aspect <= hi:
-            return
+            return False
         thumb = await self._fetch(client, photo.thumbnail)
         disc = await asyncio.to_thread(find_disc, thumb) if thumb else None
         data = await self._fetch(client, photo.url) if disc else None
         if disc is None or data is None:
-            return
+            return False
         face = await asyncio.to_thread(encode_media_image, data, disc.face)
         face_name = self._save(release_id, "face", n, face, tag)
         found["discs"].append(face_name)
         if kind != "vinyl":
-            return
+            return True
         if disc.label is None:
             found["close_ups"].append(face_name)
         else:
             label = await asyncio.to_thread(encode_media_image, data, disc.label)
             found["record_labels"].append(self._save(release_id, "label", n, label, tag))
+        return True
 
     async def refresh(self, release: dict[str, Any]) -> bool:
         """Re-reads one release's Discogs photos; True when its cached art changed.
@@ -432,19 +459,24 @@ class MediaArtService:
             source_key = _source_key(kind, photos)
             row = self.store.get_media_art(release_id)
             previous = row["art"] if row else empty_media_art()
+            previous_back = row["back_cover"] if row else None
             previous_names = frozenset(n for names in previous.values() for n in names)
             if row and row["source_key"] == source_key:
                 if all(self.file_path(release_id, name) for name in previous_names):
-                    self.store.upsert_media_art(release_id, source_key=source_key, art=previous)
+                    self.store.upsert_media_art(
+                        release_id, source_key=source_key, art=previous, back_cover=previous_back
+                    )
                     return False
             try:
-                art = await self._detect(release_id, kind, photos, source_key[-8:])
+                art, back_cover = await self._detect(release_id, kind, photos, source_key[-8:])
             except BaseException:
                 self._remove_files(release_id, keep=previous_names)
                 raise
-            self.store.upsert_media_art(release_id, source_key=source_key, art=art)
+            self.store.upsert_media_art(
+                release_id, source_key=source_key, art=art, back_cover=back_cover
+            )
             self._remove_files(release_id, keep=frozenset(n for v in art.values() for n in v))
-            return art != previous or any(art.values())
+            return art != previous or any(art.values()) or back_cover != previous_back
 
     def _notify(self) -> None:
         if self._on_art_changed is not None:
@@ -579,3 +611,16 @@ def release_media_art_state(
     prefix = f"/api/covers/{release_id}/media-art/"
     urls = media_art_urls(release_id, row, prefix, media_dir=media_dir)
     return urls, bool(row and row.get("hidden"))
+
+
+def effective_back_cover(
+    chosen: str | None, media_art_row: dict[str, Any] | None
+) -> tuple[str | None, bool]:
+    """The back-cover photo to show, and whether it was found without the owner picking it.
+
+    The owner's pick always wins; an empty pick means they removed the back cover.
+    """
+    if chosen is not None:
+        return discogs_image_url(chosen), False
+    found = discogs_image_url(media_art_row.get("back_cover")) if media_art_row else None
+    return found, found is not None

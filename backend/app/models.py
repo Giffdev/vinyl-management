@@ -426,6 +426,8 @@ class ReleaseDetail(ReleaseSummary):
     media_art: MediaArtInfo | None = None
     media_art_hidden: bool = False
     back_cover_image: str | None = None
+    # Found by the barcode on a Discogs photo rather than picked by the owner.
+    back_cover_automatic: bool = False
 
 
 class FolderInfo(BaseModel):

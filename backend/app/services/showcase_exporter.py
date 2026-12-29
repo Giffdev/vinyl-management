@@ -25,7 +25,12 @@ from app.services.media import (
     release_other_medium,
     shelf_releases,
 )
-from app.services.media_art import media_art_enabled, media_art_files, media_art_urls
+from app.services.media_art import (
+    effective_back_cover,
+    media_art_enabled,
+    media_art_files,
+    media_art_urls,
+)
 from app.services.palette import (
     TRUE_PALETTES_CACHE_NAME,
     extract_true_cover_colors,
@@ -640,7 +645,7 @@ def build_showcase_payload(
                 "labels": labels,
                 "formats": formats,
                 "cover_image": cover_url,
-                "back_cover_image": discogs_image_url(back_covers.get(rid)),
+                "back_cover_image": effective_back_cover(back_covers.get(rid), media_row)[0],
                 "thumb": thumb_url,
                 "cover_thumb_512": cover_thumb_512,
                 "cover_thumb_160": cover_thumb_160,

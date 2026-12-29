@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw
 from app.config import Settings
 from app.db import VinylStore
 from app.main import create_app
+from app.services.barcode import find_barcode
 from app.services.media_art import MediaArtFetchError, MediaArtService, find_disc
 from app.services.showcase_exporter import ShowcaseExporter, build_showcase_payload
 
@@ -75,6 +76,71 @@ def test_find_disc_tells_records_labels_and_other_photos_apart():
 
     assert find_disc(_cover()) is None
     assert find_disc(_busy_page()) is None
+
+
+def _tray_card(barcode: bool) -> bytes:
+    """The back of a CD: a printed tracklist and, in the corner, an EAN-style barcode."""
+    im = Image.new("RGB", (600, 470), "#f2efe8")
+    draw = ImageDraw.Draw(im)
+    for n in range(14):
+        draw.text((40, 40 + n * 20), f"{n + 1}. Song Title Number {n + 1}    3:{n:02d}", "#222222")
+    draw.text((40, 420), "(P) 2026 Demo Records. All rights reserved.", "#222222")
+    if barcode:
+        rng = random.Random(13)
+        x = 400
+        for n in range(59):
+            width = 2 * rng.choice((1, 1, 2, 3, 4))
+            if n % 2 == 0:
+                draw.rectangle((x, 330, x + width - 1, 410), "#111111")
+            x += width
+        draw.text((400, 414), "0 12345 67890 5", "#111111")
+    return _jpeg(im)
+
+
+def _stripes() -> bytes:
+    """Sleeve art made of a few broad vertical stripes."""
+    im = Image.new("RGB", (600, 600), "#e9d8b4")
+    draw = ImageDraw.Draw(im)
+    for n in range(0, 600, 60):
+        draw.rectangle((n, 150, n + 29, 450), "#8a2e1c")
+    return _jpeg(im)
+
+
+_BLOCK_LETTERS = {
+    "D": ((0, 0, 6, 70), (16, 6, 22, 64), (0, 0, 16, 6), (0, 64, 16, 70)),
+    "E": ((0, 0, 6, 70), (0, 0, 20, 6), (0, 32, 16, 38), (0, 64, 20, 70)),
+    "I": ((0, 0, 6, 70),),
+    "L": ((0, 0, 6, 70), (0, 64, 20, 70)),
+    "N": ((0, 0, 6, 70), (16, 0, 22, 70)),
+    "T": ((0, 0, 22, 6), (8, 0, 14, 70)),
+    "U": ((0, 0, 6, 70), (16, 0, 22, 70), (0, 64, 22, 70)),
+}
+
+
+def _title_lettering() -> bytes:
+    """A sleeve whose title is set in tall, condensed capitals, all upright strokes."""
+    im = Image.new("RGB", (600, 600), "#f4f1ea")
+    draw = ImageDraw.Draw(im)
+    x = 60
+    for letter in "UNDILUTED":
+        for x0, y0, x1, y1 in _BLOCK_LETTERS[letter]:
+            draw.rectangle((x + x0, 260 + y0, x + x1 - 1, 260 + y1 - 1), "#151515")
+        x += (6 if letter == "I" else 22) + 8
+    return _jpeg(im)
+
+
+def test_find_barcode_spots_the_bars_on_a_back_cover():
+    back = _tray_card(barcode=True)
+    assert find_barcode(back)
+    with Image.open(io.BytesIO(back)) as im:
+        assert find_barcode(_jpeg(im.rotate(90, expand=True)))
+
+    assert not find_barcode(_tray_card(barcode=False))
+    assert not find_barcode(_stripes())
+    assert not find_barcode(_title_lettering())
+    assert not find_barcode(_cover())
+    assert not find_barcode(_busy_page())
+    assert not find_barcode(_record(label=True))
 
 
 def _shaded_table(size: int = 300) -> tuple[Image.Image, ImageDraw.ImageDraw]:
@@ -340,6 +406,52 @@ async def test_media_art_backfill_rescans_releases_found_by_an_older_detector(tm
         gallery.calls.clear()
         await service.backfill()
         assert gallery.calls == []
+
+
+async def test_media_art_remembers_the_photo_with_a_barcode_as_the_back_cover(tmp_path: Path):
+    store = _store_with(tmp_path, {1: "CD", 2: "Vinyl"})
+    gallery = _Gallery(
+        {
+            1: [
+                _photo("cd-front", kind="primary"),
+                _photo("booklet", 600, 470),
+                _photo("spine", 600, 40),
+                _photo("tray", 600, 470),
+                _photo("cd-disc"),
+                _photo("inlay", 600, 470),
+            ],
+            2: [_photo("lp-front", kind="primary"), _photo("lp-back")],
+        }
+    )
+    files = {
+        "booklet": _tray_card(barcode=False),
+        "tray": _tray_card(barcode=True),
+        "cd-disc": _record(label=False),
+        "inlay": _tray_card(barcode=True),
+        "lp-back": _cover(),
+    }
+    hits: list[str] = []
+
+    async def no_sleep(_s: float) -> None:
+        return None
+
+    async with httpx.AsyncClient(transport=_transport(files, hits)) as client:
+        service = MediaArtService(
+            store, gallery, media_dir=tmp_path / "media", http_client=client, sleep_fn=no_sleep
+        )
+        assert await service.backfill() == 1
+        row = store.get_media_art(1)
+        assert row["back_cover"] == "https://i.discogs.com/tray.jpg"
+        assert _untagged(row["art"]["discs"]) == ["rel_1_face_3.jpg"]
+        # Spines aren't checked, and the search stops at the first barcode.
+        assert not any("spine" in url or "inlay" in url or "front" in url for url in hits)
+        assert store.get_media_art(2)["back_cover"] is None
+
+        # An unchanged gallery keeps the back cover without downloading anything.
+        hits.clear()
+        assert await service.refresh(store.get_release_by_id(1)) is False
+        assert hits == []
+        assert store.get_media_art(1)["back_cover"] == "https://i.discogs.com/tray.jpg"
 
 
 def _app_for(tmp_path: Path, store: VinylStore) -> TestClient:
