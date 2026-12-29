@@ -57,6 +57,20 @@ export interface PressingOverrideRecord {
   updated_at: string;
 }
 
+/** Label close-ups, disc faces and tape shells found among the release's Discogs photos. */
+export interface MediaArt {
+  labels: string[];
+  discs: string[];
+  shells: string[];
+}
+
+export interface MediaArtStateResponse {
+  release_id: number;
+  media_art: MediaArt | null;
+  /** The owner switched this release back to the drawn labels, discs and shells. */
+  media_art_hidden: boolean;
+}
+
 export interface PressingOverrideResponse {
   release_id: number;
   override: PressingOverrideRecord | null;
@@ -339,6 +353,8 @@ export interface ReleaseDetail extends ReleaseSummary {
   plex_url?: string | null;
   plex_app_url?: string | null;
   edition_hint?: EditionHint | null;
+  media_art?: MediaArt | null;
+  media_art_hidden?: boolean;
 }
 
 export interface PlexStatus {
@@ -801,6 +817,7 @@ export interface AppSettings {
   wantlist_drop_pct_threshold: number;
   wantlist_alert_cooldown_hours: number;
   show_non_vinyl?: boolean;
+  media_art_enabled?: boolean;
   telegram_enabled?: boolean;
   telegram_chat_id?: string;
   telegram_thread_id?: number | null;

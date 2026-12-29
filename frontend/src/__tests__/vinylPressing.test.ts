@@ -1343,4 +1343,49 @@ describe("vinylPressing", () => {
     expect(caption?.textContent).toMatch(/^2LP \+ 2×CD \+ DVD BOX · \$/);
   });
 
+  it("fills blank sides with the label, disc and shell photos found on Discogs", () => {
+    const art = {
+      labels: ["/a.jpg", "/b.jpg", "/c.jpg", "/d.jpg"],
+      discs: ["/face1.jpg", "/face2.jpg", "/face3.jpg"],
+      shells: ["/shell-a.jpg", "/shell-b.jpg"],
+    };
+    const fmt = (name: string, qty: string, descriptions: string[]): FormatInfo => ({
+      name,
+      qty,
+      text: "",
+      descriptions,
+    });
+    const sides = (spec: { discs: VinylDiscSpec[] }) =>
+      spec.discs.map((d) => [d.medium ?? d.label, d.frontImage, d.backImage]);
+
+    // LP n gets labels 2n and 2n+1; a CD packed with the vinyl is left alone.
+    const bundle = [fmt("Vinyl", "2", ["LP"]), fmt("CD", "1", ["Album"])];
+    expect(sides(resolveVinylPressing(bundle, null, art))).toEqual([
+      [expect.any(String), "/a.jpg", "/b.jpg"],
+      [expect.any(String), "/c.jpg", "/d.jpg"],
+      ["CD", undefined, undefined],
+    ]);
+    // Art picked in the override wins; only its blank side is filled.
+    const picked = resolveVinylPressing(
+      [fmt("Vinyl", "1", ["LP"])],
+      {
+        release_id: 1,
+        packaging: null,
+        discs: [{ label: "Red", finish: "solid", base: "#a82d31", secondary: "#dc625e", front_image: "/mine.jpg" }],
+        updated_at: "",
+      },
+      art,
+    );
+    expect(sides(picked)).toEqual([["Red", "/mine.jpg", "/b.jpg"]]);
+
+    // Picture discs show whole-disc faces, CDs their printed face, tapes their shells.
+    const picture = resolveVinylPressing([fmt("Vinyl", "1", ["LP", "Picture Disc"])], null, art);
+    expect(sides(picture)).toEqual([[expect.any(String), "/face1.jpg", "/face2.jpg"]]);
+    const cds = resolveVinylPressing([fmt("CD", "2", ["Album"])], null, art);
+    expect(cds.discs.map((d) => d.frontImage)).toEqual(["/face1.jpg", "/face2.jpg"]);
+    const tape = resolveVinylPressing([fmt("Cassette", "1", ["Album"])], null, art);
+    expect(tape.shellImages).toEqual(["/shell-a.jpg", "/shell-b.jpg"]);
+    expect(resolveVinylPressing(bundle, null, null)).toEqual(parseVinylPressing(bundle));
+  });
+
 });

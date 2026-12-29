@@ -2375,6 +2375,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               enterDelayMs={enterDelayMs ?? phys.discDelay}
               holdForFlight={holdForFlight}
               spinningIdx={isPlayingPreview ? playingDiscIdx : null}
+              images={pressing.shellImages}
             />
           )}
           <div

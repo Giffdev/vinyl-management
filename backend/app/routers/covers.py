@@ -12,6 +12,9 @@ from app.models import (
     CoverPaletteInfo,
     CoverPaletteResponse,
     CoverUploadInput,
+    MediaArtInfo,
+    MediaArtStateInput,
+    MediaArtStateResponse,
     discogs_image_url,
 )
 from app.services.cover_service import (
@@ -22,6 +25,7 @@ from app.services.cover_service import (
     effective_cover_url,
 )
 from app.services.discogs_client import DiscogsError
+from app.services.media_art import release_media_art_state
 
 router = APIRouter(prefix="/covers", tags=["covers"])
 
@@ -44,6 +48,38 @@ async def get_release_images(release_id: int, request: Request) -> list[dict[str
         if url:
             photos.append({"url": url, "thumbnail": discogs_image_url(image.get("uri150")) or url})
     return photos
+
+
+@router.put("/{release_id}/media-art", response_model=MediaArtStateResponse)
+async def set_media_art_state(
+    release_id: int, payload: MediaArtStateInput, request: Request
+) -> MediaArtStateResponse:
+    """Switches one release between its Discogs label, disc and shell photos and drawn art."""
+    store = request.app.state.store
+    if not store.get_release_by_id(release_id):
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    store.set_media_art_hidden(release_id, payload.hidden)
+    request.app.state.showcase_exporter.schedule_export()
+    urls, hidden = release_media_art_state(
+        store, release_id, media_dir=request.app.state.media_art_service.media_dir
+    )
+    return MediaArtStateResponse(
+        release_id=release_id,
+        media_art=MediaArtInfo(**urls) if urls else None,
+        media_art_hidden=hidden,
+    )
+
+
+@router.get("/{release_id}/media-art/{filename}")
+async def get_media_art_image(release_id: int, filename: str, request: Request) -> FileResponse:
+    path = request.app.state.media_art_service.file_path(release_id, filename)
+    if path is None:
+        raise HTTPException(status_code=404, detail="No such media photo")
+    return FileResponse(
+        str(path),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 @router.get("/{release_id}/image")

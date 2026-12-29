@@ -114,6 +114,50 @@ describe("ReleaseDetailPage", () => {
     expect(screen.queryByTestId("pressing-override-editor") !== null).toBe(shown);
   });
 
+  it("switches a release between its Discogs label photos and the drawn labels", async () => {
+    const mediaArt = { labels: ["/api/covers/500/media-art/a.jpg", "/api/covers/500/media-art/b.jpg"], discs: [], shells: [] };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/collection/500") {
+        return new Response(JSON.stringify({ ...DETAIL, media_art: mediaArt, media_art_hidden: false }), { status: 200 });
+      }
+      if (url === "/api/covers/500/media-art" && init?.method === "PUT") {
+        const hidden = JSON.parse(String(init.body)).hidden as boolean;
+        return new Response(
+          JSON.stringify({ release_id: 500, media_art: hidden ? null : mediaArt, media_art_hidden: hidden }),
+          { status: 200 },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={["HMV Japan"]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Use Drawn Art" }));
+    expect(await screen.findByRole("button", { name: "Use Discogs Photos" })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/covers/500/media-art",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ hidden: true }) }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Use Discogs Photos" }));
+    expect(await screen.findByRole("button", { name: "Use Drawn Art" })).toBeInTheDocument();
+  });
+
   it("loads release detail, fetches dynamic cover palette gradient, and falls back gracefully without backdrop blur", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

@@ -37,6 +37,7 @@ from app.services.cover_service import CoverService
 from app.services.discogs_client import DiscogsClient
 from app.services.importer import import_legacy_json_dir
 from app.services.llm_client import LLMClient
+from app.services.media_art import MediaArtService
 from app.services.musicbrainz_artists import MusicBrainzArtistService
 from app.services.notifier import NotifierService
 from app.services.plex_service import PlexService
@@ -86,10 +87,19 @@ def create_app(
         on_previews_changed=resolved_showcase.schedule_export,
     )
     resolved_plex = PlexService(resolved_store, on_links_changed=resolved_showcase.schedule_export)
+    resolved_media_art = MediaArtService(
+        resolved_store,
+        resolved_client,
+        media_dir=resolved_settings.data_dir / "covers" / "media",
+        user_agent=resolved_settings.discogs_user_agent,
+        on_art_changed=resolved_showcase.schedule_export,
+    )
 
     def on_collection_changed() -> None:
         resolved_showcase.schedule_export()
         resolved_plex.start_match()
+        if resolved_settings.enable_scheduler:
+            resolved_media_art.start_backfill()
 
     resolved_sync = SyncService(
         resolved_store,
@@ -150,9 +160,12 @@ def create_app(
                 await resolved_showcase.export_async()
             except Exception:
                 logger.exception("Initial static showcase export failed")
+        if resolved_settings.enable_scheduler:
+            resolved_media_art.start_backfill()
         try:
             yield
         finally:
+            await resolved_media_art.stop()
             await resolved_plex.stop()
             await resolved_previews.stop()
             await resolved_showcase.stop()
@@ -182,6 +195,7 @@ def create_app(
     app.state.showcase_exporter = resolved_showcase
     app.state.preview_service = resolved_previews
     app.state.plex_service = resolved_plex
+    app.state.media_art_service = resolved_media_art
     app.state.session_secret = resolve_session_secret(resolved_settings)
     app.state.login_rate_limiter = LoginRateLimiter()
 
