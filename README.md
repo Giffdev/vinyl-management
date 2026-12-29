@@ -1,6 +1,6 @@
 # Vinyl Archive & Management
 
-A self-hosted **Discogs Vinyl Collection Dashboard & Public Static Showcase** built with **FastAPI**, **SQLite**, **React + TypeScript + Tailwind CSS**, and **Recharts** — designed around a **Warm Analog Listening Room** aesthetic with physical walnut shelves, procedural multi-LP vinyl rendering, interactive disc inspection, **Collector DNA** (interactive Color Spectrum Wheel & 2D Physics Pressing Crate), **Apple Music track previews** with a draggable mini-player, financial bookkeeping, and a zero-API static showcase mode for sharing your collection publicly.
+A self-hosted **Discogs Vinyl Collection Dashboard & Public Static Showcase** built with **FastAPI**, **SQLite**, **React + TypeScript + Tailwind CSS**, and **Recharts** — designed around a **Warm Analog Listening Room** aesthetic with physical walnut shelves lit by the time of day, procedural multi-LP vinyl rendering, CDs and cassettes drawn as true-scale jewel cases, digipaks, optical discs and tape shells, label photos found on Discogs, interactive disc inspection, **Collector DNA** (interactive Color Spectrum Wheel, 2D Physics Pressing Crate & Shelf Facts), **Apple Music track previews** (or full tracks from your own **Plex** server) with a draggable mini-player, financial bookkeeping, and a zero-API static showcase mode for sharing your collection publicly.
 
 Packaged as a single multi-stage Docker container published to GHCR, with zero hardcoded secrets, usernames, or private host paths.
 
@@ -35,7 +35,45 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
       <img src="docs/screenshots/gatefold-player.webp" alt="3LP gold metallic marble gatefold with active track preview, expanded FloatingVinylPuck mini-player, and vertical volume fader" />
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Time-of-Day Room Lighting</strong><br />
+      The listening room follows your clock: a slate-blue Morning, a honey-gold Afternoon, the warm Evening, and a single-lamp Late Night. Pin one palette from the lamp icon; it works in the public showcase too.<br /><br />
+      <img src="docs/screenshots/room-lighting.webp" alt="The same shelf split into four slices lit in the Morning, Afternoon, Evening and Late Night palettes" />
+    </td>
+    <td width="50%" valign="top">
+      <strong>CDs, Cassettes &amp; Singles at True Scale</strong><br />
+      Turn on non-vinyl releases and CDs stand in a jewel case or digipak, cassettes in a Norelco case with a J-card, and 7" singles at their real size beside full-size LPs.<br /><br />
+      <img src="docs/screenshots/mixed-media-shelf.webp" alt="Walnut shelf mixing LPs, a 3LP box, a 7-inch single, a CD digipak, a CD jewel case and a cassette box at true scale" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Optical Discs &amp; Tape Shells</strong><br />
+      CDs pull out as optical discs with a printed label side and a rainbow play side; cassettes lie flat in a landscape case with each tape shell rising out of the top.<br /><br />
+      <img src="docs/screenshots/optical-and-tape.webp" alt="A CD pulled out of its case showing the rainbow play side, next to a two-tape cassette box with both shells standing up" />
+    </td>
+    <td width="50%" valign="top">
+      <strong>Label Photos from Discogs, Side by Side</strong><br />
+      Round label close-ups found among each release's Discogs photos are drawn on the record: Side A and Side B in order, or the full face of a picture disc.<br /><br />
+      <img src="docs/screenshots/label-photos.webp" alt="A gold LP shown on Side A and Side B, each with its own photographed center label and a magnified inset" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Mixed Box Sets</strong><br />
+      CDs and DVDs packed with the vinyl get their own discs at CD size after the LPs, with the tracklist split by LP, CD and DVD. Box sets of up to 64 discs page through eight at a time.<br /><br />
+      <img src="docs/screenshots/mixed-box-set.webp" alt="A deluxe box set fanning out a white LP, a CD and a DVD, with LP 1, CD and DVD tracklist tabs" />
+    </td>
+    <td width="50%" valign="top">
+      <strong>Collector DNA — Shelf Facts &amp; Finish Mix</strong><br />
+      Under the physics crate, Shelf Facts estimates shelf width, Kallax cubes and crate weight (or switches to exact counts), above the pressing finish breakdown.<br /><br />
+      <img src="docs/screenshots/shelf-facts.webp" alt="Collector DNA crate of colored discs above the Shelf Facts strip and the Vinyl Finish Mix bar" />
+    </td>
+  </tr>
 </table>
+
+<sub>The screenshots in the last three rows use a made-up demo collection.</sub>
 
 ---
 
@@ -47,7 +85,7 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
 - **Time-of-Day Room Lighting:** The listening room follows your local clock: a cool slate-blue **Morning**, a honey-gold **Afternoon**, the classic warm **Evening**, and a darker **Late Night** with a single amber lamp and dimmed sleeves. It fades between them gradually. Use the lamp icon in the header to pin one palette or go back to **Auto**. The choice is saved in this browser and works in the public showcase too. Text colours never change, and every palette keeps header text readable.
 - **Warm Analog Listening Room UI:** Tactile walnut planks with overhead jacket lighting, proportional sleeve sizing (**12"**, **10"**, and **7"** singles resting flush on the shelf while mixed `2LP + bonus 7"` sets stay full 12" size), sleeve **artist captions** underneath each jacket, **numbered edition** badge stamps, and a compact sortable table toggle displaying cleaned Discogs artist names.
 - **Coupled-Carousel Grouping:** Switch smoothly between **All**, **By Franchise** (AI-assisted or manual Anime / Game / Movie / TV / Other grouping with a single-record franchise toggle and Franchise Manager batch **Save all**), and **By Artist** with animated shelf sweeps and synchronized walnut plank motion.
-- **Instant Navigation:** Sticky search & filter bar (`/` or `⌘K` / `Ctrl+K` across title, artist, label, catalog #, tracklist, and notes), multi-facet filters (Style, Franchise, Artist, Genre, Format, Edition, Retailer, Purchase / Receipt status, Rating), and a floating **↑ Top** button.
+- **Instant Navigation:** Sticky search & filter bar (`/` or `⌘K` / `Ctrl+K` across title, artist, label, catalog #, tracklist, and notes), multi-facet filters (Style, Franchise, Artist, Genre, Media, Format, Edition, Retailer, Purchase / Receipt status, Rating — pick several styles, franchises, artists, genres, media or formats at once), and a floating **↑ Top** button. Grid or table view and the grouping you chose are remembered across reloads.
 - **Progressive First-Sync Shelves:** On an empty collection, shelves populate from the Discogs overview before per-release details and prices finish streaming in.
 - **High-Resolution Cover Upgrades:** Built-in cover picker with MusicBrainz/Cover Art Archive & custom URL search, local cover caching, automatic aspect/resolution audit, and color palette extraction.
 - **Exact pressing photos:** In **Change Cover**, browse the Discogs photos for your specific release and select a front, back, or alternate sleeve to cache as the cover. Under **Vinyl Pressing Appearance**, choose each LP side and select a center label (or a full-face photo for Picture Disc). Save the override to show it on the dashboard and showcase. Side images load from Discogs; unassigned or unavailable sides use the original rendering. Nothing is written back to Discogs.
@@ -57,13 +95,19 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
 - **13 Procedural Vinyl Pressing Finishes** rendered off the main thread in a priority **Web Worker** pool:
   - *Classic Black*, *Solid*, *Translucent / Clear*, *Glow in the Dark*, *Splatter*, *Swirl / Marble*, *Striped*, *Smoke / Haze*, *Split (Half/Half)*, *Metallic*, *Galaxy*, *Liquid / Oil Fill* (with live gravity & drag slosh physics), and *Picture Disc* (full-bleed cover art under pressed grooves).
   - Discogs formats marked `Glow In The Dark`, `Glow-in-the-Dark`, or `GITD` use the stated color or default to pale green. Adjust the body and glow tints under **Manage & Ledger → Vinyl Pressing Appearance**.
-- **Audio Previews & Floating Vinyl Mini-Player:** Play Apple Music **30s/90s track previews** with continuous side/disc auto-advance and automatic 3D flip/swap across discs. Playback stays active in a draggable 4-corner spinning vinyl mini-player (`FloatingVinylPuck`) with a corner-aware animated vertical volume fader and mute toggle (`M` shortcut, `localStorage`-persisted volume/mute, automatic mute-only fallback on iOS/iPadOS), plus per-release preview curation and live detail refresh during active first sync.
+- **Audio Previews & Floating Vinyl Mini-Player:** Play Apple Music **30s/90s track previews** with continuous side/disc auto-advance and automatic 3D flip/swap across discs. Playback stays active in a draggable 4-corner spinning vinyl mini-player (`FloatingVinylPuck`) with a corner-aware animated vertical volume fader and mute toggle (`M` shortcut, `localStorage`-persisted volume/mute, automatic mute-only fallback on iOS/iPadOS), plus per-release preview curation and live detail refresh during active first sync. Tuck the mini-player into a half-disc pull-tab at the screen edge (playing or paused) and pull it back out without losing the track or queue.
 - **Play on Plex (optional):** When Plex is connected, records that match an album on your Plex server get a **Play on Plex ↗** link that opens the full album in Plex (the Plex app on iOS/iPadOS, Plex Web elsewhere). In the admin app, tracks that match a song in that Plex album play in full from your Plex server instead of the 30-second Apple Music preview.
 - **Physical Packaging & Motion:** Weight-ordered FLIP open/close animations (`1LP` → `2LP` → `3LP` → `Box Set`), cover-matched 3D box thickness, 4-beat sibling album switching (`←` / `→`), click-or-drag disc pull-out & return, and manual per-disc pressing visual overrides.
 - **Integrated Collector Management (`Manage & Ledger` tab):**
   - Local purchase ledger with retailer autocomplete and built-in **FX & proportional shipping split calculator**.
   - Live **Discogs** editing (5-star rating, Media & Sleeve condition, Folder move, Notes, and Remove with confirmation).
   - Per-release **Price History** chart with paid reference line, archived receipts viewer, tracklist, and video links.
+
+### CDs, Cassettes & Box Sets
+- **Vinyl-first, other media on request:** CD-only, cassette, digital and other non-vinyl releases stay off the shelf, Portfolio, and static showcase until you check **Show CDs, cassettes & other non-vinyl releases** in **Settings → General**. A mixed release, such as an LP with a bonus CD, always counts as vinyl. The **Media** filter then narrows the shelf to Vinyl, CD, Cassette, and so on.
+- **True-scale cases on the shelf:** CDs stand in a jewel case (booklet behind clear plastic with a hinge) or a card digipak, cassettes in a Norelco case with a J-card, and 7" / 10" records at their real size, all on the same plank as full-size LPs. Shelves that hold only CDs or only cassettes scale the cases up so they stay easy to browse.
+- **Optical discs & tape shells on the stage:** CDs, DVDs and Blu-rays pull out as optical discs with a printed label side and a rainbow play side (**Flip to Play Side**). Cassettes lie flat in a landscape case (a matte box for multi-tape sets) with each tape shell standing up out of its top edge. Digital releases show their cover without a spinning disc.
+- **Mixed & mega box sets:** CDs and DVDs packed with the vinyl get their own discs, drawn at CD size after the LPs; their tracks are grouped by medium, and shelf and table captions name them. Box sets of up to 64 discs page through the stage eight discs at a time, with a scrolling disc switcher and a paged pressing editor.
 
 ### Collector DNA (`#/stats/dna` & Showcase `#/dna`)
 - **Color Spectrum Wheel:** Interactive 360° hue wheel mapping extracted cover palettes (automatically warming missing palettes) with filled-color or cover-art wedge views, vibrant vs. dominant hue modes, and a center inspection card linking straight to the album gatefold.
@@ -79,6 +123,7 @@ Share your collection publicly without exposing FastAPI, SQLite, Discogs tokens,
 - **Strict Allowlist Exporter:** Exports only public catalog metadata (title, artists, year, genres, styles, labels, formats, cached HD covers, extracted palettes, franchises, pressing overrides, tracklist, videos). All prices, valuations, receipts, notes, conditions, ratings, `date_added`, wantlist, and preorders are stripped at export time.
 - **Standalone Static Bundle (`dist-showcase/`):** Built as a separate Vite entry (`~350 kB` JS, CI-verified **0 `/api/` references**) that fetches a single static `./data/collection.json` and `./covers/*`.
 - **Automatic Refresh:** Debounced atomic exports run on startup and whenever your collection, covers, franchises, or pressing overrides change — plus an on-demand **Rebuild Now** button in Settings.
+- **New Version Notice:** After the server is updated, open dashboard and showcase tabs notice the newer build (when the tab regains focus, and every 10 minutes while visible) and show **A new version is available.** with a **Reload** button.
 - **Hard Container Isolation:** Serve the exported folder via a minimal read-only `nginx:alpine` sidecar (or static host) with zero secrets, zero DB mounts, and `/api/` returning `404`. Set `SHOWCASE_GITHUB_URL` to display an optional source link in the showcase header and footer.
 
 ### Portfolio, Purchases, Wantlist & Settings
@@ -304,6 +349,9 @@ npm test
 npm run build
 npm run build:showcase
 ```
+
+### Developer Sandbox Mode
+To check how CDs, cassettes, box sets and other formats look without writing fake records into SQLite, check **Enable Developer Sandbox Mode** under **Settings → Developer Sandbox** (or open the dashboard with `?dev=1`). Sandbox releases live only in this browser's `localStorage`, never reach the database or the static showcase, and can be cloned into other formats or previewed from a pasted Discogs release URL (read-only).
 
 ### Legacy JSON/JSONL Data Import (Optional, Read-Only)
 ```bash
