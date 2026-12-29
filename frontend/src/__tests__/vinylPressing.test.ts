@@ -82,7 +82,7 @@ describe("vinylPressing", () => {
       { name: "CD", qty: "1", text: "", descriptions: [] },
       { name: "Vinyl", qty: "1", text: "White", descriptions: ["LP"] },
     ]);
-    expect(mixed).toMatchObject({ isVinyl: true, hasDisc: true, unit: "LP", discCount: 1 });
+    expect(mixed).toMatchObject({ isVinyl: true, hasDisc: true, unit: "LP", discCount: 1, shortPkg: "1LP + CD BOX" });
     expect(mixed.discs[0].optical).toBeUndefined();
     expect(mixed.discs[1]).toMatchObject({ optical: true, medium: "CD", label: "Compact Disc" });
     expect(formatDiscCount(mixed)).toBe("1 Vinyl + 1 CD");
@@ -1250,7 +1250,14 @@ describe("vinylPressing", () => {
     const box = parseVinylPressing(formats);
     expect(box.discs.map((d) => d.medium ?? "LP")).toEqual(["LP", "LP", "CD", "CD", "DVD"]);
     expect(box.discs[4]).toMatchObject({ optical: true, label: "DVD" });
-    expect(box).toMatchObject({ discCount: 2, shortPkg: "2LP BOX", label: "2LP Box Set" });
+    expect(box).toMatchObject({ discCount: 2, shortPkg: "2LP + 2×CD + DVD BOX", label: "2LP Box Set" });
+    expect(parseVinylPressing([formats[1], formats[3]]).shortPkg).toBe("2LP + DVD");
+    expect(
+      parseVinylPressing([
+        { name: "Vinyl", qty: "1", text: "", descriptions: ['7"'] },
+        { name: "CD", qty: "1", text: "", descriptions: [] },
+      ]).shortPkg,
+    ).toBe('7" + CD');
     expect(formatDiscCount(box)).toBe("2 Vinyls + 2 CDs + 1 DVD");
     expect([0, 2, 3, 4].map((i) => discName(box, i))).toEqual(["LP 1", "CD 1", "CD 2", "DVD"]);
     expect(discOfTotal(box, 1)).toBe("LP 2 of 2");
@@ -1290,6 +1297,19 @@ describe("vinylPressing", () => {
       updated_at: "",
     });
     expect(overridden.discs.map((d) => d.medium ?? d.label)).toEqual(["Red", "CD", "CD", "DVD"]);
+    expect(overridden.shortPkg).toBe("1LP + 2×CD + DVD BOX");
+
+    // Dashboard shelf captions name the packed discs too, and keep the full caption on hover.
+    const caption = Array.from(
+      render(
+        createElement(WalnutShelfGrid, {
+          items: [{ release_id: 7, title: "Bundle", cover_image: null, thumb: null, formats }],
+          cols: 2,
+          onSelect: () => {},
+        }),
+      ).container.querySelectorAll("[title]"),
+    ).find((el) => el.getAttribute("title") === "2LP + 2×CD + DVD BOX");
+    expect(caption?.textContent).toMatch(/^2LP \+ 2×CD \+ DVD BOX · \$/);
   });
 
 });

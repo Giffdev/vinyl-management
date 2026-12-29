@@ -1105,6 +1105,32 @@ describe("ShowcaseApp", () => {
     expect(container.querySelector('.shelf-row[data-shelf-scale="cd-only"]')).not.toBeNull();
   });
 
+  it("names the CD or DVD packed with the vinyl on the shelf card and in the hero caption", async () => {
+    const bundle = {
+      ...MOCK_DATA.items[1],
+      title: "Bundle Edition",
+      formats: [
+        { name: "Vinyl", qty: "1", text: "Black", descriptions: ["LP"] },
+        { name: "CD", qty: "1", text: null, descriptions: ["Album"] },
+      ],
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...MOCK_DATA, items: [bundle] }),
+    } as Response);
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    await screen.findByText("Bundle Edition");
+    const caption = Array.from(container.querySelectorAll("[title]")).find(
+      (el) => el.getAttribute("title") === "1LP + CD",
+    );
+    expect(caption?.textContent).toBe("1LP + CD");
+
+    await user.click(screen.getByRole("button", { name: "Bundle Edition" }));
+    const hero = await screen.findByTestId("release-hero-meta");
+    expect(hero).toHaveTextContent("Single LP · 1 Vinyl + 1 CD");
+  });
+
   it("shows a CD as an optical disc that flips between its label and play sides", async () => {
     const originalInnerWidth = window.innerWidth;
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
