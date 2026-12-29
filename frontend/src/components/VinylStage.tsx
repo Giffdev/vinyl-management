@@ -28,7 +28,13 @@ import {
   type VinylPressingSpec,
 } from "../lib/vinylPressing";
 import { CoverArt } from "./CoverArt";
-import { CassetteShells } from "./CassetteShell";
+import {
+  CassetteCase,
+  CassetteShells,
+  cassetteStageGeometry,
+  cassetteStageVars,
+  type CassetteStageGeometry,
+} from "./CassetteShell";
 import { VinylDiscSvg } from "./VinylDiscSvg";
 
 export interface VinylStageHandle {
@@ -161,11 +167,11 @@ export function PackagingThickness({ packaging }: { packaging: VinylPackaging })
   return null;
 }
 
-export function getStageScale(packaging: VinylPackaging): number {
+export function getStageScale(packaging: VinylPackaging, swingWidth?: number): number {
   if (typeof window === "undefined" || window.innerWidth >= 640) return 1;
-  const phys = PKG_PHYSICS[packaging];
+  const swing = swingWidth ?? PKG_PHYSICS[packaging].maxSwing;
   const avail = Math.max(280, window.innerWidth - 24);
-  return Math.min(1, avail / phys.maxSwing);
+  return Math.min(1, avail / swing);
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -179,6 +185,36 @@ function clearElementAnims(el: HTMLElement | null): void {
 
 function canAnimate(el: HTMLElement | null): boolean {
   return Boolean(el && typeof el.animate === "function");
+}
+
+const CASSETTE_SINK_MS = 230;
+
+/** Slides the stage's standing tape shells straight back down into their case before it flies off. */
+function sinkCassetteShells(stageEl: HTMLElement | null, g: CassetteStageGeometry): Promise<void> {
+  const shells = Array.from(stageEl?.querySelectorAll<HTMLElement>(".cassette-shell") ?? []).filter(
+    (el) => canAnimate(el) && getComputedStyle(el).visibility !== "hidden",
+  );
+  if (shells.length === 0 || prefersReducedMotion()) return Promise.resolve();
+  return Promise.all(
+    shells.map(
+      (el) =>
+        new Promise<void>((resolve) => {
+          const i = Number(el.dataset.shellIdx) || 0;
+          const cs = getComputedStyle(el);
+          const sunk = `translateY(${g.rise + i * g.step}px)`;
+          const anim = el.animate(
+            [
+              { transform: liveTransform(el, "translateY(0px)"), opacity: Number(cs.opacity || "1") },
+              { transform: sunk, opacity: 1, offset: 0.85 },
+              { transform: sunk, opacity: 0 },
+            ],
+            { duration: CASSETTE_SINK_MS, delay: i * 25, easing: "cubic-bezier(0.4, 0, 0.85, 0.55)", fill: "forwards" },
+          );
+          anim.onfinish = () => resolve();
+          window.setTimeout(resolve, CASSETTE_SINK_MS + i * 25 + 40);
+        }),
+    ),
+  ).then(() => undefined);
 }
 
 function liveTransform(el: HTMLElement, fallback: string): string {
@@ -317,11 +353,21 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
 ) {
   const phys = PKG_PHYSICS[pressing.packaging];
   const isCassette = !pressing.hasDisc && pressing.unit === "Cassette";
+  const cassette = useMemo(
+    () =>
+      isCassette
+        ? cassetteStageGeometry(pressing.discCount, pressing.discCount > 1 || pressing.isBoxSet)
+        : null,
+    [isCassette, pressing.discCount, pressing.isBoxSet],
+  );
+  const cassetteWidth = cassette?.width;
   const layout = useMemo(
     () => computeDiscLayout(pressing.packaging, pressing.discs.length),
     [pressing.packaging, pressing.discs.length],
   );
-  const [stageScale, setStageScale] = useState<number>(() => getStageScale(pressing.packaging));
+  const [stageScale, setStageScale] = useState<number>(() =>
+    getStageScale(pressing.packaging, cassetteWidth),
+  );
   const [dragPortal, setDragPortal] = useState<DragPortalState | null>(null);
   const [displayedFaces, setDisplayedFaces] = useState<Record<number, DiscFace>>({});
   const [showInteractHint, setShowInteractHint] = useState(false);
@@ -526,11 +572,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   useEffect(() => () => onPortalFlightChange?.(false), [onPortalFlightChange]);
 
   useEffect(() => {
-    const update = () => setStageScale(getStageScale(pressing.packaging));
+    const update = () => setStageScale(getStageScale(pressing.packaging, cassetteWidth));
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
-  }, [pressing.packaging]);
+  }, [pressing.packaging, cassetteWidth]);
 
   useEffect(() => {
     for (let i = 0; i < pressing.discs.length; i++) {
@@ -2125,6 +2171,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       clearElementAnims(coverEl);
       coverEl.style.transform = "";
     }
+    if (cassette) return sinkCassetteShells(coverEl?.parentElement ?? null, cassette);
     const els = discRefs.current.slice(0, pressing.discs.length).filter((e): e is HTMLDivElement => Boolean(e));
     if (els.length === 0 || prefersReducedMotion()) {
       els.forEach((el, i) => {
@@ -2221,7 +2268,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     );
 
     return Promise.all(promises).then(() => undefined);
-  }, [abortActiveDrag, cancelTugAnim, clearAllFlips, clearJustDraggedTimer, heroCoverRef, pressing.discs.length, apexTransform]);
+  }, [abortActiveDrag, cancelTugAnim, cassette, clearAllFlips, clearJustDraggedTimer, heroCoverRef, pressing.discs.length, apexTransform]);
 
   useImperativeHandle(ref, () => ({ retractDiscs }), [retractDiscs]);
 
@@ -2245,8 +2292,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         className="sleeve-stage-sizer"
         style={
           {
-            "--base-w": `${phys.baseW}px`,
-            "--base-h": `${phys.baseH}px`,
+            "--base-w": `${cassette ? cassette.width : phys.baseW}px`,
+            "--base-h": `${cassette ? cassette.height : phys.baseH}px`,
             "--s": String(stageScale),
           } as CSSProperties
         }
@@ -2256,7 +2303,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           className={`sleeve-stage pkg-${pressing.packaging}${
             pressing.discs.length === 0 ? " no-discs" : ""
           }${isCassette ? " has-cassette" : ""}`}
-          style={{ isolation: "isolate" }}
+          style={{ isolation: "isolate", ...(cassette ? cassetteStageVars(cassette) : null) }}
         >
           {Array.from({ length: pressing.discs.length }, (_, k) => {
             const i = pressing.discs.length - 1 - k;
@@ -2322,12 +2369,12 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               </div>
             );
           })}
-          {isCassette && (
+          {cassette && (
             <CassetteShells
               count={pressing.discCount}
               enterDelayMs={enterDelayMs ?? phys.discDelay}
               holdForFlight={holdForFlight}
-              isClosing={isClosing}
+              spinningIdx={isPlayingPreview ? playingDiscIdx : null}
             />
           )}
           <div
@@ -2339,9 +2386,16 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               onSelectDisc(-1);
             }}
           >
-            {/* Gatefold edges and the box spine are vinyl/CD packaging; a stack of tapes has none. */}
-            {(pressing.hasDisc || pressing.isBoxSet) && (
-              <PackagingThickness packaging={pressing.packaging} />
+            {cassette ? (
+              <CassetteCase
+                boxed={cassette.boxed}
+                holdForFlight={holdForFlight}
+                isClosing={isClosing}
+              />
+            ) : (
+              (pressing.hasDisc || pressing.isBoxSet) && (
+                <PackagingThickness packaging={pressing.packaging} />
+              )
             )}
             <div className="hero-cover-clip">
               <CoverArt eager src={coverSrc} title={title} className="h-full w-full" />

@@ -2,6 +2,82 @@ import { useId, type CSSProperties } from "react";
 
 const MAX_SHELLS = 3;
 
+/*
+ * Detail-stage cassette geometry, in unscaled stage pixels. The case lies flat like a Norelco
+ * case seen from the front (109 × 69 mm, ~1.58:1); a set of tapes comes in a box of the same
+ * shape. Shells keep a real shell's 100 × 64 mm and rise straight up out of the top edge.
+ */
+const CASE_W = 360;
+const CASE_H = 228;
+const CASE_PAD = 8;
+const BOX_PAD = 14;
+const SHELL_W = 336;
+const SHELL_H = 215;
+const SHELL_RISE = 140;
+const SHELL_STEP = 50;
+
+export interface CassetteStageGeometry {
+  boxed: boolean;
+  shells: number;
+  /** Stage size: the case plus the shells standing out above it. */
+  width: number;
+  height: number;
+  caseW: number;
+  caseH: number;
+  /** Side of the square cover art and where it sits inside the case. */
+  art: number;
+  artX: number;
+  artY: number;
+  shellW: number;
+  shellH: number;
+  shellX: number;
+  /** How far the front shell stands above the case, and the extra lift for each tape behind it. */
+  rise: number;
+  step: number;
+}
+
+export function cassetteShellCount(count: number): number {
+  return Math.min(MAX_SHELLS, Math.max(1, count));
+}
+
+export function cassetteStageGeometry(count: number, boxed: boolean): CassetteStageGeometry {
+  const shells = cassetteShellCount(count);
+  const pad = boxed ? BOX_PAD : CASE_PAD;
+  const art = CASE_H - pad * 2;
+  return {
+    boxed,
+    shells,
+    width: CASE_W,
+    height: CASE_H + SHELL_RISE + (shells - 1) * SHELL_STEP,
+    caseW: CASE_W,
+    caseH: CASE_H,
+    art,
+    artX: boxed ? (CASE_W - art) / 2 : CASE_PAD,
+    artY: pad,
+    shellW: SHELL_W,
+    shellH: SHELL_H,
+    shellX: (CASE_W - SHELL_W) / 2,
+    rise: SHELL_RISE,
+    step: SHELL_STEP,
+  };
+}
+
+export function cassetteStageVars(g: CassetteStageGeometry): CSSProperties {
+  return {
+    "--cas-stage-w": `${g.width}px`,
+    "--cas-stage-h": `${g.height}px`,
+    "--cas-w": `${g.caseW}px`,
+    "--cas-art": `${g.art}px`,
+    "--cas-art-x": `${g.artX}px`,
+    "--cas-art-y": `${g.artY}px`,
+    "--shell-w": `${g.shellW}px`,
+    "--shell-h": `${g.shellH}px`,
+    "--shell-x": `${g.shellX}px`,
+    "--shell-rise": `${g.rise}px`,
+    "--shell-step": `${g.step}px`,
+  } as CSSProperties;
+}
+
 /** One cassette shell, drawn flat: label with its side letter, the reel window and the head opening. */
 export function CassetteShellSvg({ side = "A" }: { side?: string }) {
   const sheenId = `cassette-sheen-${useId().replace(/:/g, "")}`;
@@ -27,7 +103,7 @@ export function CassetteShellSvg({ side = "A" }: { side?: string }) {
       <circle cx="78" cy="62" r="14" fill="#3a2a1f" />
       <circle cx="122" cy="62" r="10" fill="#3a2a1f" />
       {[78, 122].map((cx) => (
-        <g key={cx}>
+        <g key={cx} className="cassette-reel">
           <circle cx={cx} cy="62" r="7" fill="#ece6da" />
           <circle cx={cx} cy="62" r="4.4" fill="#13110f" />
           <circle
@@ -60,28 +136,30 @@ export function CassetteShellSvg({ side = "A" }: { side?: string }) {
 }
 
 /**
- * Tape shells peeking out from behind a cassette's J-card on the detail stage, one per tape
- * (up to three), sliding out once the cover has landed and back in when the page closes.
+ * Tape shells standing up out of the top of a cassette's case on the detail stage, one per tape
+ * (up to three, each a step higher), rising once the cover has landed. VinylStage's retractDiscs
+ * slides them back down into the case before the page closes. The reels of the tape that is
+ * playing turn.
  */
 export function CassetteShells({
   count,
   enterDelayMs,
   holdForFlight,
-  isClosing,
+  spinningIdx = null,
 }: {
   count: number;
   enterDelayMs: number;
   holdForFlight: boolean;
-  isClosing: boolean;
+  spinningIdx?: number | null;
 }) {
-  const shown = Math.min(MAX_SHELLS, Math.max(1, count));
+  const shown = cassetteShellCount(count);
   return (
     <div
       key={holdForFlight ? "held" : "out"}
       className="cassette-shells"
       data-testid="cassette-shells"
       data-held={holdForFlight || undefined}
-      data-closing={isClosing || undefined}
+      style={{ "--n": shown } as CSSProperties}
       aria-hidden="true"
     >
       {Array.from({ length: shown }, (_, k) => {
@@ -91,6 +169,7 @@ export function CassetteShells({
             key={i}
             className="cassette-shell"
             data-shell-idx={i}
+            data-spinning={spinningIdx === i || undefined}
             style={{ "--i": i, "--enter-delay": `${enterDelayMs + i * 90}ms` } as CSSProperties}
           >
             <CassetteShellSvg />
@@ -98,5 +177,57 @@ export function CassetteShells({
         );
       })}
     </div>
+  );
+}
+
+/**
+ * The case the stage's cover art sits in: a clear Norelco case with the J-card's notes panel
+ * beside the art, or a matte box with a spine for a set of tapes. It is drawn around the square
+ * art so the shelf-to-stage flight still lands art on art, and fades in once the cover lands.
+ */
+export function CassetteCase({
+  boxed,
+  holdForFlight,
+  isClosing,
+}: {
+  boxed: boolean;
+  holdForFlight: boolean;
+  isClosing: boolean;
+}) {
+  const state = {
+    "data-held": holdForFlight || undefined,
+    "data-closing": isClosing || undefined,
+    "aria-hidden": true,
+  } as const;
+  if (boxed) {
+    return (
+      <span
+        key={holdForFlight ? "held" : "shown"}
+        className="cassette-case cassette-box"
+        data-testid="cassette-case"
+        data-case="box"
+        {...state}
+      >
+        <span className="cassette-box-spine" />
+      </span>
+    );
+  }
+  return (
+    <>
+      <span
+        key={holdForFlight ? "held" : "shown"}
+        className="cassette-case cassette-norelco"
+        data-testid="cassette-case"
+        data-case="norelco"
+        {...state}
+      >
+        <span className="cassette-case-jcard" />
+      </span>
+      <span
+        key={holdForFlight ? "glass-held" : "glass-shown"}
+        className="cassette-case cassette-case-glass"
+        {...state}
+      />
+    </>
   );
 }
