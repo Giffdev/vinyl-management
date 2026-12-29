@@ -99,6 +99,8 @@ describe("ShowcaseApp", () => {
     vi.restoreAllMocks();
     window.localStorage.removeItem("vinyl-archive:showcase-sort:v1");
     window.localStorage.removeItem("vinyl-archive:showcase-artist-sort:v1");
+    window.localStorage.removeItem("vinyl-archive:showcase-view-mode:v1");
+    window.localStorage.removeItem("vinyl-archive:showcase-group-by:v1");
   });
 
   it("refreshes empty and provisional exports, then stops once details arrive", async () => {
@@ -1143,6 +1145,25 @@ describe("ShowcaseApp", () => {
     expect(screen.getByText("Single / Various Artists (2)")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Include 1-Record Groups" }));
     expect(headings()).toEqual(["Keiichi Okabe", "Lorien Testard", "Solo Act"]);
+  });
+
+  it("restores view and grouping after a remount without calling /api/", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+    const user = userEvent.setup();
+    const { unmount } = render(<ShowcaseApp />);
+    await user.click(await screen.findByRole("button", { name: "Table view" }));
+    await user.click(screen.getByRole("button", { name: "By Franchise" }));
+    unmount();
+
+    render(<ShowcaseApp />);
+    await screen.findByText("Friends Vinyl Shelf");
+    expect(window.localStorage.getItem("vinyl-archive:showcase-view-mode:v1")).toBe("table");
+    expect(screen.getAllByRole("table").length).toBeGreaterThan(0);
+    expect(document.querySelectorAll(".shelf-group-header")).toHaveLength(2);
+    expect(fetchSpy.mock.calls.some(([url]) => String(url).includes("/api/"))).toBe(false);
   });
 
   it("ignores stale sort options and still sorts when storage is full", async () => {

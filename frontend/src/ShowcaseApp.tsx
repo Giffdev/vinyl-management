@@ -45,6 +45,7 @@ import {
   compareArtistGroups,
   readShelfSort,
 } from "./lib/shelfSort";
+import { GROUP_MODES, VIEW_MODES, readViewPref, saveViewPref } from "./lib/viewPrefs";
 import {
   captureShelfSnapshot,
   getGroupDirection,
@@ -84,6 +85,8 @@ const MEDIA_TYPE_PILLS: Array<{ value: "ALL" | SeriesMediaType; label: string }>
 const MOBILE_FILTERS_QUERY = "(max-width: 639px)";
 const SORT_STORAGE_KEY = "vinyl-archive:showcase-sort:v1";
 const ARTIST_SORT_KEY = "vinyl-archive:showcase-artist-sort:v1";
+const VIEW_MODE_KEY = "vinyl-archive:showcase-view-mode:v1";
+const GROUP_BY_KEY = "vinyl-archive:showcase-group-by:v1";
 const SORT_FIELDS: Record<ShowcaseSortKey, string> = {
   purchase_date: "Recently Purchased",
   title: "Title",
@@ -148,7 +151,9 @@ export function ShowcaseApp() {
   const [seriesFilter, setSeriesFilter] = useState("ALL");
   const [artistFilter, setArtistFilter] = useState("ALL");
   const [mediaTypeFilter, setMediaTypeFilter] = useState<"ALL" | SeriesMediaType>("ALL");
-  const [groupBy, setGroupBy] = useState<CollectionGroupMode>("none");
+  const [groupBy, setGroupBy] = useState<CollectionGroupMode>(() =>
+    readViewPref(GROUP_BY_KEY, GROUP_MODES, "none"),
+  );
   const [onlyMultiGroups, setOnlyMultiGroups] = useState(true);
   const [showOtherBucket, setShowOtherBucket] = useState(false);
   const [{ sortBy, sortDir }, setSort] = useState(() =>
@@ -157,7 +162,13 @@ export function ShowcaseApp() {
   const [artistSort, setArtistSort] = useState(() =>
     readShelfSort(ARTIST_SORT_KEY, ARTIST_SORT_FIELDS, "artist"),
   );
-  const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
+  const [viewMode, setViewMode] = useState<"grid" | "table">(() =>
+    readViewPref(VIEW_MODE_KEY, VIEW_MODES, "grid"),
+  );
+  const handleViewSwitch = (value: "grid" | "table") => {
+    saveViewPref(VIEW_MODE_KEY, value);
+    setViewMode(value);
+  };
 
   const [shelfCols, setShelfCols] = useState<number>(() => getShelfCols());
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => getIsMobileViewport());
@@ -418,6 +429,7 @@ export function ShowcaseApp() {
   }, [groupBy, viewMode]);
 
   const handleGroupSwitch = (nextGroup: CollectionGroupMode) => {
+    saveViewPref(GROUP_BY_KEY, nextGroup);
     if (nextGroup === groupBy) return;
     cancelPendingReleaseReveal();
     if (viewMode === "grid" && shelfStageRef.current && !prefersReducedMotion()) {
@@ -1344,7 +1356,7 @@ export function ShowcaseApp() {
                     <div className="flex items-center rounded-[2px] border border-[rgba(242,236,225,0.13)]">
                       <button
                         type="button"
-                        onClick={() => setViewMode("grid")}
+                        onClick={() => handleViewSwitch("grid")}
                         aria-label="Grid view"
                         className={`p-1.5 transition ${
                           viewMode === "grid"
@@ -1356,7 +1368,7 @@ export function ShowcaseApp() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setViewMode("table")}
+                        onClick={() => handleViewSwitch("table")}
                         aria-label="Table view"
                         className={`border-l border-[rgba(242,236,225,0.13)] p-1.5 transition ${
                           viewMode === "table"

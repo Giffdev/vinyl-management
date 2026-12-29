@@ -96,6 +96,30 @@ describe("CollectionPage", () => {
   afterEach(() => {
     window.localStorage.removeItem("vinyl-archive:collection-sort:v1");
     window.localStorage.removeItem("vinyl-archive:collection-artist-sort:v1");
+    window.localStorage.removeItem("vinyl-archive:collection-view-mode:v1");
+    window.localStorage.removeItem("vinyl-archive:collection-group-by:v1");
+  });
+
+  it("restores view and grouping after a remount", async () => {
+    const user = userEvent.setup();
+    const page = () => (
+      <CollectionPage
+        items={SAMPLE_ITEMS}
+        facets={FACETS}
+        stats={null}
+        inboxCount={0}
+        loading={false}
+        onSelectRelease={() => {}}
+        onOpenInbox={() => {}}
+      />
+    );
+    const { unmount } = render(page());
+    await user.click(screen.getByRole("button", { name: "Table view" }));
+    await user.click(screen.getByRole("button", { name: "By Artist" }));
+    unmount();
+
+    const { initialCollectionViewState } = await import("../pages/CollectionPage");
+    expect(initialCollectionViewState()).toMatchObject({ viewMode: "table", groupBy: "artist" });
   });
 
   it("sorts by artist outside Filters, ignoring leading articles and breaking ties by title", async () => {

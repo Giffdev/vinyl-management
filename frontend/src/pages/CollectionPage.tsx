@@ -49,6 +49,7 @@ import {
   compareArtistGroups,
   readShelfSort,
 } from "../lib/shelfSort";
+import { GROUP_MODES, VIEW_MODES, readViewPref, saveViewPref } from "../lib/viewPrefs";
 import {
   captureShelfSnapshot,
   getGroupDirection,
@@ -122,6 +123,8 @@ interface CollectionPageProps {
 
 const SORT_STORAGE_KEY = "vinyl-archive:collection-sort:v1";
 const ARTIST_SORT_KEY = "vinyl-archive:collection-artist-sort:v1";
+const VIEW_MODE_KEY = "vinyl-archive:collection-view-mode:v1";
+const GROUP_BY_KEY = "vinyl-archive:collection-group-by:v1";
 const SORT_FIELDS: Record<CollectionSortKey, string> = {
   date_added: "Recently Added",
   title: "Title",
@@ -138,6 +141,8 @@ export function initialCollectionViewState(): CollectionViewState {
   return {
     ...DEFAULT_COLLECTION_VIEW_STATE,
     ...readShelfSort(SORT_STORAGE_KEY, SORT_FIELDS, "date_added"),
+    viewMode: readViewPref(VIEW_MODE_KEY, VIEW_MODES, "grid"),
+    groupBy: readViewPref(GROUP_BY_KEY, GROUP_MODES, "none"),
   };
 }
 
@@ -274,8 +279,10 @@ export const CollectionPage = memo(function CollectionPage({
   const setEditionFilter = (value: CollectionEditionFilter) =>
     updateViewState((s) => ({ ...s, editionFilter: value }));
   const setMinRating = (value: number) => updateViewState((s) => ({ ...s, minRating: value }));
-  const setViewMode = (value: "grid" | "table") =>
+  const setViewMode = (value: "grid" | "table") => {
+    saveViewPref(VIEW_MODE_KEY, value);
     updateViewState((s) => ({ ...s, viewMode: value }));
+  };
 
   const [shelfCols, setShelfCols] = useState<number>(() => getShelfCols());
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => getIsMobileViewport());
@@ -330,6 +337,7 @@ export const CollectionPage = memo(function CollectionPage({
   );
 
   const handleGroupSwitch = (nextGroup: GroupMode) => {
+    saveViewPref(GROUP_BY_KEY, nextGroup);
     if (nextGroup === groupBy) return;
     cancelPendingReleaseReveal();
     const dir = getGroupDirection(groupBy, nextGroup);
