@@ -151,7 +151,7 @@ function safeQty(rawQty: string | number | null | undefined): number {
   return Math.max(1, parsed);
 }
 
-function classifyReleasePressing(item: PressingBreakdownItem): {
+export function classifyReleasePressing(item: PressingBreakdownItem): {
   finish: string;
   discConfig: string;
   discCount: number;

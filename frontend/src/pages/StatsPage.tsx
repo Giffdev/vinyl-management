@@ -22,6 +22,7 @@ import {
   MediaBreakdownSection,
   PressingBreakdownSection,
 } from "../components/PressingBreakdownSection";
+import { ShelfFactsStrip } from "../components/ShelfFactsStrip";
 import { api } from "../lib/api";
 import { withCoverWidth } from "../lib/coverUrl";
 import { formatPct, formatUsd } from "../lib/format";
@@ -1007,12 +1008,16 @@ export const StatsPage = memo(function StatsPage({
               />
 
               {crateItems.length > 0 && (
-                <PhysicsPressingCrate
-                  items={crateItems}
-                  onOpenRelease={handleOpenLabRelease}
-                  paused={overlayOpen}
-                  formatCoverSrc={formatDnaCoverSrc}
-                />
+                <>
+                  <PhysicsPressingCrate
+                    items={crateItems}
+                    onOpenRelease={handleOpenLabRelease}
+                    paused={overlayOpen}
+                    formatCoverSrc={formatDnaCoverSrc}
+                  />
+
+                  <ShelfFactsStrip items={crateItems} />
+                </>
               )}
             </>
           )}
