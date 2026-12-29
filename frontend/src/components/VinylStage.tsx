@@ -20,6 +20,7 @@ import {
   computeDiscLayout,
   type DiscFace,
   type DiscSideGroup,
+  discName,
   getDiscSideLabels,
   PKG_PHYSICS,
   type VinylDiscSpec,
@@ -1369,7 +1370,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       if (!discSpec) return;
       const isBackFace = (displayedFacesRef.current[drag.idx] ?? "front") === "back";
       const faces = getDiscSideLabels(discSidesRef.current, drag.idx);
-      const sideLabel = isVinylRef.current ? (isBackFace ? faces.back : faces.front) : "";
+      const sideLabel =
+        isVinylRef.current && !discSpec.medium ? (isBackFace ? faces.back : faces.front) : "";
 
       flushSync(() => {
         setDragPortal({
@@ -2225,9 +2227,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const readout =
     activeDiscIdx === -1
       ? pressing.discs.length === 1
-        ? `${pressing.unit} 1 · ${pressing.discs[0].label} · Click or drag to inspect`
+        ? `${discName(pressing, 0)} · ${pressing.discs[0].label} · Click or drag to inspect`
         : `${pressing.discs.length} Discs · Click or drag any disc out to inspect`
-      : `${pressing.unit} ${activeDiscIdx + 1} · ${pressing.discs[activeDiscIdx]?.label ?? ""} · Drag right to tuck back`;
+      : `${discName(pressing, activeDiscIdx)} · ${pressing.discs[activeDiscIdx]?.label ?? ""} · Drag right to tuck back`;
 
   return (
     <div
@@ -2299,7 +2301,13 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                       patternSeed={`${releaseId}-${i}`}
                       discIdx={i}
                       coverSrc={coverSrc}
-                      sideLabel={pressing.isVinyl ? (isFlipped ? faces.back : faces.front) : undefined}
+                      sideLabel={
+                        pressing.isVinyl && !disc.medium
+                          ? isFlipped
+                            ? faces.back
+                            : faces.front
+                          : undefined
+                      }
                       isBackFace={isFlipped}
                       paused={dragPortal?.idx === i}
                       onHitClick={handleHitClick}
@@ -2367,7 +2375,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                       data-swatch-playing={
                         isSpinningPlaying ? "playing" : isLoadedPlaying ? "paused" : undefined
                       }
-                      aria-label={`Highlight ${pressing.unit} ${i + 1}: ${disc.label}`}
+                      aria-label={`Highlight ${discName(pressing, i)}: ${disc.label}`}
                       aria-pressed={activeDiscIdx === i}
                       onClick={() => {
                         if (isClosing) return;
@@ -2397,7 +2405,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                           mini
                         />
                       </span>
-                      <span>{isCompact ? `${pressing.unit} ${i + 1}` : `${pressing.unit} ${i + 1} · ${disc.label}`}</span>
+                      <span>{isCompact ? discName(pressing, i) : `${discName(pressing, i)} · ${disc.label}`}</span>
                       {isLoadedPlaying && activeDiscIdx !== i && (
                         <span
                           className="now-playing-dot"

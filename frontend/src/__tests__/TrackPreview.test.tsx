@@ -2589,6 +2589,31 @@ describe("TrackPreview", () => {
     expect(screen.getByTestId("floating-puck-meta-label")).toHaveTextContent("CD 2");
     expect(screen.getByTestId("floating-puck-meta-label")).not.toHaveTextContent("Two Disc CD");
 
+    // A CD packed with an LP is named by its medium, not "LP 2"
+    rerender(
+      <FloatingVinylPuck
+        open
+        meta={{
+          releaseId: 902,
+          releaseTitle: "LP And CD",
+          discIdx: 1,
+          discCount: 2,
+          disc: { ...cdDisc, medium: "CD" },
+          face: "front",
+          sideLabel: "CD",
+          position: "CD-1",
+          title: "Bonus Demo",
+          coverSrc: "https://example.com/cd.jpg",
+          accentColor: "#d6a054",
+          hasDisc: true,
+          unit: "LP",
+        }}
+        preview={preview}
+        onDismiss={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("floating-puck-meta-label").textContent).toBe("CD");
+
     const cassetteDisc: VinylDiscSpec = {
       label: "Cassette",
       finish: "black",
