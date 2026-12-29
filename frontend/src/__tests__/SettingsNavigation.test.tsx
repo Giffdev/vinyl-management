@@ -111,6 +111,14 @@ const PLEX_SIGNED_OUT: PlexStatus = {
   last_error: null,
 };
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
 function makeRuns(count: number): SyncRunRecord[] {
   return Array.from({ length: count }, (_, idx) => ({
     id: idx + 1,
@@ -214,6 +222,117 @@ describe("SettingsPage navigation and sticky save bar", () => {
       expect(
         screen.getByRole("checkbox", { name: /Show "Play on Plex" on the public showcase/ }),
       ).not.toBeChecked();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows Plex sign-in progress instead of the sign-in button while it finishes", async () => {
+    const statusSpy = stubAuxApis();
+    vi.spyOn(window, "open").mockReturnValue({
+      location: { href: "" },
+      close: vi.fn(),
+    } as unknown as Window);
+    const pin = deferred<{ pin_id: number; auth_url: string }>();
+    vi.spyOn(api, "startPlexSignIn").mockReturnValue(pin.promise);
+    vi.spyOn(api, "checkPlexSignIn").mockResolvedValue({ signed_in: true });
+    const serverList = deferred<{ servers: { id: string; name: string; owned: boolean }[] }>();
+    vi.spyOn(api, "listPlexServers").mockReturnValue(serverList.promise);
+    vi.spyOn(api, "selectPlexServer").mockResolvedValue({
+      ...PLEX_SIGNED_OUT,
+      signed_in: true,
+      server_id: "s1",
+      server_name: "Home Plex",
+      matching: true,
+    });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      render(
+        <SettingsPage
+          syncStatus={BASE_SYNC_STATUS}
+          runs={[]}
+          onTriggerSync={vi.fn()}
+          onRefreshWantlistBaseline={vi.fn()}
+          onSettingsSaved={vi.fn()}
+          activeSubTab="integrations"
+        />,
+      );
+      await userEvent.click(await screen.findByRole("button", { name: "Sign in with Plex" }));
+      expect(screen.getByRole("status")).toHaveTextContent("Opening Plex sign-in…");
+      expect(screen.queryByRole("button", { name: "Sign in with Plex" })).not.toBeInTheDocument();
+
+      await act(async () => {
+        pin.resolve({ pin_id: 7, auth_url: "https://app.plex.tv/auth#?code=abc" });
+      });
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Finish signing in to Plex in the new window…",
+      );
+
+      statusSpy.mockResolvedValue({ ...PLEX_SIGNED_OUT, signed_in: true });
+      await act(async () => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Signed in to Plex. Connecting to your server…",
+      );
+      expect(screen.queryByRole("button", { name: "Sign in with Plex" })).not.toBeInTheDocument();
+      expect(screen.queryByTestId("plex-server-picker")).not.toBeInTheDocument();
+
+      await act(async () => {
+        serverList.resolve({ servers: [{ id: "s1", name: "Home Plex", owned: true }] });
+      });
+      expect(await screen.findByTestId("plex-link-summary")).toHaveTextContent(
+        "Matching your records to Plex albums…",
+      );
+      expect(screen.queryByText(/Connecting to your server/)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ticks the public Plex links box at once and keeps it ticked through matching polls", async () => {
+    const connected: PlexStatus = {
+      ...PLEX_SIGNED_OUT,
+      signed_in: true,
+      server_id: "s1",
+      server_name: "Home Plex",
+      matching: true,
+    };
+    const statusSpy = stubAuxApis();
+    statusSpy.mockResolvedValue(connected);
+    const saved = deferred<PlexStatus>();
+    const saveSpy = vi.spyOn(api, "setPlexPublicLinks").mockReturnValue(saved.promise);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      render(
+        <SettingsPage
+          syncStatus={BASE_SYNC_STATUS}
+          runs={[]}
+          onTriggerSync={vi.fn()}
+          onRefreshWantlistBaseline={vi.fn()}
+          onSettingsSaved={vi.fn()}
+          activeSubTab="integrations"
+        />,
+      );
+      const box = await screen.findByRole("checkbox", {
+        name: /Show "Play on Plex" on the public showcase/,
+      });
+      await userEvent.click(box);
+      expect(saveSpy).toHaveBeenCalledWith(true);
+      expect(box).toBeChecked();
+      expect(box).toBeEnabled();
+
+      // A matching poll that read the old setting mustn't untick it.
+      await act(async () => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(statusSpy).toHaveBeenCalledTimes(2);
+      expect(box).toBeChecked();
+
+      await act(async () => {
+        saved.resolve({ ...connected, public_links: true });
+      });
+      expect(box).toBeChecked();
     } finally {
       vi.useRealTimers();
     }
