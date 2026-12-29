@@ -29,6 +29,7 @@ import {
   writeSavedPuckDocked,
 } from "./components/FloatingVinylPuck";
 import { MultiSelectFilter } from "./components/MultiSelectFilter";
+import { NewVersionBanner } from "./components/NewVersionBanner";
 import { ReleaseTable } from "./components/ReleaseTable";
 import { RoomLightControl } from "./components/RoomLightControl";
 import { ShelfSortControls } from "./components/ShelfSortControls";
@@ -1964,6 +1965,8 @@ export function ShowcaseApp() {
           docked={puckDocked}
           onDockedChange={handlePuckDockedChange}
         />
+
+        <NewVersionBanner indexUrl="./index.html" />
 
         <button
           type="button"

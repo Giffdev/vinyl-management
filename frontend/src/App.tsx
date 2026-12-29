@@ -2,6 +2,7 @@ import { ExternalLink, Layers, RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Layout } from "./components/Layout";
 import { LoginScreen } from "./components/LoginScreen";
+import { NewVersionBanner } from "./components/NewVersionBanner";
 import { SandboxDrawer } from "./components/SandboxDrawer";
 import {
   FloatingVinylPuck,
@@ -1568,6 +1569,7 @@ export function App() {
       docked={puckDocked}
       onDockedChange={handlePuckDockedChange}
     />
+    <NewVersionBanner indexUrl="/" />
     {restockToasts.length > 0 && (
       <div
         role="region"
