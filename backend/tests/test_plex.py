@@ -270,6 +270,31 @@ def test_matches_tracks_by_title_skipping_headings_and_other_versions():
     ]
 
 
+def test_every_medium_in_a_box_set_plays_the_plex_track_its_title_matched():
+    box = _release(1, "Harbor Lights", "The Paper Lanterns")
+    box["tracklist"] = [
+        {"type": "track", "position": pos, "title": title}
+        for pos, title in (
+            ("CD-1", "Breakwater"),
+            ("CD-2", "Undertow"),
+            ("LP-A1", "Breakwater"),
+            ("LP-A2", "Undertow"),
+            ("LP-B1", "Undertow (Live)"),
+            ("DVD-1", "Harbor Lights - A Film"),
+        )
+    ]
+    plex = [
+        {"title": "Breakwater", "part_key": "/breakwater"},
+        {"title": "Undertow", "part_key": "/undertow"},
+    ]
+    assert match_tracks_to_plex(box, plex) == [
+        {"track_index": 0, "part_key": "/breakwater"},
+        {"track_index": 1, "part_key": "/undertow"},
+        {"track_index": 2, "part_key": "/breakwater"},
+        {"track_index": 3, "part_key": "/undertow"},
+    ]
+
+
 def test_owner_streams_full_tracks_from_plex_through_the_server(tmp_path: Path):
     app, store, fake = _plex_app(tmp_path)
     with TestClient(app) as client:
