@@ -348,6 +348,7 @@ export interface ReleaseDetail extends ReleaseSummary {
   price_history: PriceSnapshotPoint[];
   receipts?: ReleaseReceiptRecord[];
   cover_palette?: CoverPaletteInfo | null;
+  gatefold_image?: string | null;
   external_listen_url?: string | null;
   external_listen_label?: string | null;
   plex_url?: string | null;
@@ -355,7 +356,6 @@ export interface ReleaseDetail extends ReleaseSummary {
   edition_hint?: EditionHint | null;
   media_art?: MediaArt | null;
   media_art_hidden?: boolean;
-  gatefold_image?: string | null;
   /** The Discogs photo of the back cover the owner picked, shown when the cover is flipped. */
   back_cover_image?: string | null;
 }
