@@ -179,7 +179,7 @@ describe("CollectionPage", () => {
     render(
       <CollectionPage
         items={[
-          { ...SAMPLE_ITEMS[0], artists: ["John Williams (4)", "LSD (53)"] },
+          { ...SAMPLE_ITEMS[0], artists: ["Tess Lowell (4)", "Northbound (53)"] },
           { ...SAMPLE_ITEMS[1], artists: [] },
         ]}
         facets={FACETS}
@@ -193,7 +193,7 @@ describe("CollectionPage", () => {
 
     await user.click(screen.getByLabelText("Table view"));
     const row = (title: string) => screen.getByText(title).closest("tr") as HTMLElement;
-    expect(within(row("The Odyssey OST")).getByText("John Williams, LSD")).toBeInTheDocument();
+    expect(within(row("The Odyssey OST")).getByText("Tess Lowell, Northbound")).toBeInTheDocument();
     expect(within(row("Nier Automata Vinyl")).getByText("Unknown")).toBeInTheDocument();
   });
 

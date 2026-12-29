@@ -14,10 +14,12 @@ from app.services.musicbrainz_artists import (
 )
 
 MB_ARTISTS = {
-    "Massive Attack": [
-        {"id": "mb-ma", "score": 100, "name": "Massive Attack", "sort-name": "Massive Attack"}
+    "Velvet Harbor": [
+        {"id": "mb-vh", "score": 100, "name": "Velvet Harbor", "sort-name": "Velvet Harbor"}
     ],
-    "Bob Dylan": [{"id": "mb-bd", "score": 100, "name": "Bob Dylan", "sort-name": "Dylan, Bob"}],
+    "Tess Lowell": [
+        {"id": "mb-tl", "score": 100, "name": "Tess Lowell", "sort-name": "Lowell, Tess"}
+    ],
     "Artist X": [{"id": "mb-x", "score": 100, "name": "Artist X", "sort-name": "X, Artist"}],
 }
 
@@ -58,34 +60,34 @@ class _FakeTime:
 
 def test_pick_artist_matches_name_or_alias_and_skips_weak_hits():
     hits = [
-        {"id": "weak", "score": 70, "name": "Massive Attack", "sort-name": "Wrong"},
-        {"id": "mb-ma", "score": 95, "name": "Massive Attack", "sort-name": "Massive Attack"},
+        {"id": "weak", "score": 70, "name": "Velvet Harbor", "sort-name": "Wrong"},
+        {"id": "mb-vh", "score": 95, "name": "Velvet Harbor", "sort-name": "Velvet Harbor"},
     ]
-    assert pick_artist("massive attack", hits) == ("mb-ma", "Massive Attack")
+    assert pick_artist("velvet harbor", hits) == ("mb-vh", "Velvet Harbor")
     alias_hit = [
         {
-            "id": "mb-sv",
+            "id": "mb-sm",
             "score": 100,
-            "name": "St. Vincent",
-            "sort-name": "Saint Vincent",
-            "aliases": [{"name": "Annie Clark", "sort-name": "Clark, Annie"}],
+            "name": "St. Marlowe",
+            "sort-name": "Saint Marlowe",
+            "aliases": [{"name": "Jo Penn", "sort-name": "Penn, Jo"}],
         }
     ]
-    assert pick_artist("Annie Clark", alias_hit) == ("mb-sv", "Clark, Annie")
+    assert pick_artist("Jo Penn", alias_hit) == ("mb-sm", "Penn, Jo")
     assert pick_artist("Bjork", [{"id": "b", "score": 100, "name": "Björk", "sort-name": "Björk"}])
-    # MusicBrainz writes "blink\u2010182" with a Unicode hyphen and "&" where Discogs has "And".
-    blink = [{"id": "b182", "score": 100, "name": "blink\u2010182", "sort-name": "blink\u2010182"}]
-    assert pick_artist("Blink-182", blink) == ("b182", "blink\u2010182")
-    rateliff = [
+    # MusicBrainz writes "relay\u2010404" with a Unicode hyphen and "&" where Discogs has "And".
+    relay = [{"id": "r404", "score": 100, "name": "relay\u2010404", "sort-name": "relay\u2010404"}]
+    assert pick_artist("Relay-404", relay) == ("r404", "relay\u2010404")
+    night_owls = [
         {
-            "id": "nr",
+            "id": "mv",
             "score": 100,
-            "name": "Nathaniel Rateliff & The Night Sweats",
-            "sort-name": "Rateliff, Nathaniel & The Night Sweats",
+            "name": "Mira Vale & The Night Owls",
+            "sort-name": "Vale, Mira & The Night Owls",
         }
     ]
-    assert pick_artist("Nathaniel Rateliff And The Night Sweats", rateliff)
-    assert pick_artist("Erika Lundahl", MB_ARTISTS["Bob Dylan"]) is None
+    assert pick_artist("Mira Vale And The Night Owls", night_owls)
+    assert pick_artist("Elin Marsh", MB_ARTISTS["Tess Lowell"]) is None
     # An exact name on a later hit beats an alias on an earlier one.
     alias_first = [
         {
@@ -93,16 +95,16 @@ def test_pick_artist_matches_name_or_alias_and_skips_weak_hits():
             "score": 100,
             "name": "Other Act",
             "sort-name": "Other Act",
-            "aliases": [{"name": "Massive Attack", "sort-name": "Wrong"}],
+            "aliases": [{"name": "Velvet Harbor", "sort-name": "Wrong"}],
         },
-        *MB_ARTISTS["Massive Attack"],
+        *MB_ARTISTS["Velvet Harbor"],
     ]
-    assert pick_artist("Massive Attack", alias_first) == ("mb-ma", "Massive Attack")
+    assert pick_artist("Velvet Harbor", alias_first) == ("mb-vh", "Velvet Harbor")
     # An alias without its own sort name uses the artist's; a hit without one is skipped.
-    no_alias_sort = [{**alias_hit[0], "aliases": [{"name": "Annie Clark"}]}]
-    assert pick_artist("Annie Clark", no_alias_sort) == ("mb-sv", "Saint Vincent")
-    unsorted_first = [{"id": "x", "score": 100, "name": "Bob Dylan"}, *MB_ARTISTS["Bob Dylan"]]
-    assert pick_artist("Bob Dylan", unsorted_first) == ("mb-bd", "Dylan, Bob")
+    no_alias_sort = [{**alias_hit[0], "aliases": [{"name": "Jo Penn"}]}]
+    assert pick_artist("Jo Penn", no_alias_sort) == ("mb-sm", "Saint Marlowe")
+    unsorted_first = [{"id": "x", "score": 100, "name": "Tess Lowell"}, *MB_ARTISTS["Tess Lowell"]]
+    assert pick_artist("Tess Lowell", unsorted_first) == ("mb-tl", "Lowell, Tess")
 
 
 async def test_refresh_caches_hits_and_misses_with_get_requests_only(tmp_path: Path):
@@ -113,25 +115,25 @@ async def test_refresh_caches_hits_and_misses_with_get_requests_only(tmp_path: P
     )
 
     found = await service.refresh_sort_names(
-        ["Massive Attack", "Bob Dylan", "Unknown Act", "Bob Dylan", "Various Artists", "Various"]
+        ["Velvet Harbor", "Tess Lowell", "Unknown Act", "Tess Lowell", "Various Artists", "Various"]
     )
 
     assert found == 2
     assert [r.method for r in requests] == ["GET"] * 3
     assert requests[0].headers["User-Agent"].startswith("VinylManagement/")
     assert store.get_artist_sort_names() == {
-        "Massive Attack": "Massive Attack",
-        "Bob Dylan": "Dylan, Bob",
+        "Velvet Harbor": "Velvet Harbor",
+        "Tess Lowell": "Lowell, Tess",
     }
     assert store.list_musicbrainz_artist_lookups()["Unknown Act"]["mbid"] is None
 
-    assert await service.refresh_sort_names(["Massive Attack", "Unknown Act"]) == 0
+    assert await service.refresh_sort_names(["Velvet Harbor", "Unknown Act"]) == 0
     assert len(requests) == 3
 
     old = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat()
     with store.connect() as conn:
         conn.execute("UPDATE musicbrainz_artists SET fetched_at = ?", (old,))
-    await service.refresh_sort_names(["Massive Attack", "Unknown Act"])
+    await service.refresh_sort_names(["Velvet Harbor", "Unknown Act"])
     assert len(requests) == 4
     assert requests[-1].url.params["query"] == 'artist:"Unknown Act"'
 
@@ -142,11 +144,11 @@ async def test_refresh_backs_off_while_musicbrainz_is_busy(tmp_path: Path):
     fake_time = _FakeTime()
     service = MusicBrainzArtistService(
         store,
-        transport=_mock_musicbrainz(requests, busy={"Bob Dylan": 2}),
+        transport=_mock_musicbrainz(requests, busy={"Tess Lowell": 2}),
         sleep=fake_time.sleep,
         clock=fake_time.clock,
     )
-    assert await service.refresh_sort_names(["Massive Attack", "Bob Dylan"]) == 2
+    assert await service.refresh_sort_names(["Velvet Harbor", "Tess Lowell"]) == 2
     assert len(requests) == 4
     assert fake_time.sleeps == [1.5, 3.0, 3.0]
 
@@ -158,17 +160,17 @@ async def test_requests_stay_paced_from_sort_names_into_websites(tmp_path: Path)
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        if request.url.path.endswith("/artist/mb-ma"):
+        if request.url.path.endswith("/artist/mb-vh"):
             return httpx.Response(200, json={"relations": []})
-        return httpx.Response(200, json={"artists": MB_ARTISTS["Massive Attack"]})
+        return httpx.Response(200, json={"artists": MB_ARTISTS["Velvet Harbor"]})
 
     service = MusicBrainzArtistService(
         store, transport=httpx.MockTransport(handler), sleep=fake_time.sleep, clock=fake_time.clock
     )
-    await service.refresh_sort_names(["Massive Attack"])
-    await service.refresh_websites(["Massive Attack"])
+    await service.refresh_sort_names(["Velvet Harbor"])
+    await service.refresh_websites(["Velvet Harbor"])
 
-    assert [r.url.path for r in requests] == ["/ws/2/artist", "/ws/2/artist/mb-ma"]
+    assert [r.url.path for r in requests] == ["/ws/2/artist", "/ws/2/artist/mb-vh"]
     assert fake_time.sleeps == [1.5]
 
 
@@ -176,16 +178,16 @@ async def test_refresh_stops_when_musicbrainz_stays_busy_without_caching_it(tmp_
     store = VinylStore(tmp_path / "vinyl.db")
     requests: list[httpx.Request] = []
     service = MusicBrainzArtistService(
-        store, transport=_mock_musicbrainz(requests, busy={"Bob Dylan": -1}), sleep=_no_sleep
+        store, transport=_mock_musicbrainz(requests, busy={"Tess Lowell": -1}), sleep=_no_sleep
     )
 
-    assert await service.refresh_sort_names(["Massive Attack", "Bob Dylan", "Artist X"]) == 1
+    assert await service.refresh_sort_names(["Velvet Harbor", "Tess Lowell", "Artist X"]) == 1
 
     assert {r.url.params["query"] for r in requests} == {
-        'artist:"Massive Attack"',
-        'artist:"Bob Dylan"',
+        'artist:"Velvet Harbor"',
+        'artist:"Tess Lowell"',
     }
-    assert set(store.list_musicbrainz_artist_lookups()) == {"Massive Attack"}
+    assert set(store.list_musicbrainz_artist_lookups()) == {"Velvet Harbor"}
 
 
 def _homepage(url: str, *, ended: bool = False) -> dict:
@@ -193,14 +195,14 @@ def _homepage(url: str, *, ended: bool = False) -> dict:
 
 
 def test_pick_official_website_prefers_live_https_homepages():
-    massive_attack = [
-        _homepage("https://web.archive.org/web/19970131155102/http://www.vmg.co.uk/massive/"),
-        _homepage("http://www.massiveattack.co.uk/"),
-        {"type": "bandcamp", "url": {"resource": "https://massiveattack.bandcamp.com/"}},
+    velvet_harbor = [
+        _homepage("https://web.archive.org/web/19970131155102/http://www.label.example/harbor/"),
+        _homepage("http://www.velvetharbor.co.uk/"),
+        {"type": "bandcamp", "url": {"resource": "https://velvetharbor.bandcamp.com/"}},
     ]
-    assert pick_official_website(massive_attack) == "http://www.massiveattack.co.uk/"
-    radiohead = [_homepage("http://www.radiohead.com/"), _homepage("https://radiohead.com/")]
-    assert pick_official_website(radiohead) == "https://radiohead.com/"
+    assert pick_official_website(velvet_harbor) == "http://www.velvetharbor.co.uk/"
+    northbound = [_homepage("http://www.northbound.net/"), _homepage("https://northbound.net/")]
+    assert pick_official_website(northbound) == "https://northbound.net/"
     assert pick_official_website([_homepage("https://old.example/", ended=True)]) is None
     assert pick_official_website([_homepage("javascript:alert(1)")]) is None
     assert pick_official_website([_homepage("https://myarchive.org/")]) == "https://myarchive.org/"
@@ -208,9 +210,9 @@ def test_pick_official_website_prefers_live_https_homepages():
 
 async def test_refresh_websites_checks_matched_artists_monthly(tmp_path: Path):
     store = VinylStore(tmp_path / "vinyl.db")
-    store.upsert_musicbrainz_artist("Big Thief", "mb-bt", "Big Thief")
-    store.upsert_musicbrainz_artist("Erika Lundahl", None, None)
-    sites = {"mb-bt": [_homepage("https://bigthief.net/")]}
+    store.upsert_musicbrainz_artist("Paper Lanterns", "mb-pl", "Paper Lanterns")
+    store.upsert_musicbrainz_artist("Elin Marsh", None, None)
+    sites = {"mb-pl": [_homepage("https://paperlanterns.net/")]}
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -221,13 +223,13 @@ async def test_refresh_websites_checks_matched_artists_monthly(tmp_path: Path):
     service = MusicBrainzArtistService(
         store, transport=httpx.MockTransport(handler), sleep=_no_sleep
     )
-    names = ["Big Thief", "Erika Lundahl"]
+    names = ["Paper Lanterns", "Elin Marsh"]
 
     assert await service.refresh_websites(names) == 1
     assert [(r.method, r.url.path, r.url.params["inc"]) for r in requests] == [
-        ("GET", "/ws/2/artist/mb-bt", "url-rels")
+        ("GET", "/ws/2/artist/mb-pl", "url-rels")
     ]
-    assert store.get_artist_websites() == {"Big Thief": "https://bigthief.net/"}
+    assert store.get_artist_websites() == {"Paper Lanterns": "https://paperlanterns.net/"}
 
     assert await service.refresh_websites(names) == 0
     assert len(requests) == 1
@@ -235,7 +237,7 @@ async def test_refresh_websites_checks_matched_artists_monthly(tmp_path: Path):
     old = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat()
     with store.connect() as conn:
         conn.execute("UPDATE musicbrainz_artists SET website_checked_at = ?", (old,))
-    sites["mb-bt"] = []
+    sites["mb-pl"] = []
     assert await service.refresh_websites(names) == 1
     assert store.get_artist_websites() == {}
 
@@ -282,10 +284,10 @@ def test_store_adds_website_columns_to_an_existing_musicbrainz_table(tmp_path: P
             "CREATE TABLE musicbrainz_artists (name TEXT PRIMARY KEY, mbid TEXT, "
             "sort_name TEXT, fetched_at TEXT NOT NULL)"
         )
-        conn.execute("INSERT INTO musicbrainz_artists VALUES ('Beck', 'mb-b', 'Beck', 'x')")
+        conn.execute("INSERT INTO musicbrainz_artists VALUES ('Wren', 'mb-w', 'Wren', 'x')")
 
     store = VinylStore(db_path)
-    store.set_artist_website("Beck", "https://www.beck.com/")
+    store.set_artist_website("Wren", "https://www.wrenmusic.net/")
 
-    assert store.get_artist_websites() == {"Beck": "https://www.beck.com/"}
-    assert store.get_artist_sort_names() == {"Beck": "Beck"}
+    assert store.get_artist_websites() == {"Wren": "https://www.wrenmusic.net/"}
+    assert store.get_artist_sort_names() == {"Wren": "Wren"}

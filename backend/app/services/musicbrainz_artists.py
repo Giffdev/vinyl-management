@@ -1,8 +1,8 @@
 """Artist facts from MusicBrainz, matched once per artist and cached.
 
 Discogs only gives artist names, and a name alone can't tell a band from a person,
-so "Last name" sorting uses each artist's curated MusicBrainz sort name ("Dylan, Bob"
-but "Massive Attack"), and release pages link to the artist's official website.
+so "Last name" sorting uses each artist's curated MusicBrainz sort name ("Mitchell, Joni"
+but "Daft Punk"), and release pages link to the artist's official website.
 Only GET requests are made, at MusicBrainz's rate limit.
 """
 

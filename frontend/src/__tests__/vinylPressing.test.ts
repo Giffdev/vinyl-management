@@ -114,14 +114,14 @@ describe("vinylPressing", () => {
     expect(formatDiscCount(digital)).toBe("1 File");
   });
 
-  it("renders a luminous SVG fallback for Discogs 20016766 without an explicit tint", () => {
+  it("renders a luminous SVG fallback for a glow-in-the-dark pressing without an explicit tint", () => {
     const [disc] = parseVinylPressing([
       { name: "Vinyl", qty: "1", text: "Glow In The Dark", descriptions: ["LP", "Album"] },
     ]).discs;
     expect(disc).toMatchObject({ finish: "glow", label: "Glow In The Dark" });
 
     const { container } = render(
-      createElement(VinylDiscSvg, { disc, uid: "20016766-0", sideLabel: "Side A" }),
+      createElement(VinylDiscSvg, { disc, uid: "900005-0", sideLabel: "Side A" }),
     );
     expect(container.querySelector('circle[fill$="-halo)"]')).toHaveAttribute("pointer-events", "none");
     expect(container.querySelector('circle[fill$="-b)"]')).not.toBeNull();
