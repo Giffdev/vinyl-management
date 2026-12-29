@@ -378,6 +378,18 @@ class MediaArtInfo(BaseModel):
     shells: list[str] = Field(default_factory=list)
 
 
+class MediaArtStateInput(BaseModel):
+    """hidden=True draws this release's labels, discs and shells instead of using its photos."""
+
+    hidden: bool
+
+
+class MediaArtStateResponse(BaseModel):
+    release_id: int
+    media_art: MediaArtInfo | None = None
+    media_art_hidden: bool = False
+
+
 class ReleaseDetail(ReleaseSummary):
     tracklist: list[TrackItem]
     identifiers: list[IdentifierItem]
@@ -394,6 +406,7 @@ class ReleaseDetail(ReleaseSummary):
     plex_app_url: str | None = None
     edition_hint: EditionHint | None = None
     media_art: MediaArtInfo | None = None
+    media_art_hidden: bool = False
 
 
 class FolderInfo(BaseModel):
@@ -866,6 +879,7 @@ class AppSettings(BaseModel):
     wantlist_drop_pct_threshold: float = Field(default=15.0, ge=1.0, le=95.0)
     wantlist_alert_cooldown_hours: int = Field(default=24, ge=1, le=720)
     show_non_vinyl: bool = False
+    media_art_enabled: bool = True
     telegram_enabled: bool = True
     telegram_chat_id: str = ""
     telegram_thread_id: int | None = Field(default=None, ge=1, le=2_147_483_647)
@@ -891,6 +905,7 @@ class SettingsUpdate(BaseModel):
     wantlist_drop_pct_threshold: float | None = Field(default=None, ge=1.0, le=95.0)
     wantlist_alert_cooldown_hours: int | None = Field(default=None, ge=1, le=720)
     show_non_vinyl: bool | None = None
+    media_art_enabled: bool | None = None
     telegram_enabled: bool | None = None
     telegram_chat_id: str | None = None
     telegram_thread_id: int | None = Field(default=None, ge=1, le=2_147_483_647)

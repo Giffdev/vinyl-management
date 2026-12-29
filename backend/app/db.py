@@ -33,6 +33,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "wantlist_drop_pct_threshold": 15.0,
     "wantlist_alert_cooldown_hours": 24,
     "show_non_vinyl": False,
+    "media_art_enabled": True,
     "telegram_enabled": True,
     "telegram_chat_id": "",
     "telegram_thread_id": None,
@@ -277,7 +278,8 @@ CREATE TABLE IF NOT EXISTS media_art (
     release_id INTEGER PRIMARY KEY,
     source_key TEXT NOT NULL,
     art_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    hidden INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS pressing_overrides (
@@ -2815,6 +2817,7 @@ class VinylStore:
             "source_key": str(row["source_key"]),
             "art": art,
             "updated_at": str(row["updated_at"]),
+            "hidden": bool(row["hidden"]),
         }
 
     def get_media_art(self, release_id: int) -> dict[str, Any] | None:
@@ -2848,6 +2851,21 @@ class VinylStore:
     def delete_media_art(self, release_id: int) -> None:
         with self.connect() as conn:
             conn.execute("DELETE FROM media_art WHERE release_id = ?", (release_id,))
+
+    def set_media_art_hidden(self, release_id: int, hidden: bool) -> None:
+        """Switches one release between its Discogs photos and the drawn art.
+
+        A release that hasn't been scanned yet gets an empty entry that is already due a scan.
+        """
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO media_art (release_id, source_key, art_json, updated_at, hidden)
+                VALUES (?, '', '{}', '1970-01-01T00:00:00+00:00', ?)
+                ON CONFLICT(release_id) DO UPDATE SET hidden = excluded.hidden
+                """,
+                (release_id, int(hidden)),
+            )
 
     # ── Purchase Receipt Archive ─────────────────────────────────────────────
     def get_or_create_purchase_receipt(

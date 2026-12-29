@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import random
+import re
 from pathlib import Path
 
 import httpx
@@ -11,8 +12,13 @@ from PIL import Image, ImageDraw
 from app.config import Settings
 from app.db import VinylStore
 from app.main import create_app
-from app.services.media_art import MediaArtService, find_disc
+from app.services.media_art import MediaArtFetchError, MediaArtService, find_disc
 from app.services.showcase_exporter import ShowcaseExporter, build_showcase_payload
+
+
+def _untagged(names: list[str]) -> list[str]:
+    """File names without the source-key tag, which changes with the gallery."""
+    return [re.sub(r"_[0-9a-f]{8}\.jpg$", ".jpg", n) for n in names]
 
 
 def _jpeg(im: Image.Image) -> bytes:
@@ -160,44 +166,102 @@ async def test_media_art_service_caches_labels_discs_and_shells(tmp_path: Path):
             sleep_fn=no_sleep,
         )
         assert await service.backfill() == 3
+        media = tmp_path / "covers" / "media"
         art = store.get_media_art(1)["art"]
         # Label close-ups win over a label cut out of a whole-record photo.
-        assert art["labels"] == ["rel_1_face_2.jpg", "rel_1_face_3.jpg"]
-        assert art["discs"] == ["rel_1_face_1.jpg", "rel_1_face_2.jpg", "rel_1_face_3.jpg"]
-        assert not (tmp_path / "covers" / "media" / "rel_1_label_1.jpg").exists()
-        assert store.get_media_art(2)["art"] == {
+        assert _untagged(art["labels"]) == ["rel_1_face_2.jpg", "rel_1_face_3.jpg"]
+        assert _untagged(art["discs"]) == [
+            "rel_1_face_1.jpg",
+            "rel_1_face_2.jpg",
+            "rel_1_face_3.jpg",
+        ]
+        assert not list(media.glob("rel_1_label_1_*.jpg"))
+        assert {k: _untagged(v) for k, v in store.get_media_art(2)["art"].items()} == {
             "labels": [],
             "discs": ["rel_2_face_1.jpg"],
             "shells": [],
         }
-        assert store.get_media_art(3)["art"]["shells"] == ["rel_3_shell_0.jpg"]
+        assert _untagged(store.get_media_art(3)["art"]["shells"]) == ["rel_3_shell_0.jpg"]
         # A lone round photo on a vinyl release is as likely a hype sticker as a label.
         assert store.get_media_art(4)["art"] == {"labels": [], "discs": [], "shells": []}
-        assert not list((tmp_path / "covers" / "media").glob("rel_4_*"))
+        assert not list(media.glob("rel_4_*"))
         assert not any("insert" in url or "front" in url for url in hits)
         assert changed == [True]
-        with Image.open(tmp_path / "covers" / "media" / "rel_1_face_3.jpg") as crop:
+        side_b = art["labels"][1]
+        with Image.open(media / side_b) as crop:
             assert abs(crop.width - crop.height) <= 1
 
         # Unchanged galleries are not downloaded again.
         hits.clear()
         assert await service.refresh(store.get_release_by_id(1)) is False
         assert hits == []
-        assert service.file_path(1, "rel_1_face_3.jpg") is not None
-        assert service.file_path(2, "rel_1_face_3.jpg") is None
+        assert service.file_path(1, side_b) is not None
+        assert service.file_path(2, side_b) is None
         assert service.file_path(1, "../vinyl.db") is None
 
 
-def test_release_detail_and_showcase_export_media_art(tmp_path: Path):
-    store = _store_with(tmp_path, {9001: "Vinyl"})
-    media_dir = tmp_path / "covers" / "media"
-    media_dir.mkdir(parents=True)
-    (media_dir / "rel_9001_face_2.jpg").write_bytes(_record(label=False))
-    store.upsert_media_art(
-        9001,
-        source_key="k",
-        art={"labels": ["rel_9001_face_2.jpg", "rel_9001_face_9.jpg"], "discs": [], "shells": []},
-    )
+async def test_media_art_refresh_keeps_cached_art_when_photo_downloads_fail(tmp_path: Path):
+    store = _store_with(tmp_path, {1: "Vinyl"})
+    gallery = _Gallery({1: [_photo("side-a"), _photo("side-b")]})
+    files = {"side-a": _record(label=False), "side-b": _record(label=False)}
+    failing: set[str] = set()
+    hits: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        name = str(request.url).rsplit("/", 1)[-1].removesuffix(".jpg")
+        hits.append(name)
+        if name in failing:
+            return httpx.Response(503)
+        return httpx.Response(200, content=files[name])
+
+    async def no_sleep(_s: float) -> None:
+        return None
+
+    media = tmp_path / "covers" / "media"
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        service = MediaArtService(
+            store, gallery, media_dir=media, http_client=client, sleep_fn=no_sleep
+        )
+        assert await service.backfill() == 1
+        before = store.get_media_art(1)
+        cached = sorted(p.name for p in media.iterdir())
+
+        # The gallery grows, but Discogs' image server is having a bad moment.
+        gallery.images[1] = [_photo("new-a"), _photo("new-b"), *gallery.images[1]]
+        files.update({"new-a": _record(label=False), "new-b": _record(label=False)})
+        failing.add("new-b")
+        try:
+            await service.refresh(store.get_release_by_id(1))
+        except MediaArtFetchError:
+            pass
+        else:
+            raise AssertionError("a 503 should abort the scan")
+        assert store.get_media_art(1) == before
+        assert sorted(p.name for p in media.iterdir()) == cached
+
+        # The backfill pauses on it instead of caching an empty result, and the next run retries.
+        with store.connect() as conn:
+            conn.execute("UPDATE media_art SET updated_at = '2000-01-01T00:00:00+00:00'")
+        assert await service.backfill() == 0
+        assert store.get_media_art(1)["art"] == before["art"]
+
+        failing.clear()
+        assert await service.backfill() == 1
+        art = store.get_media_art(1)["art"]
+        assert _untagged(art["labels"]) == [f"rel_1_face_{n}.jpg" for n in range(4)]
+        assert sorted(p.name for p in media.iterdir()) == sorted(art["discs"])
+
+        # Switched off in Settings, nothing is scanned.
+        store.update_settings({"media_art_enabled": False})
+        with store.connect() as conn:
+            conn.execute("UPDATE media_art SET updated_at = '2000-01-01T00:00:00+00:00'")
+        hits.clear()
+        assert await service.backfill() == 0
+        assert hits == [] and gallery.calls.count(1) == 4
+        assert service.start_backfill() is False
+
+
+def _app_for(tmp_path: Path, store: VinylStore) -> TestClient:
     settings = Settings(
         data_dir=tmp_path,
         db_path=tmp_path / "vinyl.db",
@@ -208,17 +272,36 @@ def test_release_detail_and_showcase_export_media_art(tmp_path: Path):
         legacy_vinyl_dir=None,
         enable_scheduler=False,
     )
-    client = TestClient(create_app(settings=settings, store=store))
+    return TestClient(create_app(settings=settings, store=store))
+
+
+def test_release_detail_and_showcase_export_media_art(tmp_path: Path):
+    store = _store_with(tmp_path, {9001: "Vinyl"})
+    media_dir = tmp_path / "covers" / "media"
+    media_dir.mkdir(parents=True)
+    (media_dir / "rel_9001_face_2_0123abcd.jpg").write_bytes(_record(label=False))
+    store.upsert_media_art(
+        9001,
+        source_key="k",
+        art={
+            "labels": ["rel_9001_face_2_0123abcd.jpg", "rel_9001_face_9_0123abcd.jpg"],
+            "discs": [],
+            "shells": [],
+        },
+    )
+    client = _app_for(tmp_path, store)
     labels = client.get("/api/collection/9001").json()["media_art"]["labels"]
     assert len(labels) == 1
-    assert labels[0].startswith("/api/covers/9001/media-art/rel_9001_face_2.jpg?v=")
+    assert labels[0].startswith("/api/covers/9001/media-art/rel_9001_face_2_0123abcd.jpg?v=")
     image = client.get(labels[0])
     assert image.status_code == 200 and image.headers["content-type"] == "image/jpeg"
-    assert client.get("/api/covers/9001/media-art/rel_9001_face_9.jpg").status_code == 404
+    assert client.get("/api/covers/9001/media-art/rel_9001_face_9_0123abcd.jpg").status_code == 404
 
     payload, _covers = build_showcase_payload(store, covers_dir=tmp_path / "covers")
     item = payload["items"][0]
-    assert item["media_art"]["labels"][0].startswith("./covers/media/rel_9001_face_2.jpg?v=")
+    assert item["media_art"]["labels"][0].startswith(
+        "./covers/media/rel_9001_face_2_0123abcd.jpg?v="
+    )
     dist_dir = tmp_path / "dist"
     dist_dir.mkdir()
     (dist_dir / "index.html").write_text("<html></html>", "utf-8")
@@ -226,5 +309,59 @@ def test_release_detail_and_showcase_export_media_art(tmp_path: Path):
     ShowcaseExporter(
         store, covers_dir=tmp_path / "covers", dist_dir=dist_dir, export_dir=export_dir
     ).export_now()
-    assert (export_dir / "covers" / "media" / "rel_9001_face_2.jpg").is_file()
+    assert (export_dir / "covers" / "media" / "rel_9001_face_2_0123abcd.jpg").is_file()
     assert not list((export_dir / "covers" / "thumbs").glob("rel_9001_face*"))
+
+
+def test_media_art_switches_off_per_release_and_in_settings(tmp_path: Path):
+    store = _store_with(tmp_path, {9001: "Vinyl", 9002: "Cassette"})
+    media_dir = tmp_path / "covers" / "media"
+    media_dir.mkdir(parents=True)
+    name = "rel_9001_face_2_0123abcd.jpg"
+    (media_dir / name).write_bytes(_record(label=False))
+    store.upsert_media_art(9001, source_key="k", art={"labels": [name], "discs": [], "shells": []})
+    client = _app_for(tmp_path, store)
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    (dist_dir / "index.html").write_text("<html></html>", "utf-8")
+    export_dir = tmp_path / "export"
+    exporter = ShowcaseExporter(
+        store, covers_dir=tmp_path / "covers", dist_dir=dist_dir, export_dir=export_dir
+    )
+
+    def showcase_art() -> dict | None:
+        payload, _covers = build_showcase_payload(store, covers_dir=tmp_path / "covers")
+        return next(i for i in payload["items"] if i["release_id"] == 9001)["media_art"]
+
+    # Back to the drawn labels for one release, in the dashboard and the showcase.
+    res = client.put("/api/covers/9001/media-art", json={"hidden": True}).json()
+    assert res == {"release_id": 9001, "media_art": None, "media_art_hidden": True}
+    detail = client.get("/api/collection/9001").json()
+    assert detail["media_art"] is None and detail["media_art_hidden"] is True
+    assert showcase_art() is None
+    # A later rescan keeps the choice.
+    store.upsert_media_art(9001, source_key="k2", art={"labels": [name], "discs": [], "shells": []})
+    assert client.get("/api/collection/9001").json()["media_art"] is None
+
+    res = client.put("/api/covers/9001/media-art", json={"hidden": False}).json()
+    assert res["media_art_hidden"] is False and len(res["media_art"]["labels"]) == 1
+    exporter.export_now()
+    assert (export_dir / "covers" / "media" / name).is_file()
+
+    # A release that hasn't been scanned yet keeps the choice and is still scanned next time.
+    client.put("/api/covers/9002/media-art", json={"hidden": True})
+    row = store.get_media_art(9002)
+    assert row["hidden"] is True and row["source_key"] == ""
+    assert client.put("/api/covers/404/media-art", json={"hidden": True}).status_code == 404
+
+    # Settings switch it off everywhere.
+    assert client.get("/api/settings").json()["media_art_enabled"] is True
+    assert client.patch("/api/settings", json={"media_art_enabled": False}).status_code == 200
+    detail = client.get("/api/collection/9001").json()
+    assert detail["media_art"] is None and detail["media_art_hidden"] is False
+    assert showcase_art() is None
+    exporter.export_now()
+    assert not (export_dir / "covers" / "media" / name).exists()
+
+    client.patch("/api/settings", json={"media_art_enabled": True})
+    assert len(client.get("/api/collection/9001").json()["media_art"]["labels"]) == 1

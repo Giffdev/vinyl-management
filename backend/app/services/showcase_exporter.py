@@ -25,7 +25,7 @@ from app.services.media import (
     release_other_medium,
     shelf_releases,
 )
-from app.services.media_art import media_art_files, media_art_urls
+from app.services.media_art import media_art_enabled, media_art_files, media_art_urls
 from app.services.palette import (
     TRUE_PALETTES_CACHE_NAME,
     extract_true_cover_colors,
@@ -456,7 +456,7 @@ def build_showcase_payload(
     plex_links = store.list_plex_links() if plex_connection["public_links"] else {}
     thumbs_dir = covers_dir / "thumbs"
     media_dir = covers_dir / "media"
-    media_rows = store.list_media_art()
+    media_rows = store.list_media_art() if media_art_enabled(store) else {}
 
     items: list[dict[str, Any]] = []
     covers_to_sync: dict[str, Path] = {}

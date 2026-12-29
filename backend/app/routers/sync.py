@@ -84,6 +84,7 @@ async def update_settings(payload: SettingsUpdate, request: Request) -> AppSetti
     stored_settings = store.get_settings()
     stored_raw = str(stored_settings.get("archive_title") or "").strip()
     before_non_vinyl = bool(stored_settings.get("show_non_vinyl"))
+    before_media_art = bool(stored_settings.get("media_art_enabled", True))
     updates = payload.model_dump(exclude_unset=True)
     if "archive_title" in updates:
         cleaned = " ".join(str(updates["archive_title"] or "").split())[:80]
@@ -110,9 +111,17 @@ async def update_settings(payload: SettingsUpdate, request: Request) -> AppSetti
         updates["discord_thread_id"] = raw_discord_thread_id
     store.update_settings(updates)
     after_title = resolve_archive_title(store, env_default)
-    after_non_vinyl = bool(store.get_settings().get("show_non_vinyl"))
-    if before_title != after_title or before_non_vinyl != after_non_vinyl:
+    after_settings = store.get_settings()
+    after_non_vinyl = bool(after_settings.get("show_non_vinyl"))
+    after_media_art = bool(after_settings.get("media_art_enabled", True))
+    if (
+        before_title != after_title
+        or before_non_vinyl != after_non_vinyl
+        or before_media_art != after_media_art
+    ):
         request.app.state.showcase_exporter.schedule_export()
+    if after_media_art and not before_media_art and request.app.state.settings.enable_scheduler:
+        request.app.state.media_art_service.start_backfill()
     return _build_app_settings(request)
 
 

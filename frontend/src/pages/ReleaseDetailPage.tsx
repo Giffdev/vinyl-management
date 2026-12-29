@@ -7,6 +7,7 @@ import {
   ExternalLink,
   FileText,
   ImagePlus,
+  Images,
   Loader2,
   Music2,
   Pencil,
@@ -551,6 +552,7 @@ export function ReleaseDetailPage({
   const [seriesDraftName, setSeriesDraftName] = useState("");
   const [seriesDraftMedia, setSeriesDraftMedia] = useState<SeriesMediaType>("other");
   const [savingSeries, setSavingSeries] = useState(false);
+  const [savingMediaArt, setSavingMediaArt] = useState(false);
 
   // Numbered edition local editor
   const [editionNumberDraft, setEditionNumberDraft] = useState("");
@@ -1928,6 +1930,27 @@ export function ReleaseDetailPage({
     }
   };
 
+  const handleToggleMediaArt = async () => {
+    if (!activeDetail || savingMediaArt) return;
+    const releaseId = activeDetail.release_id;
+    const hide = !activeDetail.media_art_hidden;
+    setSavingMediaArt(true);
+    setError(null);
+    try {
+      const res = await api.setMediaArtHidden(releaseId, hide);
+      setDetail((cur) =>
+        cur && cur.release_id === releaseId
+          ? { ...cur, media_art: res.media_art, media_art_hidden: res.media_art_hidden }
+          : cur,
+      );
+      showToast(hide ? "Using drawn art" : "Using Discogs photos");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update media photos");
+    } finally {
+      setSavingMediaArt(false);
+    }
+  };
+
   const handleSaveSeries = async (seriesName: string | null, mediaType: SeriesMediaType) => {
     if (!activeDetail) return;
     setSavingSeries(true);
@@ -2636,6 +2659,22 @@ export function ReleaseDetailPage({
                         <ImagePlus className="h-3 w-3" />
                         Change Cover
                       </button>
+                      {activeDetail && (activeDetail.media_art || activeDetail.media_art_hidden) && (
+                        <button
+                          type="button"
+                          disabled={savingMediaArt}
+                          onClick={handleToggleMediaArt}
+                          title={
+                            activeDetail.media_art_hidden
+                              ? "Draw this release with the label, disc or shell photos found on Discogs"
+                              : "Ignore the Discogs photos and draw this release's labels, discs or shells"
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.20)] bg-[rgba(15,12,10,0.35)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.84)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          <Images className="h-3 w-3" />
+                          {activeDetail.media_art_hidden ? "Use Discogs Photos" : "Use Drawn Art"}
+                        </button>
+                      )}
                       {heroItem.cover_audit?.status === "flagged" && (
                         <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]">
                           Flag

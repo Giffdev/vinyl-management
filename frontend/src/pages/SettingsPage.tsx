@@ -50,6 +50,7 @@ function normalizeSettings(s: AppSettings): AppSettings {
     ...s,
     archive_title: s.archive_title ?? "",
     show_non_vinyl: s.show_non_vinyl ?? false,
+    media_art_enabled: s.media_art_enabled ?? true,
     wantlist_restock_only_alerts: s.wantlist_restock_only_alerts ?? true,
     wantlist_grail_tracked_low_alerts: s.wantlist_grail_tracked_low_alerts ?? true,
     telegram_enabled: s.telegram_enabled ?? true,
@@ -294,7 +295,8 @@ export function SettingsPage({
     }
     const general =
       (form.archive_title ?? "") !== (savedForm.archive_title ?? "") ||
-      Boolean(form.show_non_vinyl) !== Boolean(savedForm.show_non_vinyl);
+      Boolean(form.show_non_vinyl) !== Boolean(savedForm.show_non_vinyl) ||
+      (form.media_art_enabled ?? true) !== (savedForm.media_art_enabled ?? true);
     const sync =
       form.scheduler_enabled !== savedForm.scheduler_enabled ||
       form.daily_sync_hour !== savedForm.daily_sync_hour ||
@@ -689,6 +691,24 @@ export function SettingsPage({
                     <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
                       Off keeps the shelf, stats, and static showcase vinyl-only. Collector DNA
                       always counts vinyl pressings only.
+                    </p>
+                  </div>
+
+                  <div className="max-w-xl">
+                    <label className="flex items-center gap-2.5 text-xs text-ink/90">
+                      <input
+                        type="checkbox"
+                        checked={form.media_art_enabled ?? true}
+                        onChange={(e) => setForm({ ...form, media_art_enabled: e.target.checked })}
+                        className="accent-[#d6a054]"
+                      />
+                      Use label, disc &amp; tape-shell photos from Discogs
+                    </label>
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+                      Scans each release&apos;s Discogs photos and draws the matches on the detail
+                      stage and static showcase. Off stops the scan and goes back to the drawn
+                      labels, discs, and cassettes everywhere. A single release can also be
+                      switched back from its detail page.
                     </p>
                   </div>
                 </div>

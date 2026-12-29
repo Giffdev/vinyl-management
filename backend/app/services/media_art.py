@@ -31,7 +31,9 @@ from app.services.media import is_vinyl_format, release_other_medium
 logger = logging.getLogger(__name__)
 
 MEDIA_ART_KEYS = ("labels", "discs", "shells")
-MEDIA_ART_FILENAME_RE = re.compile(r"^rel_(\d+)_(?:face|label|shell)_\d+\.jpg$")
+# Names carry the first characters of the gallery's source key, so a rescan never overwrites
+# the files the cache still points to.
+MEDIA_ART_FILENAME_RE = re.compile(r"^rel_(\d+)_(?:face|label|shell)_\d+_[0-9a-f]{8}\.jpg$")
 # Bump when detection changes so cached results are recomputed.
 DETECTOR_VERSION = "1"
 REFRESH_AFTER = timedelta(days=30)
@@ -48,6 +50,15 @@ _ANGLES = 64
 _COS = [math.cos(2 * math.pi * k / _ANGLES) for k in range(_ANGLES)]
 _SIN = [math.sin(2 * math.pi * k / _ANGLES) for k in range(_ANGLES)]
 _EDGE_DIST2 = 48 * 48
+
+
+class MediaArtFetchError(Exception):
+    """A Discogs photo couldn't be downloaded for a reason worth retrying later."""
+
+
+def media_art_enabled(store: VinylStore) -> bool:
+    """Whether the owner wants label, disc and shell photos from Discogs drawn (Settings)."""
+    return bool(store.get_settings().get("media_art_enabled", True))
 
 
 @dataclass(frozen=True)
@@ -272,9 +283,9 @@ class MediaArtService:
             except OSError:
                 pass
 
-    def _save(self, release_id: int, part: str, n: int, data: bytes) -> str:
+    def _save(self, release_id: int, part: str, n: int, data: bytes, tag: str) -> str:
         self.media_dir.mkdir(parents=True, exist_ok=True)
-        name = f"rel_{release_id}_{part}_{n}.jpg"
+        name = f"rel_{release_id}_{part}_{n}_{tag}.jpg"
         tmp = self.media_dir / f".{name}.tmp"
         tmp.write_bytes(data)
         tmp.replace(self.media_dir / name)
@@ -284,6 +295,14 @@ class MediaArtService:
         try:
             resp = await client.get(url)
             resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status == 429 or status >= 500:
+                raise MediaArtFetchError(f"{url}: HTTP {status}") from exc
+            logger.info("Media art photo fetch failed for %s: %s", url, exc)
+            return None
+        except httpx.TransportError as exc:
+            raise MediaArtFetchError(f"{url}: {exc!r}") from exc
         except httpx.HTTPError as exc:
             logger.info("Media art photo fetch failed for %s: %s", url, exc)
             return None
@@ -293,7 +312,7 @@ class MediaArtService:
         return data if 0 < len(data) <= MAX_PHOTO_BYTES else None
 
     async def _detect(
-        self, release_id: int, kind: str, photos: list[_Photo]
+        self, release_id: int, kind: str, photos: list[_Photo], tag: str
     ) -> dict[str, list[str]]:
         found: dict[str, list[str]] = {
             "close_ups": [],
@@ -307,7 +326,7 @@ class MediaArtService:
         try:
             for n, photo in enumerate(photos):
                 try:
-                    await self._detect_photo(release_id, kind, n, photo, client, found)
+                    await self._detect_photo(release_id, kind, n, photo, tag, client, found)
                 except (OSError, ValueError, Image.DecompressionBombError) as exc:
                     logger.info("Skipping unreadable Discogs photo %s: %s", photo.url, exc)
         finally:
@@ -330,6 +349,7 @@ class MediaArtService:
         kind: str,
         n: int,
         photo: _Photo,
+        tag: str,
         client: httpx.AsyncClient,
         found: dict[str, list[str]],
     ) -> None:
@@ -340,7 +360,7 @@ class MediaArtService:
             data = await self._fetch(client, photo.url)
             if data:
                 encoded = await asyncio.to_thread(encode_media_image, data)
-                found["shells"].append(self._save(release_id, "shell", n, encoded))
+                found["shells"].append(self._save(release_id, "shell", n, encoded, tag))
             return
         lo, hi = ROUND_PHOTO_ASPECT
         if photo.aspect is not None and not lo <= photo.aspect <= hi:
@@ -351,7 +371,7 @@ class MediaArtService:
         if disc is None or data is None:
             return
         face = await asyncio.to_thread(encode_media_image, data, disc.face)
-        face_name = self._save(release_id, "face", n, face)
+        face_name = self._save(release_id, "face", n, face, tag)
         found["discs"].append(face_name)
         if kind != "vinyl":
             return
@@ -359,10 +379,15 @@ class MediaArtService:
             found["close_ups"].append(face_name)
         else:
             label = await asyncio.to_thread(encode_media_image, data, disc.label)
-            found["record_labels"].append(self._save(release_id, "label", n, label))
+            found["record_labels"].append(self._save(release_id, "label", n, label, tag))
 
     async def refresh(self, release: dict[str, Any]) -> bool:
-        """Re-reads one release's Discogs photos; True when its cached art changed."""
+        """Re-reads one release's Discogs photos; True when its cached art changed.
+
+        The previous art and its files stay in place until the new scan has been saved, and a
+        scan cut short by a transient download error raises MediaArtFetchError without
+        touching the cache, so the next run retries it.
+        """
         release_id = int(release["release_id"])
         kind = release_media_kind(release.get("formats"))
         if kind is None:
@@ -372,16 +397,19 @@ class MediaArtService:
             photos = _release_photos(details)
             source_key = _source_key(kind, photos)
             row = self.store.get_media_art(release_id)
-            if row and row["source_key"] == source_key:
-                names = [name for key in MEDIA_ART_KEYS for name in row["art"][key]]
-                if all(self.file_path(release_id, name) for name in names):
-                    self.store.upsert_media_art(release_id, source_key=source_key, art=row["art"])
-                    return False
-            self._remove_files(release_id)
-            art = await self._detect(release_id, kind, photos)
-            self._remove_files(release_id, keep=frozenset(n for v in art.values() for n in v))
-            self.store.upsert_media_art(release_id, source_key=source_key, art=art)
             previous = row["art"] if row else empty_media_art()
+            previous_names = frozenset(n for names in previous.values() for n in names)
+            if row and row["source_key"] == source_key:
+                if all(self.file_path(release_id, name) for name in previous_names):
+                    self.store.upsert_media_art(release_id, source_key=source_key, art=previous)
+                    return False
+            try:
+                art = await self._detect(release_id, kind, photos, source_key[:8])
+            except BaseException:
+                self._remove_files(release_id, keep=previous_names)
+                raise
+            self.store.upsert_media_art(release_id, source_key=source_key, art=art)
+            self._remove_files(release_id, keep=frozenset(n for v in art.values() for n in v))
             return art != previous or any(art.values())
 
     def _notify(self) -> None:
@@ -393,6 +421,8 @@ class MediaArtService:
         changed = 0
         while True:
             self._rerun = False
+            if not media_art_enabled(self.store):
+                return changed
             releases = self.store.list_releases()
             current = {int(rel["release_id"]) for rel in releases}
             cached = self.store.list_media_art()
@@ -409,10 +439,16 @@ class MediaArtService:
                 row = cached.get(release_id)
                 if row and not _is_stale(row["updated_at"]):
                     continue
+                if not media_art_enabled(self.store):
+                    break
                 try:
                     if await self.refresh(rel):
                         changed += 1
                         pending += 1
+                except MediaArtFetchError as exc:
+                    logger.warning("Media art backfill paused: %s", exc)
+                    self._rerun = False
+                    break
                 except DiscogsError as exc:
                     if exc.status_code != 404:
                         logger.warning("Media art backfill paused: %s", exc)
@@ -441,6 +477,8 @@ class MediaArtService:
     def start_backfill(self) -> bool:
         if not getattr(self.discogs_client, "is_configured", False):
             return False
+        if not media_art_enabled(self.store):
+            return False
         if self.running:
             self._rerun = True
             return False
@@ -464,8 +502,11 @@ class MediaArtService:
 def media_art_files(
     release_id: int, row: dict[str, Any] | None, *, media_dir: Path
 ) -> dict[str, list[str]] | None:
-    """One release's cached art files that exist on disk, or None when there are none."""
-    if not row:
+    """One release's cached art files that exist on disk, or None when there are none.
+
+    A release the owner switched back to drawn art has none.
+    """
+    if not row or row.get("hidden"):
         return None
     art = row.get("art") or {}
     out: dict[str, list[str]] = {}
@@ -490,3 +531,13 @@ def media_art_urls(
         return None
     version = re.sub(r"[^0-9A-Za-z]", "", str(row.get("updated_at") or "")) or "1"
     return {key: [f"{prefix}{name}?v={version}" for name in names] for key, names in files.items()}
+
+
+def release_media_art_state(
+    store: VinylStore, release_id: int, *, media_dir: Path
+) -> tuple[dict[str, list[str]] | None, bool]:
+    """The detail page's art URLs, and whether the owner switched this release to drawn art."""
+    row = store.get_media_art(release_id) if media_art_enabled(store) else None
+    prefix = f"/api/covers/{release_id}/media-art/"
+    urls = media_art_urls(release_id, row, prefix, media_dir=media_dir)
+    return urls, bool(row and row.get("hidden"))

@@ -16,6 +16,7 @@ import type {
   InboxItem,
   JobType,
   ManualTriageMatchInput,
+  MediaArtStateResponse,
   OrderType,
   PortfolioStats,
   PreorderRecord,
@@ -216,6 +217,11 @@ export const api = {
 
   getReleaseImages: (releaseId: number) =>
     request<{ url: string; thumbnail: string }[]>(`/api/covers/${releaseId}/release-images`),
+  setMediaArtHidden: (releaseId: number, hidden: boolean) =>
+    request<MediaArtStateResponse>(`/api/covers/${releaseId}/media-art`, {
+      method: "PUT",
+      body: JSON.stringify({ hidden }),
+    }),
   getCoverCandidates: (releaseId: number, query?: string) =>
     request<CoverCandidatesResponse>(
       `/api/covers/${releaseId}/candidates${query ? `?q=${encodeURIComponent(query)}` : ""}`,
