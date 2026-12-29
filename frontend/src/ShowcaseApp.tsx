@@ -102,7 +102,7 @@ const SORT_FIELDS: Record<ShowcaseSortKey, string> = {
   disc_count: "Disc Count",
 };
 const DEFAULT_SORT: ShelfSort<ShowcaseSortKey> = { sortBy: "purchase_date", sortDir: "desc" };
-const DEFAULT_ARTIST_SORT: ArtistGroupSort = { sortBy: "artist", sortDir: "asc" };
+const DEFAULT_ARTIST_SORT: ArtistGroupSort = { sortBy: "last_name", sortDir: "asc" };
 
 type EditionFilter = "ALL" | "NUMBERED" | "TRACKED";
 
@@ -219,7 +219,7 @@ function readShowcaseView(): ShowcaseView {
       : readShelfSort(SORT_STORAGE_KEY, SORT_FIELDS, "purchase_date"),
     artistSort: shared
       ? readSortParam(params, ARTIST_SORT_FIELDS, "artist_sort", "artist_dir", DEFAULT_ARTIST_SORT)
-      : readShelfSort(ARTIST_SORT_KEY, ARTIST_SORT_FIELDS, "artist"),
+      : readShelfSort(ARTIST_SORT_KEY, ARTIST_SORT_FIELDS, DEFAULT_ARTIST_SORT.sortBy),
     viewMode: params.get("view") === "list" ? "table" : "grid",
   };
 }

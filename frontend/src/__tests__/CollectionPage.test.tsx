@@ -136,6 +136,8 @@ describe("CollectionPage", () => {
     await user.click(screen.getByRole("button", { name: /Include 1-Record/ }));
     const headings = () =>
       Array.from(container.querySelectorAll(".shelf-section-header h3"), (h) => h.textContent);
+    expect(screen.getByLabelText("Sort artists by")).toHaveValue("last_name");
+    await user.selectOptions(screen.getByLabelText("Sort artists by"), "artist");
     expect(headings()).toEqual(["An Albatross", "The Beatles", "Muse", "Thelonious Monk", "A Tribe Called Quest"]);
     await user.selectOptions(screen.getByLabelText("Sort artists by"), "count");
     expect(headings()).toEqual(["The Beatles", "An Albatross", "Muse", "Thelonious Monk", "A Tribe Called Quest"]);

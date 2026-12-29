@@ -220,7 +220,7 @@ export const CollectionPage = memo(function CollectionPage({
   );
   const viewState = controlledViewState ?? localViewState;
   const [artistSort, setArtistSort] = useState(() =>
-    readShelfSort(ARTIST_SORT_KEY, ARTIST_SORT_FIELDS, "artist"),
+    readShelfSort(ARTIST_SORT_KEY, ARTIST_SORT_FIELDS, "last_name"),
   );
   const artistSortNames = useMemo(
     () => toArtistSortNames(artistSortNameRecord),

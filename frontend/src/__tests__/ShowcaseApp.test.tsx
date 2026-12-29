@@ -1269,6 +1269,8 @@ describe("ShowcaseApp", () => {
     const headings = () =>
       Array.from(container.querySelectorAll(".shelf-group-header h2"), (h) => h.textContent);
     await waitFor(() => expect(headings()).toEqual(["The Beatles", "Muse"]));
+    expect(screen.getByLabelText("Sort artists by")).toHaveValue("last_name");
+    await user.selectOptions(screen.getByLabelText("Sort artists by"), "artist");
     await user.click(screen.getByRole("button", { name: /Sort artists by Name: A–Z/ }));
     expect(headings()).toEqual(["Muse", "The Beatles"]);
     await user.selectOptions(screen.getByLabelText("Sort artists by"), "count");
@@ -1317,10 +1319,11 @@ describe("ShowcaseApp", () => {
     const headings = () =>
       Array.from(container.querySelectorAll(".shelf-group-header h2"), (h) => h.textContent);
     await waitFor(() =>
-      expect(headings()).toEqual(["Bea Ellery", "Bo Drake", "Dax Mercer Band", "The Dellwoods"]),
+      expect(headings()).toEqual(["The Dellwoods", "Bo Drake", "Bea Ellery", "Dax Mercer Band"]),
     );
-    await user.selectOptions(screen.getByLabelText("Sort artists by"), "last_name");
-    expect(headings()).toEqual(["The Dellwoods", "Bo Drake", "Bea Ellery", "Dax Mercer Band"]);
+    expect(screen.getByLabelText("Sort artists by")).toHaveValue("last_name");
+    await user.selectOptions(screen.getByLabelText("Sort artists by"), "artist");
+    expect(headings()).toEqual(["Bea Ellery", "Bo Drake", "Dax Mercer Band", "The Dellwoods"]);
   });
 
   it("gives every franchise its own shelf, while artist grouping still folds 1-record artists", async () => {
@@ -1349,14 +1352,14 @@ describe("ShowcaseApp", () => {
     expect(headings()).toEqual(["Lorien Testard"]);
     expect(screen.getByText("1-Record & Various Artists (2)")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Include 1-Record (2)" }));
-    expect(headings()).toEqual(["Keiichi Okabe", "Lorien Testard", "Solo Act"]);
+    expect(headings()).toEqual(["Solo Act", "Keiichi Okabe", "Lorien Testard"]);
     expect(screen.queryByText(/1-Record & Various Artists/)).not.toBeInTheDocument();
     expect(window.location.hash).toBe("#/?group=artist&singles=show");
 
     await user.click(screen.getByRole("button", { name: "2+ Records Only" }));
     expect(headings()).toEqual(["Lorien Testard"]);
     await user.click(screen.getByRole("button", { name: "Give each artist a shelf" }));
-    expect(headings()).toEqual(["Keiichi Okabe", "Lorien Testard", "Solo Act"]);
+    expect(headings()).toEqual(["Solo Act", "Keiichi Okabe", "Lorien Testard"]);
     expect(screen.queryByRole("button", { name: "Give each artist a shelf" })).not.toBeInTheDocument();
   });
 
