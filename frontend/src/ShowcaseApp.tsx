@@ -389,6 +389,7 @@ export function ShowcaseApp() {
   const transitionSeqRef = useRef(0);
   const isShelfTransitioningRef = useRef(false);
   const recentRandomIdsRef = useRef<number[]>([]);
+  const scrollResetPendingRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -634,6 +635,14 @@ export function ShowcaseApp() {
     [cancelActiveShelfTransition],
   );
 
+  // A new sort or pivot starts from the top. Runs before the shelf transition below
+  // so the sweep measures the reset viewport.
+  useLayoutEffect(() => {
+    if (!scrollResetPendingRef.current) return;
+    scrollResetPendingRef.current = false;
+    if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
+  });
+
   useLayoutEffect(() => {
     const snap = pendingShelfTransitionRef.current;
     if (!snap || !shelfStageRef.current) return;
@@ -652,6 +661,7 @@ export function ShowcaseApp() {
     saveViewPref(GROUP_BY_KEY, nextGroup);
     if (nextGroup === groupBy) return;
     cancelPendingReleaseReveal();
+    scrollResetPendingRef.current = true;
     if (viewMode === "grid" && shelfStageRef.current && !prefersReducedMotion()) {
       const dir = getGroupDirection(groupBy, nextGroup);
       const snap = captureShelfSnapshot(shelfStageRef.current, dir);
@@ -1080,7 +1090,10 @@ export function ShowcaseApp() {
       storageKey={SORT_STORAGE_KEY}
       sortBy={sortBy}
       sortDir={sortDir}
-      onChange={setSort}
+      onChange={(sort) => {
+        scrollResetPendingRef.current = true;
+        setSort(sort);
+      }}
     />
   );
 
@@ -1536,7 +1549,10 @@ export function ShowcaseApp() {
                       fields={ARTIST_SORT_FIELDS}
                       storageKey={ARTIST_SORT_KEY}
                       {...artistSort}
-                      onChange={setArtistSort}
+                      onChange={(sort) => {
+                        scrollResetPendingRef.current = true;
+                        setArtistSort(sort);
+                      }}
                     />
                   ) : recordSortControls}
 
