@@ -69,6 +69,8 @@ SHELL_ASPECT = (1.45, 1.75)
 ROUND_PHOTO_ASPECT = (0.8, 1.25)
 # Sleeves, tray cards and J-cards; spines, obi strips and unfolded inserts are longer.
 BACK_COVER_ASPECT = (0.6, 1.8)
+# Record sleeves are square, so a photo of a whole one is too.
+VINYL_BACK_COVER_ASPECT = (0.85, 1.18)
 MAX_BACK_COVER_CHECKS = 6
 
 _DETECT_PX = 128
@@ -534,6 +536,11 @@ def _release_photos(details: dict[str, Any]) -> list[_Photo]:
     return photos
 
 
+def _back_cover_shaped(photo: _Photo, kind: str) -> bool:
+    lo, hi = VINYL_BACK_COVER_ASPECT if kind == "vinyl" else BACK_COVER_ASPECT
+    return photo.aspect is None or lo <= photo.aspect <= hi
+
+
 def _gallery_hash(kind: str, photos: list[_Photo]) -> str:
     raw = "\n".join([kind, *(p.url for p in photos)])
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -771,7 +778,7 @@ class MediaArtService:
                         sleeves.append(photo)
                 except (OSError, ValueError, Image.DecompressionBombError) as exc:
                     logger.info("Skipping unreadable Discogs photo %s: %s", photo.url, exc)
-            back_cover = await self._find_back_cover(client, sleeves)
+            back_cover = await self._find_back_cover(client, sleeves, kind)
         finally:
             if self._http_client is None:
                 await client.aclose()
@@ -793,10 +800,11 @@ class MediaArtService:
         keep = {name for names in art.values() for name in names if name}
         return art, back_cover, {k: v for k, v in sources.items() if k in keep}
 
-    async def _find_back_cover(self, client: httpx.AsyncClient, photos: list[_Photo]) -> str | None:
+    async def _find_back_cover(
+        self, client: httpx.AsyncClient, photos: list[_Photo], kind: str
+    ) -> str | None:
         """The first sleeve-shaped photo showing a barcode, which is nearly always the back."""
-        lo, hi = BACK_COVER_ASPECT
-        sleeves = [p for p in photos if p.aspect is None or lo <= p.aspect <= hi]
+        sleeves = [p for p in photos if _back_cover_shaped(p, kind)]
         for photo in sleeves[:MAX_BACK_COVER_CHECKS]:
             data = await self._fetch(client, photo.url)
             if not data:
@@ -1581,7 +1589,7 @@ class MediaArtService:
             previous = row["art"] if row else empty_media_art()
             previous_back = row["back_cover"] if row else None
             previous_names = frozenset(n for names in previous.values() for n in names if n)
-            gallery_urls = {p.url for p in photos}
+            back_urls = {p.url for p in photos if _back_cover_shaped(p, kind)}
             try:
                 art, back_cover, sources = await self._detect_with_sources(
                     release_id, kind, photos, tag
@@ -1592,7 +1600,7 @@ class MediaArtService:
             final_back = (
                 back_cover
                 if back_cover is not None
-                else (previous_back if previous_back in gallery_urls else None)
+                else (previous_back if previous_back in back_urls else None)
             )
             self.store.upsert_media_art(
                 release_id,
