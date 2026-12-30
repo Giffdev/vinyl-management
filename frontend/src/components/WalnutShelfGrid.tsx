@@ -7,7 +7,7 @@ import {
   formatUsd,
 } from "../lib/format";
 import { revealAndSelectRelease } from "../lib/transitionOrigin";
-import { inferShelfSize, parseVinylPressing } from "../lib/vinylPressing";
+import { inferShelfScale, parseVinylPressing, type ShelfScale } from "../lib/vinylPressing";
 import type {
   FormatInfo,
   PressingOverrideRecord,
@@ -40,6 +40,8 @@ interface WalnutShelfGridProps {
   eagerRows?: number;
   captionMode?: "full" | "showcase";
   formatCoverSrc?: (url: string | null) => string | null;
+  /** Page-wide scale shared by grouped shelves; null keeps every case at its natural size. Defaults to this grid's items. */
+  shelfScale?: ShelfScale | null;
 }
 
 export const WalnutShelfGrid = memo(function WalnutShelfGrid({
@@ -51,14 +53,10 @@ export const WalnutShelfGrid = memo(function WalnutShelfGrid({
   eagerRows = 2,
   captionMode = "full",
   formatCoverSrc,
+  shelfScale: pageShelfScale,
 }: WalnutShelfGridProps) {
-  const shelfSizes = items.map((item) => inferShelfSize(item.formats));
   const shelfScale =
-    shelfSizes.length > 0 && shelfSizes.every((s) => s === "cd")
-      ? "cd-only"
-      : shelfSizes.length > 0 && shelfSizes.every((s) => s === "cassette")
-        ? "cassette-only"
-        : undefined;
+    (pageShelfScale === undefined ? inferShelfScale(items) : pageShelfScale) ?? undefined;
   const chunks: WalnutShelfItem[][] = [];
   for (let i = 0; i < items.length; i += cols) {
     chunks.push(items.slice(i, i + cols));

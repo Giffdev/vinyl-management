@@ -73,6 +73,7 @@ import {
 import { prefersReducedMotion } from "./lib/useAnimatedMount";
 import { useSlidingPill } from "./lib/useSlidingPill";
 import { useGlobalTrackPreview } from "./lib/useTrackPreviewAudio";
+import { inferShelfScale } from "./lib/vinylPressing";
 import { warmSharedVinylOverlays } from "./lib/vinylTexture";
 import type {
   ShowcaseCollectionData,
@@ -960,6 +961,9 @@ export function ShowcaseApp() {
     };
   }, [filtered, groupBy, onlyMultiGroups, artistSort, artistSortNames]);
 
+  // Every group shares one scale so a CD-only group doesn't outgrow CDs beside LPs elsewhere on the page.
+  const pageShelfScale = useMemo(() => inferShelfScale(filtered), [filtered]);
+
   const activeFilterCount =
     (styleFilter.length ? 1 : 0) +
     (genreFilter.length ? 1 : 0) +
@@ -1774,6 +1778,7 @@ export function ShowcaseApp() {
                               interactionLocked={isShelfTransitioning}
                               captionMode="showcase"
                               formatCoverSrc={formatShelfCoverSrc}
+                              shelfScale={pageShelfScale}
                             />
                           ) : (
                             <ReleaseTable
@@ -1833,6 +1838,7 @@ export function ShowcaseApp() {
                                   interactionLocked={isShelfTransitioning}
                                   captionMode="showcase"
                                   formatCoverSrc={formatShelfCoverSrc}
+                                  shelfScale={pageShelfScale}
                                 />
                               ) : (
                                 <ReleaseTable
