@@ -144,8 +144,8 @@ function GatefoldPhotos({ releaseId, image, rightImage, embedded, disabled, onSa
       ) : (
         <>
           <p className="text-[11px] text-dim">
-            For a gatefold sleeve, choose one photo of the full inside spread. This adds
-            Open Gatefold to the dashboard and showcase.
+            Choose one photo of the full inside spread. Open it with the Gatefold button
+            in the Sleeve controls below the album art.
           </p>
           {image && !rightImage && (
             <div className={embedded ? "rounded-[2px] border border-ink/[0.1] bg-canvas-deep p-2.5" : ""}>
