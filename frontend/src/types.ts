@@ -348,6 +348,7 @@ export interface ReleaseDetail extends ReleaseSummary {
   price_history: PriceSnapshotPoint[];
   receipts?: ReleaseReceiptRecord[];
   cover_palette?: CoverPaletteInfo | null;
+  gatefold_image?: string | null;
   external_listen_url?: string | null;
   external_listen_label?: string | null;
   plex_url?: string | null;

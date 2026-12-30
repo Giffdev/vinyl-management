@@ -295,6 +295,12 @@ CREATE TABLE IF NOT EXISTS back_covers (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS gatefold_interiors (
+    release_id INTEGER PRIMARY KEY,
+    image_url TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS release_editions (
     release_id INTEGER PRIMARY KEY,
     edition_number TEXT,
@@ -2662,6 +2668,33 @@ class VinylStore:
                     updated_at = excluded.updated_at
                 """,
                 (release_id, image_url or "", utc_now_iso()),
+            )
+
+    def list_gatefold_interiors(self) -> dict[int, str]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT release_id, image_url FROM gatefold_interiors").fetchall()
+        return {int(r["release_id"]): str(r["image_url"]) for r in rows}
+
+    def get_gatefold_interior(self, release_id: int) -> str | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT image_url FROM gatefold_interiors WHERE release_id = ?", (release_id,)
+            ).fetchone()
+        return str(row["image_url"]) if row else None
+
+    def set_gatefold_interior(self, release_id: int, image_url: str | None) -> None:
+        with self.connect() as conn:
+            if image_url is None:
+                conn.execute("DELETE FROM gatefold_interiors WHERE release_id = ?", (release_id,))
+                return
+            conn.execute(
+                """
+                INSERT INTO gatefold_interiors (release_id, image_url, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(release_id) DO UPDATE SET
+                    image_url = excluded.image_url,
+                    updated_at = excluded.updated_at
+                """,
+                (release_id, image_url, utc_now_iso()),
             )
 
     # ── Numbered Release Editions ────────────────────────────────────────────

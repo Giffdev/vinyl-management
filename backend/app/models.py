@@ -390,8 +390,8 @@ class MediaArtStateResponse(BaseModel):
     media_art_hidden: bool = False
 
 
-class BackCoverInput(BaseModel):
-    """A Discogs photo of the release's back cover, or None to forget it."""
+class SleevePhotoInput(BaseModel):
+    """A Discogs photo of the sleeve, or None to forget it."""
 
     image_url: str | None = Field(default=None, max_length=2048)
 
@@ -408,6 +408,11 @@ class BackCoverResponse(BaseModel):
     back_cover_image: str | None = None
 
 
+class GatefoldResponse(BaseModel):
+    release_id: int
+    gatefold_image: str | None = None
+
+
 class ReleaseDetail(ReleaseSummary):
     tracklist: list[TrackItem]
     identifiers: list[IdentifierItem]
@@ -420,6 +425,7 @@ class ReleaseDetail(ReleaseSummary):
     cover_palette: CoverPaletteInfo | None = None
     external_listen_url: str | None = None
     external_listen_label: str | None = None
+    gatefold_image: str | None = None
     plex_url: str | None = None
     plex_app_url: str | None = None
     edition_hint: EditionHint | None = None

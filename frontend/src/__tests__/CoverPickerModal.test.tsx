@@ -154,6 +154,32 @@ describe("CoverPickerModal", () => {
     expect(onBackCoverChange).toHaveBeenLastCalledWith(null);
   });
 
+  it("assigns and clears a full gatefold spread independently of the back cover", async () => {
+    const url = "https://i.discogs.com/demo/interior.jpg";
+    vi.spyOn(api, "getCoverCandidates").mockResolvedValue(CANDIDATES);
+    vi.spyOn(api, "getReleaseImages").mockResolvedValue([
+      { url, thumbnail: "https://i.discogs.com/demo/thumb.jpg" },
+    ]);
+    const save = vi.spyOn(api, "setGatefold").mockImplementation(async (release_id, image) => ({
+      release_id, gatefold_image: image,
+    }));
+    const props = {
+      open: true, release: RELEASE, onUpdated: vi.fn(), onClose: vi.fn(),
+      onGatefoldChange: vi.fn(), onBackCoverChange: vi.fn(),
+    };
+    const user = userEvent.setup();
+    const { rerender } = render(<CoverPickerModal {...props} />);
+    await user.click(await screen.findByRole("button", { name: /Choose the gatefold interior/ }));
+    await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+    expect(save).toHaveBeenCalledWith(500, url);
+    expect(props.onGatefoldChange).toHaveBeenCalledWith(url);
+    rerender(<CoverPickerModal {...props} gatefoldImage={url} />);
+    await user.click(screen.getByRole("button", { name: "Remove Gatefold Interior" }));
+    expect(save).toHaveBeenLastCalledWith(500, null);
+    expect(props.onGatefoldChange).toHaveBeenLastCalledWith(null);
+    expect(props.onBackCoverChange).not.toHaveBeenCalled();
+  });
+
   it("loads candidates, searches, applies candidate/custom URL, and resets cover", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);

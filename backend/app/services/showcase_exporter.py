@@ -451,6 +451,7 @@ def build_showcase_payload(
     cover_overrides = store.list_cover_overrides()
     pressing_overrides = store.list_pressing_overrides()
     back_covers = store.list_back_covers()
+    gatefold_interiors = store.list_gatefold_interiors()
     editions_map = store.list_release_editions()
     series_map = store.list_release_series()
     palettes = store.list_cover_palettes()
@@ -649,6 +650,7 @@ def build_showcase_payload(
                 "thumb": thumb_url,
                 "cover_thumb_512": cover_thumb_512,
                 "cover_thumb_160": cover_thumb_160,
+                "gatefold_image": discogs_image_url(gatefold_interiors.get(rid)),
                 "cover_palette": cover_palette,
                 "series": series_tag,
                 "pressing_override": pressing_override,

@@ -2663,6 +2663,7 @@ export function ReleaseDetailPage({
                 title={heroItem.title}
                 coverSrc={heroItem.cover_image || heroItem.thumb}
                 backCoverSrc={activeDetail?.back_cover_image ?? null}
+                gatefoldSrc={activeDetail?.gatefold_image}
                 pressing={stagePressing}
                 activeDiscIdx={activeDiscIdx}
                 activeDiscFace={discFace}
@@ -4510,6 +4511,14 @@ export function ReleaseDetailPage({
           showToast("Cover updated");
         }}
         onClose={() => setCoverPickerOpen(false)}
+        gatefoldImage={activeDetail?.gatefold_image}
+        onGatefoldChange={(url) => {
+          const changedId = activeDetail?.release_id;
+          setDetail((cur) =>
+            cur && cur.release_id === changedId ? { ...cur, gatefold_image: url } : cur,
+          );
+          showToast(url ? "Gatefold interior saved" : "Gatefold interior removed");
+        }}
         backCoverImage={activeDetail?.back_cover_image ?? null}
         backCoverAutomatic={activeDetail?.back_cover_automatic ?? false}
         onBackCoverChange={(url) => {

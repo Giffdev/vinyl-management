@@ -643,6 +643,7 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
     )
     return ReleaseDetail(
         **summary.model_dump(),
+        gatefold_image=store.get_gatefold_interior(release_id),
         tracklist=attach_previews_to_tracklist(
             _with_plex_streams(store, release_id, rel.get("tracklist") or []), track_previews
         ),

@@ -1,4 +1,4 @@
-import { Check, ExternalLink, Link2, RotateCcw, RotateCw, Search, Sparkles, Upload, X } from "lucide-react";
+import { BookOpen, Check, ExternalLink, Link2, RotateCcw, RotateCw, Search, Sparkles, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
@@ -13,6 +13,8 @@ interface CoverPickerModalProps {
   release: ReleaseSummary | null;
   onUpdated: () => void;
   onClose: () => void;
+  onGatefoldChange?: (url: string | null) => void;
+  gatefoldImage?: string | null;
   /** With this, the modal also picks the Discogs photo shown when the cover is flipped over. */
   onBackCoverChange?: (url: string | null) => void;
   backCoverImage?: string | null;
@@ -44,6 +46,8 @@ export function CoverPickerModal({
   release,
   onUpdated,
   onClose,
+  onGatefoldChange,
+  gatefoldImage = null,
   onBackCoverChange,
   backCoverImage = null,
   backCoverAutomatic = false,
@@ -190,15 +194,20 @@ export function CoverPickerModal({
     }
   };
 
-  const handleBackCover = async (url: string | null) => {
-    setApplying(url ?? "back-reset");
+  const saveSleevePhoto = async (kind: "back" | "gatefold", url: string | null) => {
+    setApplying(url ?? `${kind}-reset`);
     setError(null);
     try {
-      const res = await api.setBackCover(displayRelease.release_id, url);
-      onBackCoverChange?.(res.back_cover_image);
+      if (kind === "gatefold") {
+        const res = await api.setGatefold(displayRelease.release_id, url);
+        onGatefoldChange?.(res.gatefold_image);
+      } else {
+        const res = await api.setBackCover(displayRelease.release_id, url);
+        onBackCoverChange?.(res.back_cover_image);
+      }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save back cover");
+      setError(err instanceof Error ? err.message : "Failed to save sleeve photo");
     } finally {
       setApplying(null);
     }
@@ -388,7 +397,7 @@ export function CoverPickerModal({
                   <button
                     type="button"
                     disabled={applying !== null}
-                    onClick={() => handleBackCover(null)}
+                    onClick={() => saveSleevePhoto("back", null)}
                     className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
                   >
                     <X className="h-3 w-3" />
@@ -417,10 +426,52 @@ export function CoverPickerModal({
                     disabled={applying !== null}
                     selected={backCoverImage}
                     browseLabel="Choose the back cover from this pressing's Discogs photos"
-                    onSelect={(url) => handleBackCover(url)}
+                    onSelect={(url) => saveSleevePhoto("back", url)}
                   />
                 </div>
               </div>
+            </div>
+          )}
+
+          {onGatefoldChange && (
+            <div className="space-y-2 border-b border-ink/[0.1] pb-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
+                  <BookOpen className="h-3.5 w-3.5 text-accent" />
+                  Gatefold Interior
+                </span>
+                {gatefoldImage && (
+                  <button
+                    type="button"
+                    disabled={applying !== null}
+                    onClick={() => saveSleevePhoto("gatefold", null)}
+                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 text-xs text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-50"
+                  >
+                    <X className="h-3 w-3" />
+                    {applying === "gatefold-reset" ? "Removing..." : "Remove Gatefold Interior"}
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-dim">
+                For a gatefold sleeve, choose one photo of the full inside spread. This adds
+                Open Gatefold to the dashboard and showcase.
+              </p>
+              {gatefoldImage && (
+                <img
+                  src={gatefoldImage}
+                  alt="Current gatefold interior"
+                  referrerPolicy="no-referrer"
+                  className="h-20 max-w-full object-contain"
+                />
+              )}
+              <DiscogsArtworkPicker
+                key={`gatefold-${displayRelease.release_id}`}
+                releaseId={displayRelease.release_id}
+                disabled={applying !== null}
+                selected={gatefoldImage}
+                browseLabel="Choose the gatefold interior from this pressing's Discogs photos"
+                onSelect={(url) => saveSleevePhoto("gatefold", url)}
+              />
             </div>
           )}
 
