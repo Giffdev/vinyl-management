@@ -61,7 +61,7 @@ MEDIA_ART_KEYS = ("labels", "discs", "shells")
 # the files the cache still points to.
 MEDIA_ART_FILENAME_RE = re.compile(r"^rel_(\d+)_(?:face|label|shell)_\d+_[0-9a-f]{8}\.jpg$")
 # Bump when detection changes; releases scanned by an older detector are scanned again.
-DETECTOR_VERSION = "6"
+DETECTOR_VERSION = "7"
 # AI scans don't use the local detector, so bumping DETECTOR_VERSION leaves them current.
 LLM_VERSION = "4"
 # Bump when the barcode check starts finding backs it used to miss: releases scanned without

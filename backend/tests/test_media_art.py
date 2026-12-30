@@ -436,7 +436,7 @@ def _rectangular_barcode_sticker(size: int = 300) -> bytes:
 
 
 def test_find_disc_v4_handles_real_gallery_patterns_and_rejects_decoys():
-    assert DETECTOR_VERSION == "6"
+    assert DETECTOR_VERSION == "7"
     assert MAX_PHOTOS == 72
 
     # 1. Framed label close-up crops tightly to r ~ 0.38 instead of the vinyl frame at 0.50.
