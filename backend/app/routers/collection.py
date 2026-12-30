@@ -646,9 +646,11 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         store.get_back_cover(release_id),
         media_row,
     )
+    gatefold, gatefold_right = store.get_gatefold_interior(release_id) or (None, None)
     return ReleaseDetail(
         **summary.model_dump(),
-        gatefold_image=store.get_gatefold_interior(release_id),
+        gatefold_image=gatefold,
+        gatefold_right_image=gatefold_right,
         tracklist=attach_previews_to_tracklist(
             _with_plex_streams(store, release_id, rel.get("tracklist") or []), track_previews
         ),

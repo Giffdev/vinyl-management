@@ -134,6 +134,7 @@ function Harness({
   pressing = PRESSING_3LP,
   backCoverSrc = null,
   gatefoldSrc = null,
+  gatefoldRightSrc = null,
   withFlipDisc = false,
   flipDiscDisabled = false,
 }: {
@@ -149,6 +150,7 @@ function Harness({
   pressing?: VinylPressingSpec;
   backCoverSrc?: string | null;
   gatefoldSrc?: string | null;
+  gatefoldRightSrc?: string | null;
   withFlipDisc?: boolean;
   flipDiscDisabled?: boolean;
 }) {
@@ -214,6 +216,7 @@ function Harness({
         coverSrc={null}
         backCoverSrc={backCoverSrc}
         gatefoldSrc={gatefoldSrc}
+        gatefoldRightSrc={gatefoldRightSrc}
         pressing={pressing}
         activeDiscIdx={active}
         activeDiscFace={face}
@@ -1535,6 +1538,35 @@ describe("VinylStage drag pull-out", () => {
     const discGroup = within(screen.getByTestId("stage-controls-disc"));
     expect(discGroup.queryByRole("button", { name: /Flip to/ })).toBeNull();
     expect(discGroup.getByRole("button", { name: "Put disc back" })).toBeInTheDocument();
+  });
+
+  it("opens paired photos from Sleeve controls only after both load, and keeps errors visible", () => {
+    const left = "https://i.discogs.com/demo/left.jpg";
+    const right = "https://i.discogs.com/demo/right.jpg";
+    const { rerender } = render(<Harness gatefoldSrc={left} gatefoldRightSrc={right} />);
+    const open = () => {
+      const sleeve = screen.getByRole("group", { name: "Sleeve controls" });
+      const button = within(sleeve).getByRole("button", { name: "Open gatefold" });
+      const dialog = button.parentElement!.querySelector("dialog")!;
+      dialog.showModal = () => dialog.setAttribute("open", "");
+      fireEvent.click(button);
+      return dialog.querySelector(".gatefold-spread");
+    };
+    const spread = open();
+    const leftPanel = screen.getByAltText("Test 3LP (left panel)");
+    const rightPanel = screen.getByAltText("Test 3LP (right panel)");
+    expect(leftPanel).toHaveAttribute("src", left);
+    expect(rightPanel).toHaveAttribute("src", right);
+    fireEvent.load(rightPanel);
+    expect(spread).toHaveAttribute("data-state", "loading");
+    fireEvent.load(leftPanel);
+    expect(spread).toHaveAttribute("data-state", "ready");
+    rerender(<Harness gatefoldSrc={left} gatefoldRightSrc={`${right}.new`} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    open();
+    fireEvent.error(screen.getByAltText("Test 3LP (left panel)"));
+    fireEvent.load(screen.getByAltText("Test 3LP (right panel)"));
+    expect(screen.getByText("Gatefold artwork is unavailable.")).toBeInTheDocument();
   });
 
   it("marks the CDs and DVDs packed with the vinyl so they draw smaller than the LP", () => {

@@ -641,6 +641,11 @@ def build_showcase_payload(
         purchase_date = raw_pdate or None
 
         media_row = media_rows.get(rid)
+        gatefold, gatefold_right = gatefold_interiors.get(rid, (None, None))
+        if not discogs_image_url(gatefold) or (
+            gatefold_right is not None and not discogs_image_url(gatefold_right)
+        ):
+            gatefold = gatefold_right = None
         media_art = media_art_urls(rid, media_row, "./covers/media/", media_dir=media_dir)
         for names in (media_art_files(rid, media_row, media_dir=media_dir) or {}).values():
             for name in names:
@@ -665,7 +670,8 @@ def build_showcase_payload(
                 "thumb": thumb_url,
                 "cover_thumb_512": cover_thumb_512,
                 "cover_thumb_160": cover_thumb_160,
-                "gatefold_image": discogs_image_url(gatefold_interiors.get(rid)),
+                "gatefold_image": gatefold,
+                "gatefold_right_image": gatefold_right,
                 "cover_palette": cover_palette,
                 "series": series_tag,
                 "pressing_override": pressing_override,

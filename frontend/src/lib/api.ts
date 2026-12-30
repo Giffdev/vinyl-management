@@ -287,10 +287,10 @@ export const api = {
       `/api/covers/${releaseId}/back`,
       { method: "PUT", body: JSON.stringify({ image_url: imageUrl }) },
     ),
-  setGatefold: (releaseId: number, imageUrl: string | null) =>
-    request<{ release_id: number; gatefold_image: string | null }>(
+  setGatefold: (releaseId: number, imageUrl: string | null, rightImageUrl?: string) =>
+    request<{ release_id: number; gatefold_image: string | null; gatefold_right_image?: string | null }>(
       `/api/covers/${releaseId}/gatefold`,
-      { method: "PUT", body: JSON.stringify({ image_url: imageUrl }) },
+      { method: "PUT", body: JSON.stringify({ image_url: imageUrl, right_image_url: rightImageUrl }) },
     ),
   getCoverCandidates: (releaseId: number, query?: string) =>
     request<CoverCandidatesResponse>(

@@ -53,6 +53,7 @@ interface VinylStageProps {
   /** A photo of the back cover; when set, the cover gets a button that flips it over. */
   backCoverSrc?: string | null;
   gatefoldSrc?: string | null;
+  gatefoldRightSrc?: string | null;
   pressing: VinylPressingSpec;
   activeDiscIdx: number;
   activeDiscFace?: DiscFace;
@@ -349,6 +350,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     coverSrc,
     backCoverSrc = null,
     gatefoldSrc,
+    gatefoldRightSrc,
     pressing,
     activeDiscIdx,
     activeDiscFace = "front",
@@ -2670,9 +2672,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               )}
               {gatefoldSrc && (
                 <GatefoldInterior
-                  key={`${releaseId}:${gatefoldSrc}`}
+                  key={`${releaseId}:${gatefoldSrc}:${gatefoldRightSrc ?? ""}`}
                   title={title}
                   interior={gatefoldSrc}
+                  rightInterior={gatefoldRightSrc}
                   cover={coverSrc}
                 />
               )}
