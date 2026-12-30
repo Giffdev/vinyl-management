@@ -55,7 +55,7 @@ Packaged as a single multi-stage Docker container published to GHCR, with zero h
     </td>
     <td width="50%" valign="top">
       <strong>Label Photos from Discogs, Side by Side</strong><br />
-      Round label close-ups found among each release's Discogs photos are drawn on the record: Side A and Side B in order, or the full face of a picture disc. Labels that print their side ("SIDE B", "Disc Two Side One") are read with Tesseract OCR and put on that side, even when Discogs lists the photos out of order.<br /><br />
+      Round label close-ups found among each release's Discogs photos are drawn on the record: Side A and Side B in order, or the full face of a picture disc. When the label count doesn't match the number of sides, the scanner checks spindle hole size to distinguish a complete set of close-ups from whole records and inserts. Labels that print their side ("SIDE B", "Disc Two Side One") are read with Tesseract OCR and put on that side, even when Discogs lists the photos out of order.<br /><br />
       <img src="docs/screenshots/label-photos.webp" alt="A gold LP shown on Side A and Side B, each with its own photographed center label and a magnified inset" />
     </td>
   </tr>

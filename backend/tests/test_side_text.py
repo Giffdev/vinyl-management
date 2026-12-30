@@ -32,6 +32,12 @@ def test_side_indexes_reads_letters_numbers_and_disc_prefixes():
     assert side_indexes("LVR01344 33 RPM STEREO", 2) == set()
 
 
+def test_side_markers_stay_on_one_line_even_when_the_disc_is_on_another():
+    assert side_indexes("Disc Two\nSide (B)", 4) == {3}
+    assert side_indexes("F\nSIDE 4", 6) == {3}
+    assert side_indexes("Side\nB)", 4) == set()
+
+
 def test_order_by_side_places_read_labels_and_fills_the_rest_in_gallery_order():
     # Fleet Foxes: the "SIDE B" label came first in the gallery.
     assert order_by_side(["b", "x"], [1, None], 4) == ["x", "b", "", ""]
@@ -98,7 +104,7 @@ def test_detected_labels_follow_their_side_text(tmp_path: Path, monkeypatch: pyt
 
 def test_detector_bump_rescans_local_results_but_keeps_ai_and_hand_edited_ones():
     h = "ab" * 32
-    assert _from_older_detector(f"4:{h}")
+    assert _from_older_detector(f"5:{h}")
     assert not _from_older_detector(f"{DETECTOR_VERSION}:{h}")
     assert not _from_older_detector(f"{LLM_VERSION}:llm:google/gemini-3.5-flash-lite:{h}")
     assert not _from_older_detector(f"4:{h}:manual:0123abcd")
