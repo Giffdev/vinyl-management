@@ -118,7 +118,7 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
 
     // Swap mode: Side A <-> Side D
     await userEvent.click(screen.getByLabelText("Swap LP 1 · Side A"));
-    expect(screen.getByText(/Tap another side to swap with LP 1 · Side A/i)).toBeInTheDocument();
+    expect(screen.getByText(/Tap another tile to swap with LP 1 · Side A/i)).toBeInTheDocument();
     await userEvent.click(screen.getByTestId("media-art-slot-3"));
     await waitFor(() =>
       expect(reorderSpy).toHaveBeenLastCalledWith(700, {
@@ -127,14 +127,34 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
       }),
     );
 
-    // Clear Side B
+    // Clearing Side B moves its crop out of the physical slots without deleting it.
     await userEvent.click(screen.getByLabelText("Clear LP 1 · Side B"));
     await waitFor(() =>
       expect(reorderSpy).toHaveBeenLastCalledWith(700, {
         category: "labels",
-        order: [0, null, 2, 3],
+        order: [0, null, 2, 3, 1],
       }),
     );
+  });
+
+  it("swaps a spare face into a single CD and keeps the displaced crop available", async () => {
+    const disc = { ...BASE_SLOTS.slots[0], label: "Disc 1", category: "discs" as const };
+    const spare = { ...disc, slot: 1, label: "Unused 1", unused: true, url: "/alternate.jpg" };
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue({ ...BASE_SLOTS, slots: [disc, spare] });
+    const reorder = vi.spyOn(api, "reorderMediaArtSlots").mockResolvedValue({
+      ...BASE_SLOTS,
+      slots: [{ ...disc, url: spare.url }, { ...spare, url: disc.url }],
+    });
+    render(<MediaArtSlotsManager releaseId={700} refreshKey="cd" onUpdated={vi.fn()} />);
+
+    await userEvent.click(await screen.findByLabelText("Swap Disc 1"));
+    await userEvent.click(screen.getByText("Unused 1"));
+    expect(reorder).toHaveBeenCalledWith(700, { category: "discs", order: [1, 0] });
+    expect(screen.getByAltText("Disc 1")).toHaveAttribute("src", spare.url);
+    expect(screen.getByAltText("Unused 1")).toHaveAttribute("src", disc.url);
+    expect(screen.queryByLabelText("Clear Unused 1")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("Clear Disc 1"));
+    expect(reorder).toHaveBeenLastCalledWith(700, { category: "discs", order: [null, 1, 0] });
   });
 
   it("opens circle crop modal, adjusts slider & center, applies crop, and handles Escape cleanly", async () => {
@@ -272,6 +292,10 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     vi.spyOn(api, "getMediaArtSlots").mockResolvedValue({ ...BASE_SLOTS, manual: true });
     const rescanSpy = vi.spyOn(api, "rescanMediaArt").mockResolvedValue({
       ...BASE_SLOTS,
+      slots: [
+        ...BASE_SLOTS.slots,
+        { ...BASE_SLOTS.slots[0], slot: 5, label: "Unused 1", unused: true },
+      ],
       manual: false,
     });
     const onUpdated = vi.fn();

@@ -401,6 +401,7 @@ class MediaArtSlotInfo(BaseModel):
     slot: int
     label: str
     category: MediaArtCategory
+    unused: bool = False
     filename: str | None = None
     url: str | None = None
     source_url: str | None = None

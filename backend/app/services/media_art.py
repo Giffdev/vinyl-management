@@ -1414,14 +1414,23 @@ class MediaArtService:
         return out
 
     def get_media_art_slots(self, release: dict[str, Any]) -> dict[str, Any]:
-        """Return expected side slots with active image URL and crop provenance metadata."""
+        """Return physical slots followed by spare crops that can swap into those slots."""
         release_id = int(release["release_id"])
         row = self.store.get_media_art(release_id)
         art = (row or {}).get("art") or {}
         sources = (row or {}).get("sources") or {}
         version = _media_art_version(row) if row else "1"
         slots: list[dict[str, Any]] = []
-        for slot_idx, label, category in self._slot_definitions(release, row):
+        definitions = self._slot_definitions(release, row)
+        expected = len(definitions)
+        # Both vinyl pools use overall side indices, even on mixed picture/standard sets.
+        categories = {category for _, _, category in definitions}
+        for category in ("labels", "discs"):
+            if category in categories:
+                definitions.extend(
+                    (i, "", category) for i in range(expected, len(art.get(category) or []))
+                )
+        for slot_idx, label, category in definitions:
             entries = art.get(category) or []
             raw_name = entries[slot_idx] if slot_idx < len(entries) else ""
             fname = (
@@ -1431,6 +1440,9 @@ class MediaArtService:
                 and self.file_path(release_id, raw_name) is not None
                 else None
             )
+            unused = slot_idx >= expected
+            if unused and not fname:
+                continue
             url = (
                 f"/api/covers/{release_id}/media-art/{fname}?v={version}"
                 if fname is not None
@@ -1440,8 +1452,9 @@ class MediaArtService:
             slots.append(
                 {
                     "slot": slot_idx,
-                    "label": label,
+                    "label": f"Unused {len(slots) - expected + 1}" if unused else label,
                     "category": category,
+                    "unused": unused,
                     "filename": fname,
                     "url": url,
                     "source_url": str(meta["url"])
@@ -1808,14 +1821,15 @@ class MediaArtService:
                 s
                 for s in state["slots"]
                 if s["category"] in ("labels", "discs")
+                and not s["unused"]
                 and isinstance(s.get("source_url"), str)
                 and s["source_url"]
             ]
 
         slots_state = self.get_media_art_slots(release)
         targets = _circular_targets(slots_state)
-        if not targets:
-            # Legacy provenance recovery: run one scan to populate sources before recalibrating.
+        if not targets and not any(s["unused"] for s in slots_state["slots"]):
+            # Recover legacy provenance, but never rescan over crops parked in unused slots.
             row = self.store.get_media_art(release_id)
             if row and parse_source_key(row["source_key"])[1] is not None:
                 if getattr(self.discogs_client, "is_configured", False):
@@ -1824,14 +1838,14 @@ class MediaArtService:
                 await self.rescan_release(release)
             slots_state = self.get_media_art_slots(release)
             targets = _circular_targets(slots_state)
-            if not targets:
-                return {
-                    **slots_state,
-                    "recalibrated": 0,
-                    "skipped": 0,
-                    "model_used": target_model,
-                    "model_short_label": short_label,
-                }
+        if not targets:
+            return {
+                **slots_state,
+                "recalibrated": 0,
+                "skipped": 0,
+                "model_used": target_model,
+                "model_short_label": short_label,
+            }
 
         client = self._http_client or httpx.AsyncClient(
             timeout=15.0,
@@ -2409,7 +2423,7 @@ def media_art_files(
     for key in MEDIA_ART_KEYS:
         cleaned: list[str] = []
         has_real = False
-        for name in art.get(key) or []:
+        for index, name in enumerate(art.get(key) or []):
             if not isinstance(name, str):
                 continue
             if name == "":
@@ -2417,6 +2431,9 @@ def media_art_files(
                 continue
             match = MEDIA_ART_FILENAME_RE.match(name)
             if match and int(match.group(1)) == release_id and (media_dir / name).is_file():
+                # Missing earlier files must not pull an unused crop into a physical slot.
+                if key in ("labels", "discs") and index > len(cleaned):
+                    cleaned.extend([""] * (index - len(cleaned)))
                 cleaned.append(name)
                 has_real = True
         out[key] = cleaned if has_real else []

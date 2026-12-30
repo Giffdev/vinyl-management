@@ -81,6 +81,7 @@ export interface MediaArtSlotInfo {
   slot: number;
   label: string;
   category: MediaArtCategory;
+  unused?: boolean;
   filename: string | null;
   url: string | null;
   source_url: string | null;
