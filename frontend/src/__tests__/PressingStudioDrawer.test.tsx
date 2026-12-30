@@ -685,12 +685,19 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     const modelSelect = await within(drawer).findByLabelText("AI scan model");
     expect(modelSelect.querySelector("option")?.textContent).toBe("Gemini 3.5 Flash-Lite");
 
-    // Sheet expand / compact toggle
+    // Sheet opens expanded by default on mobile/portrait; toggle collapses and re-expands
     const expandBtn = within(drawer).getByTestId("studio-sheet-expand-btn");
+    expect(drawer).toHaveAttribute("data-sheet-expanded", "true");
+    expect(expandBtn).toHaveAttribute("aria-expanded", "true");
+    expect(expandBtn).toHaveAttribute("aria-label", "Compact sheet");
+    await user.click(expandBtn);
     expect(drawer).toHaveAttribute("data-sheet-expanded", "false");
+    expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+    expect(expandBtn).toHaveAttribute("aria-label", "Expand sheet");
     await user.click(expandBtn);
     expect(drawer).toHaveAttribute("data-sheet-expanded", "true");
     expect(expandBtn).toHaveAttribute("aria-expanded", "true");
+    expect(expandBtn).toHaveAttribute("aria-label", "Compact sheet");
 
     // Dirty the pressing override draft
     await user.click(within(drawer).getByRole("button", { name: "2LP" }));
