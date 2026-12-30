@@ -810,7 +810,7 @@ describe("VinylStage drag pull-out", () => {
     expect(disc1.style.opacity).toBe("0");
   });
 
-  it("renders a single un-mirrored disc SVG per disc and runs continuous 2-phase 410ms ±90deg/∓90deg flip (creates p2 before cancelling p1)", () => {
+  it("flips one unmirrored SVG on a shared timeline without collapsing the disc at the swap", () => {
     const { container } = render(<Harness />);
     finishFanOut();
 
@@ -835,12 +835,14 @@ describe("VinylStage drag pull-out", () => {
       expect(p1.options.duration).toBe(410);
       expect(p1.options.easing).toBe("cubic-bezier(0.42, 0, 1, 1)");
       expect(p1.keyframes[0].transform).toBe("rotateY(0deg) scale(1)");
-      expect(p1.keyframes[1].transform).toBe(`rotateY(${expectedDir * 90}deg) scale(1.03)`);
+      expect(p1.keyframes[1].transform).toBe(`rotateY(${expectedDir * 89}deg) scale(1.03)`);
+      const flipStart = 123.5;
+      p1.anim.startTime = flipStart;
       let p1CancelledAfterP2 = false;
       const animateCountBeforeSwap = animRecords.length;
       p1.cancel.mockImplementation(() => {
         p1.cancelled = true;
-        // Verify p2 was already created before p1.cancel() is invoked (eliminates invisible 0px frame)
+        // Keep the flipper transformed throughout the handoff.
         p1CancelledAfterP2 = animRecords.slice(animateCountBeforeSwap).some((r) => r.el === el);
       });
       act(() => {
@@ -850,9 +852,11 @@ describe("VinylStage drag pull-out", () => {
       const p2List = animRecords.filter((r) => r.el === el && !r.cancelled);
       const p2 = p2List[p2List.length - 1];
       expect(p2).toBeDefined();
+      // A late finish callback must not replay the edge-on frame on a fresh clock.
+      expect(p2.anim.startTime).toBe(flipStart + 410);
       expect(p2.options.duration).toBe(410);
       expect(p2.options.easing).toBe("cubic-bezier(0, 0, 0.58, 1)");
-      expect(p2.keyframes[0].transform).toBe(`rotateY(${-expectedDir * 90}deg) scale(1.03)`);
+      expect(p2.keyframes[0].transform).toBe(`rotateY(${-expectedDir * 89}deg) scale(1.03)`);
       expect(p2.keyframes[1].transform).toBe("rotateY(0deg) scale(1)");
       act(() => {
         p2.anim.onfinish?.({} as AnimationPlaybackEvent);
@@ -1154,7 +1158,7 @@ describe("VinylStage drag pull-out", () => {
   it("calls flipLiquidSim when flipping a liquid disc and skips non-liquid discs", () => {
     const flipSpy = vi.spyOn(liquidSim, "flipLiquidSim").mockImplementation(() => {});
 
-    // 1. Liquid disc flip Side A -> Side B calls flipLiquidSim once at the 90deg midpoint
+    // 1. Liquid disc flip Side A -> Side B calls flipLiquidSim once at the midpoint
     const liquidRender = render(
       <Harness releaseId={39120312} pressing={PRESSING_LIQUID_1LP} initialActive={0} />,
     );
