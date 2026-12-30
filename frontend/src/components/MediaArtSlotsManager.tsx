@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowLeftRight, ArrowRight, Crop, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, ArrowRight, ChevronDown, ChevronUp, Crop, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import type {
@@ -13,6 +13,7 @@ interface MediaArtSlotsManagerProps {
   refreshKey: string;
   llmConfigured?: boolean;
   aiModel?: string | null;
+  embedded?: boolean;
   onUpdated: (res: MediaArtSlotsResponse) => void;
   onToast?: (msg: string) => void;
   onError?: (msg: string | null) => void;
@@ -34,6 +35,7 @@ export function MediaArtSlotsManager({
   refreshKey,
   llmConfigured = false,
   aiModel = null,
+  embedded = false,
   onUpdated,
   onToast,
   onError,
@@ -46,6 +48,11 @@ export function MediaArtSlotsManager({
   const [swapSource, setSwapSource] = useState<MediaArtSlotInfo | null>(null);
   const [editingSlot, setEditingSlot] = useState<MediaArtSlotInfo | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [slotsExpanded, setSlotsExpanded] = useState(true);
+
+  useEffect(() => {
+    setSlotsExpanded(true);
+  }, [releaseId]);
 
   useEffect(() => {
     const fn = api.getMediaArtSlots;
@@ -185,17 +192,49 @@ export function MediaArtSlotsManager({
   const hasMixedVinylCategories =
     slots.some((s) => s.category === "labels") &&
     slots.some((s) => s.category === "discs");
+  const slotsHeading = slots.every((s) => s.category === "shells")
+    ? "Shell Artwork Slots"
+    : slots.every((s) => s.category === "discs" && !s.label.startsWith("LP "))
+      ? "Disc Artwork Slots"
+      : "Side Artwork Slots";
+
+  const denseGrid = embedded && slots.length >= 6;
+  const slotBtnSize = denseGrid
+    ? "h-7 w-7"
+    : embedded
+      ? "h-[30px] w-[30px] md:h-8 md:w-8 lg:h-9 lg:w-9"
+      : "h-7 w-7";
 
   return (
     <section
       data-testid="media-art-slots-manager"
-      className="border-t border-[rgba(246,241,232,0.12)] pt-6"
+      className={embedded ? "" : "border-t border-[rgba(246,241,232,0.12)] pt-6"}
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
-            Side Artwork Slots
-          </h2>
+          {denseGrid ? (
+            <button
+              type="button"
+              data-testid="media-art-slots-collapse-toggle"
+              aria-expanded={slotsExpanded}
+              onClick={() => setSlotsExpanded((v) => !v)}
+              className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)] transition hover:text-[#f6f1e8]"
+            >
+              <span>{slotsHeading}</span>
+              <span className="rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[#14100c] px-1.5 py-px text-[9px] text-[#e6c38d] tabular-nums">
+                {slots.length}
+              </span>
+              {slotsExpanded ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
+          ) : (
+            <h2 className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
+              {slotsHeading}
+            </h2>
+          )}
           {data?.manual && (
             <span
               data-testid="media-art-manual-badge"
@@ -225,7 +264,7 @@ export function MediaArtSlotsManager({
               </button>
             </div>
           )}
-          {llmConfigured && (
+          {!embedded && llmConfigured && (
             <button
               type="button"
               data-testid="media-art-autofit-all"
@@ -241,20 +280,31 @@ export function MediaArtSlotsManager({
               {autoCropping ? "Auto-Cropping…" : "AI Auto-Crop All"}
             </button>
           )}
-          <button
-            type="button"
-            data-testid="media-art-rescan-cv"
-            disabled={busy}
-            onClick={() => void handleRescan()}
-            className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.2)] bg-[#14100c]/90 px-2.5 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.82)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            <RefreshCw className={`h-3 w-3 ${rescanning ? "animate-spin" : ""}`} />
-            {rescanning ? "Re-detecting…" : "Re-detect (CV)"}
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              data-testid="media-art-rescan-cv"
+              disabled={busy}
+              onClick={() => void handleRescan()}
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.2)] bg-[#14100c]/90 px-2.5 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.82)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <RefreshCw className={`h-3 w-3 ${rescanning ? "animate-spin" : ""}`} />
+              {rescanning ? "Re-detecting…" : "Re-detect (CV)"}
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+      {(!denseGrid || slotsExpanded) && (
+      <div
+        className={
+          denseGrid
+            ? "grid grid-cols-2 gap-1.5 md:grid-cols-3 lg:grid-cols-2"
+            : embedded
+              ? "grid grid-cols-2 gap-2"
+              : "grid grid-cols-2 gap-2.5 sm:grid-cols-4"
+        }
+      >
         {slots.map((slot) => {
           const leftSibling = findSibling(slot, -1);
           const rightSibling = findSibling(slot, 1);
@@ -267,6 +317,7 @@ export function MediaArtSlotsManager({
           const isSwapIncompatible =
             swapSource !== null && swapSource.category !== slot.category;
 
+          const isShell = slot.category === "shells";
           return (
             <div
               key={`${slot.category}-${slot.slot}`}
@@ -276,7 +327,9 @@ export function MediaArtSlotsManager({
                   handleSwapPair(swapSource, slot);
                 }
               }}
-              className={`flex flex-col items-center rounded-[2px] border p-2 transition ${
+              className={`flex flex-col items-center rounded-[2px] border transition ${
+                denseGrid ? "px-1 py-2" : embedded ? "px-1 py-2.5 lg:px-1.5 lg:py-3" : "p-2"
+              } ${
                 isSwapSource
                   ? "border-[#d6a054] bg-[#1b150f] ring-1 ring-[#d6a054]"
                   : isSwapTarget
@@ -284,7 +337,13 @@ export function MediaArtSlotsManager({
                     : "border-[rgba(246,241,232,0.16)] bg-[#14100c]/95"
               } ${isSwapIncompatible ? "opacity-45" : ""}`}
             >
-              <div className="relative h-16 w-16 overflow-hidden rounded-full border border-[rgba(246,241,232,0.2)] bg-[#11100e]">
+              <div
+                className={`relative overflow-hidden border border-[rgba(246,241,232,0.2)] bg-[#11100e] ${
+                  isShell
+                    ? "h-11 w-[70px] rounded-[2px]"
+                    : `rounded-full ${denseGrid ? "h-12 w-12" : "h-16 w-16"}`
+                }`}
+              >
                 {slot.url ? (
                   <img
                     src={slot.url}
@@ -299,8 +358,8 @@ export function MediaArtSlotsManager({
                 )}
               </div>
 
-              <div className="mt-2 flex max-w-full items-center gap-1">
-                <span className="truncate font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.82)]">
+              <div className={`${denseGrid ? "mt-1.5" : "mt-2"} flex max-w-full items-center gap-1`}>
+                <span className={`truncate font-mono uppercase tracking-[0.05em] text-[rgba(246,241,232,0.82)] ${denseGrid ? "text-[9px]" : "text-[9.5px]"}`}>
                   {slot.label}
                 </span>
                 {hasMixedVinylCategories && slot.category === "discs" && (
@@ -311,7 +370,7 @@ export function MediaArtSlotsManager({
               </div>
 
               <div
-                className="mt-2 flex w-full flex-wrap items-center justify-center gap-1"
+                className={`${denseGrid ? "mt-1.5 flex-nowrap gap-[2px]" : embedded ? "mt-2 flex-nowrap gap-[3px] lg:gap-1" : "mt-2 flex-wrap gap-1"} flex w-full items-center justify-center`}
                 onClick={(e) => e.stopPropagation()}
               >
                 <button
@@ -320,9 +379,9 @@ export function MediaArtSlotsManager({
                   aria-label={`Move ${slot.label} left`}
                   disabled={busy || !leftSibling}
                   onClick={() => leftSibling && handleSwapPair(slot, leftSibling)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30"
+                  className={`inline-flex ${slotBtnSize} items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30`}
                 >
-                  <ArrowLeft className="h-3 w-3" />
+                  <ArrowLeft className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
@@ -330,9 +389,9 @@ export function MediaArtSlotsManager({
                   aria-label={`Move ${slot.label} right`}
                   disabled={busy || !rightSibling}
                   onClick={() => rightSibling && handleSwapPair(slot, rightSibling)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30"
+                  className={`inline-flex ${slotBtnSize} items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30`}
                 >
-                  <ArrowRight className="h-3 w-3" />
+                  <ArrowRight className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
@@ -349,39 +408,42 @@ export function MediaArtSlotsManager({
                       setSwapSource(slot);
                     }
                   }}
-                  className={`inline-flex h-7 w-7 items-center justify-center rounded-[2px] border transition disabled:cursor-not-allowed disabled:opacity-30 ${
+                  className={`inline-flex ${slotBtnSize} items-center justify-center rounded-[2px] border transition disabled:cursor-not-allowed disabled:opacity-30 ${
                     isSwapSource
                       ? "border-[#d6a054] bg-[#d6a054] text-[#161310]"
                       : "border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] hover:border-[#d6a054]/60 hover:text-[#f6f1e8]"
                   }`}
                 >
-                  <ArrowLeftRight className="h-3 w-3" />
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
                 </button>
-                <button
-                  type="button"
-                  title="Adjust circle crop"
-                  aria-label={`Adjust circle for ${slot.label}`}
-                  disabled={busy}
-                  onClick={() => setEditingSlot(slot)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30"
-                >
-                  <Crop className="h-3 w-3" />
-                </button>
+                {!isShell && (
+                  <button
+                    type="button"
+                    title="Adjust circle crop"
+                    aria-label={`Adjust circle for ${slot.label}`}
+                    disabled={busy}
+                    onClick={() => setEditingSlot(slot)}
+                    className={`inline-flex ${slotBtnSize} items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.78)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-30`}
+                  >
+                    <Crop className="h-3.5 w-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
                   title="Clear slot"
                   aria-label={`Clear ${slot.label}`}
                   disabled={busy || !slot.url}
                   onClick={() => handleClear(slot)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.72)] transition hover:border-[#d98276]/60 hover:text-[#d98276] disabled:cursor-not-allowed disabled:opacity-30"
+                  className={`inline-flex ${slotBtnSize} items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.72)] transition hover:border-[#d98276]/60 hover:text-[#d98276] disabled:cursor-not-allowed disabled:opacity-30`}
                 >
-                  <X className="h-3 w-3" />
+                  <X className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
           );
         })}
       </div>
+      )}
 
       {localError && (
         <p role="alert" className="mt-2.5 text-xs text-[#d98276]">

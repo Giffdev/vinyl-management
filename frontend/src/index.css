@@ -1967,6 +1967,45 @@ body.is-vinyl-dragging * {
   contain: layout style paint;
   isolation: isolate;
 }
+@media (min-width: 1024px) {
+  body[data-studio-open="true"] [data-testid="floating-vinyl-puck"][data-corner="bottom-right"][data-dragging="false"],
+  body[data-studio-open="true"] [data-testid="floating-vinyl-puck"][data-corner="top-right"][data-dragging="false"] {
+    margin-right: 420px;
+    transition: margin-right 220ms var(--ease-fluid);
+  }
+  body[data-studio-open="true"] [data-testid="floating-vinyl-puck"][data-corner="top-right"][data-dragging="false"] {
+    margin-top: max(0px, calc(var(--app-header-h, 72px) + 32px));
+    transition: margin-right 220ms var(--ease-fluid), margin-top 200ms var(--ease-fluid);
+  }
+}
+@media (min-width: 1280px) {
+  body[data-studio-open="true"] [data-testid="floating-vinyl-puck"][data-corner="bottom-right"][data-dragging="false"],
+  body[data-studio-open="true"] [data-testid="floating-vinyl-puck"][data-corner="top-right"][data-dragging="false"] {
+    margin-right: 476px;
+  }
+}
+@media (max-width: 1023px) {
+  body[data-studio-open="true"][data-studio-sheet="compact"] [data-testid="floating-vinyl-puck"][data-corner^="bottom-"][data-dragging="false"] {
+    margin-bottom: 57dvh;
+    transition: margin-bottom 200ms ease-out;
+  }
+  body[data-studio-open="true"][data-studio-sheet="banner"] [data-testid="floating-vinyl-puck"][data-corner^="bottom-"][data-dragging="false"] {
+    margin-bottom: 70dvh;
+    transition: margin-bottom 200ms ease-out;
+  }
+  body[data-studio-open="true"][data-studio-sheet="expanded"] [data-testid="floating-vinyl-puck"][data-corner^="bottom-"][data-dragging="false"] {
+    margin-bottom: 57dvh;
+    opacity: 0 !important;
+    visibility: hidden;
+    pointer-events: none;
+    transition: margin-bottom 200ms ease-out, opacity 150ms ease-out, visibility 150ms ease-out;
+  }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  body[data-studio-open="true"][data-studio-sheet="compact"] [data-testid="floating-vinyl-puck"][data-corner^="bottom-"][data-dragging="false"] {
+    margin-bottom: 52dvh;
+  }
+}
 
 .drawer-scroll {
   overscroll-behavior: contain;
@@ -2124,6 +2163,24 @@ body.is-vinyl-dragging * {
   }
   to {
     transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes studioSheetIn {
+  from {
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes studioSheetOut {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 100%, 0);
   }
 }
 
@@ -2389,6 +2446,22 @@ body.is-vinyl-dragging * {
 .drawer-panel-exit {
   animation: drawerOut 220ms var(--ease-fluid) forwards;
 }
+.studio-drawer-enter {
+  animation: studioSheetIn 280ms var(--ease-fluid) both;
+  will-change: transform;
+}
+.studio-drawer-exit {
+  animation: studioSheetOut 220ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  will-change: transform;
+}
+@media (min-width: 1024px) {
+  .studio-drawer-enter {
+    animation: drawerIn 280ms var(--ease-fluid) both;
+  }
+  .studio-drawer-exit {
+    animation: drawerOut 220ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .base-depth-recede,
@@ -2414,6 +2487,8 @@ body.is-vinyl-dragging * {
   .modal-panel-exit,
   .drawer-panel-enter,
   .drawer-panel-exit,
+  .studio-drawer-enter,
+  .studio-drawer-exit,
   .gatefold-divider-enter-morph,
   .gatefold-divider-enter-soft,
   .gatefold-divider-exit,

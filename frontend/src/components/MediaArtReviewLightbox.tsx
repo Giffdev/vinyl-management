@@ -8,8 +8,9 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useDialogFocus } from "../lib/useDialogFocus";
 import type { MediaArtAIReviewItem } from "../types";
 
 interface MediaArtReviewLightboxProps {
@@ -62,6 +63,9 @@ export function MediaArtReviewLightbox({
 
   const [activeIndex, setActiveIndex] = useState(() => clampIndex(initialIndex, slides.length));
   const [cropShape, setCropShape] = useState<"circle" | "square">("circle");
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogFocus(true, dialogRef);
 
   useEffect(() => {
     setActiveIndex(clampIndex(initialIndex, slides.length));
@@ -127,12 +131,14 @@ export function MediaArtReviewLightbox({
       className="fixed inset-0 z-[56] flex items-center justify-center bg-[#0b0907]/90 p-3 sm:p-5"
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={`Preview ${item.title}`}
+        tabIndex={-1}
         data-testid="ai-review-lightbox"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.16] bg-[#14100c] shadow-[0_24px_60px_rgba(0,0,0,0.75)] sm:max-h-[calc(100dvh-2.5rem)]"
+        className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden rounded-[3px] border border-ink/[0.16] bg-[#14100c] shadow-[0_24px_60px_rgba(0,0,0,0.75)] focus:outline-none sm:max-h-[calc(100dvh-2.5rem)]"
       >
         {/* Header */}
         <div className="border-b border-ink/[0.1] px-3.5 py-3 sm:px-5 sm:py-3.5">
@@ -149,7 +155,7 @@ export function MediaArtReviewLightbox({
               type="button"
               onClick={onClose}
               aria-label="Close preview"
-              className="shrink-0 rounded-[2px] border border-ink/[0.12] p-1.5 text-muted transition hover:border-ink/30 hover:bg-surface-elevated hover:text-ink"
+              className="shrink-0 rounded-[2px] border border-ink/[0.12] p-1.5 text-muted transition hover:border-ink/30 hover:bg-surface-elevated hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -179,7 +185,7 @@ export function MediaArtReviewLightbox({
                 target="_blank"
                 rel="noopener noreferrer"
                 title="Open Discogs release page in a new tab"
-                className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent"
+                className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054]"
               >
                 <ExternalLink className="h-3 w-3" />
                 Discogs
@@ -187,7 +193,7 @@ export function MediaArtReviewLightbox({
               <a
                 href={`#/release/${item.release_id}`}
                 onClick={onClose}
-                className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent"
+                className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054]"
               >
                 <ExternalLink className="h-3 w-3" />
                 Open
@@ -203,7 +209,7 @@ export function MediaArtReviewLightbox({
               type="button"
               onClick={goPrev}
               aria-label="Previous preview"
-              className="absolute left-1.5 top-1/2 z-10 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-ink/20 bg-[#14100c]/90 text-ink/90 transition hover:border-accent/60 hover:text-accent sm:left-3 sm:h-9 sm:w-9"
+              className="absolute left-1.5 top-1/2 z-10 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-ink/20 bg-[#14100c]/90 text-ink/90 transition hover:border-accent/60 hover:text-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] sm:left-3 sm:h-9 sm:w-9"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -240,7 +246,7 @@ export function MediaArtReviewLightbox({
               type="button"
               onClick={goNext}
               aria-label="Next preview"
-              className="absolute right-1.5 top-1/2 z-10 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-ink/20 bg-[#14100c]/90 text-ink/90 transition hover:border-accent/60 hover:text-accent sm:right-3 sm:h-9 sm:w-9"
+              className="absolute right-1.5 top-1/2 z-10 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-ink/20 bg-[#14100c]/90 text-ink/90 transition hover:border-accent/60 hover:text-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] sm:right-3 sm:h-9 sm:w-9"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
@@ -261,7 +267,7 @@ export function MediaArtReviewLightbox({
                     aria-label={`View ${slide.label}`}
                     aria-current={isActive ? "true" : undefined}
                     title={slide.label}
-                    className={`relative h-11 w-11 shrink-0 overflow-hidden border bg-canvas-deep transition sm:h-12 sm:w-12 ${
+                    className={`relative h-11 w-11 shrink-0 overflow-hidden border bg-canvas-deep transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] sm:h-12 sm:w-12 ${
                       slide.kind === "back" ? "rounded-[2px]" : "rounded-full"
                     } ${
                       isActive
@@ -291,7 +297,7 @@ export function MediaArtReviewLightbox({
                   type="button"
                   aria-pressed={cropShape === "circle"}
                   onClick={() => setCropShape("circle")}
-                  className={`rounded-[2px] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] transition ${
+                  className={`rounded-[2px] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] ${
                     cropShape === "circle"
                       ? "bg-accent/20 text-accent"
                       : "text-muted hover:text-ink"
@@ -303,7 +309,7 @@ export function MediaArtReviewLightbox({
                   type="button"
                   aria-pressed={cropShape === "square"}
                   onClick={() => setCropShape("square")}
-                  className={`rounded-[2px] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] transition ${
+                  className={`rounded-[2px] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] ${
                     cropShape === "square"
                       ? "bg-accent/20 text-accent"
                       : "text-muted hover:text-ink"
@@ -324,7 +330,7 @@ export function MediaArtReviewLightbox({
                   type="button"
                   disabled={rescanning || !canRescan}
                   onClick={() => onRescan(item.release_id)}
-                  className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-40"
                 >
                   {rescanning ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -339,7 +345,7 @@ export function MediaArtReviewLightbox({
                   type="button"
                   disabled={togglingHidden}
                   onClick={() => onToggleHidden(item)}
-                  className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent disabled:opacity-40"
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-ink/[0.16] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.04em] text-ink/90 transition hover:border-accent/50 hover:text-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-40"
                 >
                   {item.hidden ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
                   {item.hidden ? "Show Photos" : "Use Drawn"}

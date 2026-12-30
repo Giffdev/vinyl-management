@@ -10,6 +10,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
+import { useDialogFocus } from "../lib/useDialogFocus";
 import type {
   MediaArtAutofitResponse,
   MediaArtAutofitTarget,
@@ -72,7 +73,10 @@ export function MediaArtCircleCropModal({
   const [imgError, setImgError] = useState<string | null>(null);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragMode | null>(null);
+
+  useDialogFocus(true, dialogRef);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -282,14 +286,16 @@ export function MediaArtCircleCropModal({
       onClick={(e) => {
         if (e.target === e.currentTarget && !submitting && !autofitting) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-5"
+      className="fixed inset-0 z-[55] flex items-center justify-center bg-black/80 p-3 sm:p-5"
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="media-art-crop-title"
+        tabIndex={-1}
         data-testid="media-art-crop-modal"
-        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[#14100c] text-[#f6f1e8]"
+        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[#14100c] text-[#f6f1e8] focus:outline-none"
       >
         <div className="flex items-center justify-between gap-3 border-b border-[rgba(246,241,232,0.12)] px-4 py-3 sm:px-5">
           <div className="min-w-0">
@@ -309,7 +315,7 @@ export function MediaArtCircleCropModal({
             aria-label="Close crop editor"
             disabled={submitting}
             onClick={onClose}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.72)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] disabled:opacity-45"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.72)] transition hover:border-[#d6a054]/60 hover:text-[#f6f1e8] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-45"
           >
             <X className="h-4 w-4" />
           </button>
@@ -588,7 +594,7 @@ export function MediaArtCircleCropModal({
                         onClick={() => setAutofitTarget(opt.value)}
                         className={`rounded-[2px] border px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] transition disabled:opacity-45 ${
                           autofitTarget === opt.value
-                            ? "border-[#d6a054] bg-[#d6a054]/18 text-[#f6f1e8]"
+                            ? "border-[#d6a054] bg-[#d6a054]/20 text-[#f6f1e8]"
                             : "border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.68)] hover:border-[#d6a054]/50 hover:text-[#f6f1e8]"
                         }`}
                       >
@@ -651,7 +657,7 @@ export function MediaArtCircleCropModal({
                           onClick={() => applyAutofitMode("raw", autofitResult)}
                           className={`inline-flex rounded-[2px] border px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.05em] transition ${
                             autofitMode === "raw"
-                              ? "border-[#d6a054]/70 bg-[#d6a054]/18 text-[#e6c38d]"
+                              ? "border-[#d6a054]/70 bg-[#d6a054]/20 text-[#e6c38d]"
                               : "border-[rgba(246,241,232,0.18)] text-[rgba(246,241,232,0.72)] hover:border-[#d6a054]/60"
                           }`}
                         >
@@ -702,7 +708,7 @@ export function MediaArtCircleCropModal({
           {error && (
             <p
               role="alert"
-              className="mt-3 rounded-[2px] border border-[#d98276]/45 bg-[#d98276]/12 px-3 py-2 text-xs text-[#e5a49b]"
+              className="mt-3 rounded-[2px] border border-[#d98276]/45 bg-[#d98276]/15 px-3 py-2 text-xs text-[#e5a49b]"
             >
               {error}
             </p>
@@ -714,7 +720,7 @@ export function MediaArtCircleCropModal({
             type="button"
             disabled={submitting}
             onClick={onClose}
-            className="rounded-[2px] border border-[rgba(246,241,232,0.2)] px-3.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.8)] transition hover:border-[rgba(246,241,232,0.4)] hover:text-[#f6f1e8] disabled:opacity-45"
+            className="rounded-[2px] border border-[rgba(246,241,232,0.2)] px-3.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.8)] transition hover:border-[rgba(246,241,232,0.4)] hover:text-[#f6f1e8] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:opacity-45"
           >
             Cancel
           </button>
@@ -722,7 +728,7 @@ export function MediaArtCircleCropModal({
             type="button"
             disabled={!sourceUrl || submitting || autofitting}
             onClick={() => void handleApply()}
-            className="inline-flex items-center gap-1.5 rounded-[2px] bg-[#d6a054] px-3.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#161310] transition hover:bg-[#e1ae64] disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex items-center gap-1.5 rounded-[2px] bg-[#d6a054] px-3.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#161310] transition hover:bg-[#e1ae64] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d6a054] disabled:cursor-not-allowed disabled:opacity-45"
           >
             {submitting && <Loader2 className="h-3 w-3 animate-spin" />}
             {submitting ? "Applying..." : "Apply Crop"}

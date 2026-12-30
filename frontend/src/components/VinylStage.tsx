@@ -67,6 +67,7 @@ interface VinylStageProps {
   animateMetaClass?: string;
   focusedMode?: boolean;
   isPlayingPreview?: boolean;
+  suppressHint?: boolean;
   onPortalFlightChange?: (active: boolean) => void;
 }
 
@@ -357,6 +358,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     animateMetaClass = "",
     focusedMode = false,
     isPlayingPreview = false,
+    suppressHint = false,
     onPortalFlightChange,
   },
   ref,
@@ -490,6 +492,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   });
   const isClosingRef = useRef(isClosing);
   isClosingRef.current = isClosing;
+  const suppressHintRef = useRef(suppressHint);
+  suppressHintRef.current = suppressHint;
   const holdForFlightRef = useRef(holdForFlight);
   holdForFlightRef.current = holdForFlight;
   const discSpecsRef = useRef(pressing.discs);
@@ -548,7 +552,13 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       dismissInteractHint(true);
       return;
     }
-    if (isClosing || holdForFlight || pressing.discs.length === 0 || hasSeenStageHint()) {
+    if (
+      isClosing ||
+      suppressHint ||
+      holdForFlight ||
+      pressing.discs.length === 0 ||
+      hasSeenStageHint()
+    ) {
       cancelTugAnim();
       setShowInteractHint(false);
       return;
@@ -565,6 +575,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       if (
         !isMountedRef.current ||
         isClosingRef.current ||
+        suppressHintRef.current ||
         holdForFlightRef.current ||
         isRetractingRef.current ||
         activeDiscIdxRef.current !== -1 ||
@@ -625,6 +636,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     releaseId,
     activeDiscIdx,
     isClosing,
+    suppressHint,
     holdForFlight,
     pressing.packaging,
     pressing.discs.length,
@@ -2409,11 +2421,19 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const readout =
     activeDiscIdx === -1
       ? totalPages > 1
-        ? `${totalDiscs} ${pagerUnitPlural} · Showing ${pageStart + 1}–${pageEnd} · Click or drag any disc out to inspect`
+        ? suppressHint
+          ? `${totalDiscs} ${pagerUnitPlural} · Showing ${pageStart + 1}–${pageEnd}`
+          : `${totalDiscs} ${pagerUnitPlural} · Showing ${pageStart + 1}–${pageEnd} · Click or drag any disc out to inspect`
         : pressing.discs.length === 1
-          ? `${discName(pressing, 0)} · ${pressing.discs[0].label} · Click or drag to inspect`
-          : `${pressing.discs.length} Discs · Click or drag any disc out to inspect`
-      : `${discName(pressing, activeDiscIdx)} · ${pressing.discs[activeDiscIdx]?.label ?? ""} · Drag right to tuck back`;
+          ? suppressHint
+            ? `${discName(pressing, 0)} · ${pressing.discs[0].label}`
+            : `${discName(pressing, 0)} · ${pressing.discs[0].label} · Click or drag to inspect`
+          : suppressHint
+            ? `${pressing.discs.length} Discs`
+            : `${pressing.discs.length} Discs · Click or drag any disc out to inspect`
+      : suppressHint
+        ? `${discName(pressing, activeDiscIdx)} · ${pressing.discs[activeDiscIdx]?.label ?? ""}`
+        : `${discName(pressing, activeDiscIdx)} · ${pressing.discs[activeDiscIdx]?.label ?? ""} · Drag right to tuck back`;
 
   return (
     <div
@@ -2615,7 +2635,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             aria-live="polite"
             data-testid="vinyl-interact-hint"
             data-state={hintExiting ? "exiting" : "open"}
-            className={`vinyl-interact-hint pointer-events-none absolute -top-3 right-0 z-[26] inline-flex items-center gap-1.5 rounded-full border border-[var(--detail-accent,var(--accent))]/50 bg-[#191512] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f6f1e8] shadow-[0_8px_22px_rgba(0,0,0,0.62)] sm:bottom-[calc(100%+6px)] sm:top-auto ${
+            style={{
+              borderColor: "color-mix(in srgb, var(--detail-accent, var(--accent)) 50%, transparent)",
+            }}
+            className={`vinyl-interact-hint pointer-events-none absolute -top-3 right-0 z-[26] inline-flex items-center gap-1.5 rounded-full border bg-[#191512] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f6f1e8] shadow-[0_8px_22px_rgba(0,0,0,0.62)] sm:bottom-[calc(100%+6px)] sm:top-auto ${
               hintExiting ? "vinyl-hint-exit" : "vinyl-hint-enter"
             }`}
           >
@@ -2669,12 +2692,26 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                             forActiveIdx: activeDiscIdx,
                           });
                         }}
-                        className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2 py-0.5 font-mono text-[9.8px] uppercase tracking-[0.06em] transition ${
+                        style={
                           isActivePage
-                            ? "border-[var(--detail-accent,#d6a054)] bg-[var(--detail-accent,#d6a054)]/18 text-[#f6f1e8]"
+                            ? {
+                                borderColor: "var(--detail-accent, #d6a054)",
+                                backgroundColor:
+                                  "color-mix(in srgb, var(--detail-accent, #d6a054) 18%, transparent)",
+                              }
                             : hasPlayingDisc
-                              ? "border-[var(--detail-accent,#d6a054)]/55 bg-[var(--detail-accent,#d6a054)]/10 text-[#f6f1e8]"
-                              : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.34)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
+                              ? {
+                                  borderColor:
+                                    "color-mix(in srgb, var(--detail-accent, #d6a054) 55%, transparent)",
+                                  backgroundColor:
+                                    "color-mix(in srgb, var(--detail-accent, #d6a054) 10%, transparent)",
+                                }
+                              : undefined
+                        }
+                        className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2 py-0.5 font-mono text-[9.8px] uppercase tracking-[0.06em] transition ${
+                          isActivePage || hasPlayingDisc
+                            ? "text-[#f6f1e8]"
+                            : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.34)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
                         }`}
                       >
                         <span>{pageLabel}</span>
@@ -2747,7 +2784,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                   );
                 })}
               </div>
-              <div className="min-h-[15px] text-center font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.62)]">
+              <div
+                className={`min-h-[15px] text-center font-mono text-[10px] uppercase tracking-[0.07em] transition-opacity ${
+                  suppressHint ? "text-[rgba(246,241,232,0.44)]" : "text-[rgba(246,241,232,0.62)]"
+                }`}
+              >
                 {readout}
               </div>
             </div>

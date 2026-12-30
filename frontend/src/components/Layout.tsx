@@ -1,5 +1,5 @@
 import { ArrowUp, LogOut, RefreshCw } from "lucide-react";
-import { type ReactNode, type RefObject, useEffect, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { formatPct, formatRelativeTime } from "../lib/format";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
@@ -72,6 +72,31 @@ export function Layout({
     wantlistAlertCount,
   ]);
   const [showBackToTop, setShowBackToTop] = useState(false);
+  const headerShellRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = headerShellRef.current;
+    if (!el) return undefined;
+    const root = document.documentElement;
+    const syncHeaderHeight = () => {
+      const h = Math.round(el.getBoundingClientRect().height);
+      if (h > 0) {
+        root.style.setProperty("--app-header-h", `${h}px`);
+      }
+    };
+    syncHeaderHeight();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver === "function") {
+      ro = new ResizeObserver(syncHeaderHeight);
+      ro.observe(el);
+    }
+    window.addEventListener("resize", syncHeaderHeight);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", syncHeaderHeight);
+      root.style.removeProperty("--app-header-h");
+    };
+  }, [hideHeader, topBanner]);
 
   useEffect(() => {
     setShowBackToTop(false);
@@ -100,6 +125,7 @@ export function Layout({
         className="detail-backdrop-slot pointer-events-none fixed inset-0 z-[18] overflow-hidden"
       />
       <div
+        ref={headerShellRef}
         data-testid="layout-header-shell"
         data-collapsed={hideHeader ? "true" : "false"}
         className="layout-header-collapse relative z-30 shrink-0"
@@ -120,7 +146,7 @@ export function Layout({
             >
               {archiveTitle}
             </button>
-            <div className="flex shrink-0 items-center gap-3 md:hidden">
+            <div className="flex shrink-0 items-center gap-2.5 md:hidden">
               {readOnly && (
                 <span className="rounded-[2px] border border-[#d6a054]/35 bg-[#d6a054]/10 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#d6a054]">
                   Read-only
@@ -157,7 +183,7 @@ export function Layout({
             </div>
             {collectionSummary && (
               <div
-                className={`hidden truncate font-mono text-[10.5px] tracking-[0.05em] tabular-nums transition-colors duration-300 lg:block ${
+                className={`hidden truncate font-mono text-[10.5px] tracking-[0.05em] tabular-nums transition-colors duration-300 xl:block ${
                   immersiveHeader ? "text-[rgba(246,241,232,0.72)]" : "text-[#a39686]"
                 }`}
               >

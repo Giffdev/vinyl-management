@@ -50,6 +50,27 @@ function normalizeHex(raw: string | null | undefined, fallback: string): string 
   return HEX_RE.test(cleaned) ? cleaned : fallback;
 }
 
+export function sanitizePressingDiscsForSave(
+  discs: PressingDiscOverride[],
+): PressingDiscOverride[] {
+  return discs.slice(0, MAX_PRESSING_DISCS).map((d) => {
+    const opt = FINISH_OPTION_MAP[d.finish];
+    return {
+      label: d.label.trim().slice(0, 120),
+      finish: d.finish,
+      base: normalizeHex(d.base, "#151619"),
+      secondary: normalizeHex(d.secondary, "#2a2d33"),
+      tertiary: opt.showTertiary && d.tertiary ? normalizeHex(d.tertiary, "#e0dbd0") : null,
+      label_color: d.label_color ? normalizeHex(d.label_color, "#c89648") : null,
+      front_image: d.front_image ?? null,
+      back_image: d.back_image ?? null,
+      single_sided: Boolean(d.single_sided),
+      front_art_mode: d.front_art_mode ?? null,
+      back_art_mode: d.back_art_mode ?? null,
+    };
+  });
+}
+
 function seedFromDiscogs(formats: FormatInfo[]): PressingDiscOverride[] {
   const parsed = parseVinylPressing(formats);
   return parsed.discs
@@ -112,6 +133,8 @@ interface PressingOverrideEditorProps {
   coverSrc?: string | null;
   savedOverride: PressingOverrideRecord | null;
   draftOverride: PressingOverrideRecord | null;
+  embedded?: boolean;
+  hideSidePhotoPicker?: boolean;
   onDraftChange: (draft: PressingOverrideRecord | null) => void;
   onSaved: (record: PressingOverrideRecord) => void;
   onReset: () => void;
@@ -124,6 +147,8 @@ export function PressingOverrideEditor({
   coverSrc = null,
   savedOverride,
   draftOverride,
+  embedded = false,
+  hideSidePhotoPicker = false,
   onDraftChange,
   onSaved,
   onReset,
@@ -279,24 +304,7 @@ export function PressingOverrideEditor({
     onError(null);
     try {
       const cur = latestRef.current;
-      const cleanDiscs: PressingDiscOverride[] = cur.discs
-        .slice(0, MAX_PRESSING_DISCS)
-        .map((d) => {
-        const opt = FINISH_OPTION_MAP[d.finish];
-        return {
-          label: d.label.trim().slice(0, 120),
-          finish: d.finish,
-          base: normalizeHex(d.base, "#151619"),
-          secondary: normalizeHex(d.secondary, "#2a2d33"),
-          tertiary: opt.showTertiary && d.tertiary ? normalizeHex(d.tertiary, "#e0dbd0") : null,
-          label_color: d.label_color ? normalizeHex(d.label_color, "#c89648") : null,
-          front_image: d.front_image ?? null,
-          back_image: d.back_image ?? null,
-          single_sided: Boolean(d.single_sided),
-          front_art_mode: d.front_art_mode ?? null,
-          back_art_mode: d.back_art_mode ?? null,
-        };
-      });
+      const cleanDiscs = sanitizePressingDiscsForSave(cur.discs);
       const res = await api.upsertPressingOverride(releaseId, {
         packaging: cur.packaging,
         discs: cleanDiscs,
@@ -385,21 +393,25 @@ export function PressingOverrideEditor({
   return (
     <section
       data-testid="pressing-override-editor"
-      className="border-t border-[rgba(246,241,232,0.12)] pt-6"
+      className={
+        embedded
+          ? "border-t border-[rgba(246,241,232,0.12)] pt-5"
+          : "border-t border-[rgba(246,241,232,0.12)] pt-6"
+      }
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--detail-accent)]">
             <Disc3 className="h-3.5 w-3.5" />
-            Vinyl Pressing Appearance (Local Override)
+            {embedded ? "Pressing & Disc Finish" : "Vinyl Pressing Appearance (Local Override)"}
           </h2>
           {savedOverride ? (
-            <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/12 px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#d6a054]">
-              Custom local override
+            <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#d6a054]">
+              {embedded ? "Custom" : "Custom local override"}
             </span>
           ) : (
             <span className="rounded-[2px] border border-[rgba(242,236,225,0.16)] bg-[#15120f] px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#a39686]">
-              Using Discogs metadata
+              {embedded ? "Discogs metadata" : "Using Discogs metadata"}
             </span>
           )}
           {isDirty && (
@@ -410,7 +422,13 @@ export function PressingOverrideEditor({
         </div>
       </div>
 
-      <div className="space-y-4 rounded-[3px] border border-[rgba(242,236,225,0.14)] bg-[#1d1915] p-4">
+      <div
+        className={
+          embedded
+            ? "space-y-4"
+            : "space-y-4 rounded-[3px] border border-[rgba(242,236,225,0.14)] bg-[#1d1915] p-4"
+        }
+      >
         <p className="font-serif text-[13.5px] italic text-[#a39686]">
           Override incomplete Discogs color or packaging metadata locally. Changes preview immediately
           on the stage without syncing to Discogs.
@@ -436,7 +454,7 @@ export function PressingOverrideEditor({
                     onClick={() => pushDraft(opt.value, latestRef.current.discs)}
                     className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] transition disabled:opacity-40 ${
                       selected
-                        ? "border-[#d6a054] bg-[#d6a054]/18 text-[#f2ece1]"
+                        ? "border-[#d6a054] bg-[#d6a054]/20 text-[#f2ece1]"
                         : "border-[rgba(242,236,225,0.16)] bg-[#15120f] text-[#a39686] hover:border-[rgba(242,236,225,0.32)] hover:text-[#f2ece1]"
                     }`}
                   >
@@ -463,7 +481,7 @@ export function PressingOverrideEditor({
               type="button"
               disabled={busy || discs.length >= MAX_PRESSING_DISCS}
               onClick={handleAddDisc}
-              className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/12 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#d6a054] transition hover:bg-[#d6a054]/22 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#d6a054] transition hover:bg-[#d6a054]/25 disabled:opacity-40"
             >
               <Plus className="h-3 w-3" />
               Add Disc ({discs.length}/{MAX_PRESSING_DISCS})
@@ -471,114 +489,116 @@ export function PressingOverrideEditor({
           </div>
         </div>
 
-        <div className="space-y-2 text-xs">
-          <label className="block">
-            Side artwork
-            <select
-              className={inputCls}
-              disabled={busy}
-              value={artSide}
-              onChange={(event) => setArtSide(Number(event.target.value))}
-            >
-              {discs.flatMap((disc, idx) => {
-                const labels = getDiscSideLabels([], idx, true, previewSpec.discs[idx]);
-                const label = discLabelFor(idx);
-                return [
-                  <option key={idx * 2} value={idx * 2}>
-                    {label} · {labels.front}{disc.front_image ? " (custom)" : ""}
-                  </option>,
-                  <option key={idx * 2 + 1} value={idx * 2 + 1}>
-                    {label} · {labels.back}{disc.back_image ? " (custom)" : ""}
-                  </option>,
-                ];
-              })}
-            </select>
-          </label>
-          <div
-            role="group"
-            aria-label="Side artwork display mode"
-            className="flex flex-wrap items-center gap-1"
-          >
-            {artModeOptions.map((opt) => {
-              const selected = effectiveArtMode === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  aria-pressed={selected}
-                  disabled={busy}
-                  onClick={() => {
-                    if (opt.value === "blank") {
-                      updateDisc(artDisc, { [artModeField]: "blank", [artField]: null });
-                    } else if (opt.value === "full") {
-                      updateDisc(artDisc, {
-                        [artModeField]: artDiscObj?.finish === "picture" ? null : "full",
-                      });
-                    } else {
-                      updateDisc(artDisc, { [artModeField]: "label" });
-                    }
-                  }}
-                  className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] transition disabled:opacity-40 ${
-                    selected
-                      ? "border-[#d6a054] bg-[#d6a054]/18 text-[#f2ece1]"
-                      : "border-[rgba(242,236,225,0.16)] bg-[#15120f] text-[#a39686] hover:border-[rgba(242,236,225,0.32)] hover:text-[#f2ece1]"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-          <p className="text-dim">
-            {effectiveArtMode === "blank"
-              ? "Shows a blank, unlabelled surface with no auto-detected artwork."
-              : effectiveArtMode === "full"
-                ? "Choose a full-disc photo for this side (ideal for etched backs or picture discs). Saved artwork is visible in the public showcase."
-                : "Choose a center label photo for this side. Saved artwork is visible in the public showcase."}
-          </p>
-          {selectedArt && (
-            <div className="flex items-center gap-2">
-              <img
-                src={selectedArt}
-                referrerPolicy="no-referrer"
-                className="h-14 w-14 rounded-full object-cover"
-                alt="Selected artwork"
-              />
-              <button
-                type="button"
+        {!hideSidePhotoPicker && (
+          <div className="space-y-2 text-xs">
+            <label className="block">
+              Side artwork
+              <select
+                className={inputCls}
                 disabled={busy}
-                onClick={() =>
-                  updateDisc(artDisc, {
-                    [artField]: null,
-                    ...(currentArtMode === "full" ? { [artModeField]: null } : {}),
-                  })
-                }
-                className="rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[10px] text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-40"
+                value={artSide}
+                onChange={(event) => setArtSide(Number(event.target.value))}
               >
-                Remove side artwork
-              </button>
+                {discs.flatMap((disc, idx) => {
+                  const labels = getDiscSideLabels([], idx, true, previewSpec.discs[idx]);
+                  const label = discLabelFor(idx);
+                  return [
+                    <option key={idx * 2} value={idx * 2}>
+                      {label} · {labels.front}{disc.front_image ? " (custom)" : ""}
+                    </option>,
+                    <option key={idx * 2 + 1} value={idx * 2 + 1}>
+                      {label} · {labels.back}{disc.back_image ? " (custom)" : ""}
+                    </option>,
+                  ];
+                })}
+              </select>
+            </label>
+            <div
+              role="group"
+              aria-label="Side artwork display mode"
+              className="flex flex-wrap items-center gap-1"
+            >
+              {artModeOptions.map((opt) => {
+                const selected = effectiveArtMode === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={selected}
+                    disabled={busy}
+                    onClick={() => {
+                      if (opt.value === "blank") {
+                        updateDisc(artDisc, { [artModeField]: "blank", [artField]: null });
+                      } else if (opt.value === "full") {
+                        updateDisc(artDisc, {
+                          [artModeField]: artDiscObj?.finish === "picture" ? null : "full",
+                        });
+                      } else {
+                        updateDisc(artDisc, { [artModeField]: "label" });
+                      }
+                    }}
+                    className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] transition disabled:opacity-40 ${
+                      selected
+                        ? "border-[#d6a054] bg-[#d6a054]/20 text-[#f2ece1]"
+                        : "border-[rgba(242,236,225,0.16)] bg-[#15120f] text-[#a39686] hover:border-[rgba(242,236,225,0.32)] hover:text-[#f2ece1]"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
             </div>
-          )}
-          <DiscogsArtworkPicker
-            key={releaseId}
-            releaseId={releaseId}
-            disabled={busy}
-            selected={selectedArt}
-            onSelect={(url) => {
-              if (
-                isBackArtField &&
-                artDiscObj?.single_sided &&
-                (!currentArtMode || currentArtMode === "blank")
-              ) {
-                updateDisc(artDisc, { back_image: url, back_art_mode: "full" });
-              } else if (currentArtMode === "blank") {
-                updateDisc(artDisc, { [artField]: url, [artModeField]: null });
-              } else {
-                updateDisc(artDisc, { [artField]: url });
-              }
-            }}
-          />
-        </div>
+            <p className="text-dim">
+              {effectiveArtMode === "blank"
+                ? "Shows a blank, unlabelled surface with no auto-detected artwork."
+                : effectiveArtMode === "full"
+                  ? "Choose a full-disc photo for this side (ideal for etched backs or picture discs). Saved artwork is visible in the public showcase."
+                  : "Choose a center label photo for this side. Saved artwork is visible in the public showcase."}
+            </p>
+            {selectedArt && (
+              <div className="flex items-center gap-2">
+                <img
+                  src={selectedArt}
+                  referrerPolicy="no-referrer"
+                  className="h-14 w-14 rounded-full object-cover"
+                  alt="Selected artwork"
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    updateDisc(artDisc, {
+                      [artField]: null,
+                      ...(currentArtMode === "full" ? { [artModeField]: null } : {}),
+                    })
+                  }
+                  className="rounded-[2px] border border-ink/[0.16] px-2 py-1 font-mono text-[10px] text-muted transition hover:border-loss/50 hover:text-loss disabled:opacity-40"
+                >
+                  Remove side artwork
+                </button>
+              </div>
+            )}
+            <DiscogsArtworkPicker
+              key={releaseId}
+              releaseId={releaseId}
+              disabled={busy}
+              selected={selectedArt}
+              onSelect={(url) => {
+                if (
+                  isBackArtField &&
+                  artDiscObj?.single_sided &&
+                  (!currentArtMode || currentArtMode === "blank")
+                ) {
+                  updateDisc(artDisc, { back_image: url, back_art_mode: "full" });
+                } else if (currentArtMode === "blank") {
+                  updateDisc(artDisc, { [artField]: url, [artModeField]: null });
+                } else {
+                  updateDisc(artDisc, { [artField]: url });
+                }
+              }}
+            />
+          </div>
+        )}
 
         {/* Per-Disc Rows */}
         {totalDiscPages > 1 && (
@@ -601,7 +621,7 @@ export function PressingOverrideEditor({
                   onClick={() => setDiscPage(p)}
                   className={`rounded-[2px] border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] transition disabled:opacity-40 ${
                     selected
-                      ? "border-[#d6a054] bg-[#d6a054]/18 text-[#f2ece1]"
+                      ? "border-[#d6a054] bg-[#d6a054]/20 text-[#f2ece1]"
                       : "border-[rgba(242,236,225,0.16)] bg-[#15120f] text-[#a39686] hover:border-[rgba(242,236,225,0.32)] hover:text-[#f2ece1]"
                   }`}
                 >
@@ -633,7 +653,7 @@ export function PressingOverrideEditor({
             const slotBtnCls = (slot: ColorSlot) =>
               `flex items-center gap-1.5 rounded-[2px] border px-2 py-1 transition ${
                 activeSlot === slot
-                  ? "border-[#d6a054] bg-[#d6a054]/12 text-[#f2ece1]"
+                  ? "border-[#d6a054] bg-[#d6a054]/15 text-[#f2ece1]"
                   : "border-[rgba(242,236,225,0.14)] bg-[#1d1915] text-[#a39686] hover:border-[rgba(242,236,225,0.28)]"
               }`;
 
@@ -643,10 +663,22 @@ export function PressingOverrideEditor({
                 data-testid={`pressing-disc-row-${idx}`}
                 className="rounded-[2px] border border-[rgba(242,236,225,0.12)] bg-[#15120f] p-3"
               >
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+                <div className={embedded ? "flex flex-col gap-3" : "flex flex-col gap-3 sm:flex-row sm:items-start"}>
                   {/* Live 56px disc preview */}
-                  <div className="flex items-center justify-between gap-3 sm:flex-col sm:items-center sm:gap-1.5">
-                    <div className="flex items-center gap-2.5 sm:flex-col sm:gap-1.5">
+                  <div
+                    className={
+                      embedded
+                        ? "flex items-center justify-between gap-3"
+                        : "flex items-center justify-between gap-3 sm:flex-col sm:items-center sm:gap-1.5"
+                    }
+                  >
+                    <div
+                      className={
+                        embedded
+                          ? "flex items-center gap-2.5"
+                          : "flex items-center gap-2.5 sm:flex-col sm:gap-1.5"
+                      }
+                    >
                       <div className="h-14 w-14 shrink-0 overflow-hidden rounded-full ring-1 ring-[rgba(242,236,225,0.18)]">
                         <VinylDiscSvg
                           disc={previewDisc}
@@ -667,7 +699,9 @@ export function PressingOverrideEditor({
                       aria-label={`Remove LP ${idx + 1}`}
                       disabled={busy || discs.length <= 1}
                       onClick={() => handleRemoveDisc(idx)}
-                      className="inline-flex items-center gap-1 rounded-[2px] border border-[rgba(242,236,225,0.14)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#a39686] transition hover:border-[#d98276]/55 hover:text-[#d98276] disabled:cursor-not-allowed disabled:opacity-30 sm:hidden"
+                      className={`inline-flex items-center gap-1 rounded-[2px] border border-[rgba(242,236,225,0.14)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#a39686] transition hover:border-[#d98276]/55 hover:text-[#d98276] disabled:cursor-not-allowed disabled:opacity-30 ${
+                        embedded ? "" : "sm:hidden"
+                      }`}
                     >
                       <Trash2 className="h-3 w-3" />
                       Remove
@@ -676,7 +710,13 @@ export function PressingOverrideEditor({
 
                   {/* Finish, label, colors & swatch palette */}
                   <div className="min-w-0 flex-1 space-y-2.5">
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,175px)_minmax(0,1fr)_auto] sm:items-end">
+                    <div
+                      className={
+                        embedded
+                          ? "grid grid-cols-1 gap-2.5"
+                          : "grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,175px)_minmax(0,1fr)_auto] sm:items-end"
+                      }
+                    >
                       <label className="block">
                         <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[#796d5e]">
                           Finish
@@ -714,16 +754,18 @@ export function PressingOverrideEditor({
                         />
                       </label>
 
-                      <button
-                        type="button"
-                        aria-label={`Remove LP ${idx + 1}`}
-                        title="Remove disc"
-                        disabled={busy || discs.length <= 1}
-                        onClick={() => handleRemoveDisc(idx)}
-                        className="hidden h-[32px] items-center gap-1 whitespace-nowrap rounded-[2px] border border-[rgba(242,236,225,0.14)] px-2 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#a39686] transition hover:border-[#d98276]/55 hover:text-[#d98276] disabled:cursor-not-allowed disabled:opacity-30 sm:inline-flex"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
+                      {!embedded && (
+                        <button
+                          type="button"
+                          aria-label={`Remove LP ${idx + 1}`}
+                          title="Remove disc"
+                          disabled={busy || discs.length <= 1}
+                          onClick={() => handleRemoveDisc(idx)}
+                          className="hidden h-[32px] items-center gap-1 whitespace-nowrap rounded-[2px] border border-[rgba(242,236,225,0.14)] px-2 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#a39686] transition hover:border-[#d98276]/55 hover:text-[#d98276] disabled:cursor-not-allowed disabled:opacity-30 sm:inline-flex"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -749,13 +791,137 @@ export function PressingOverrideEditor({
                         }}
                         className={`rounded-[2px] border px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] transition disabled:opacity-40 ${
                           disc.single_sided
-                            ? "border-[#d6a054] bg-[#d6a054]/18 text-[#f2ece1]"
+                            ? "border-[#d6a054] bg-[#d6a054]/20 text-[#f2ece1]"
                             : "border-[rgba(242,236,225,0.16)] bg-[#1d1915] text-[#a39686] hover:border-[rgba(242,236,225,0.32)] hover:text-[#f2ece1]"
                         }`}
                       >
                         Single-sided (blank / etched back)
                       </button>
                     </div>
+
+                    {hideSidePhotoPicker && (() => {
+                      const sideLabels = getDiscSideLabels([], idx, true, previewSpec.discs[idx]);
+                      const rowModes: Array<{ value: VinylSideArtMode; label: string }> =
+                        disc.finish === "picture"
+                          ? [
+                              { value: "full", label: "Full Disc" },
+                              { value: "blank", label: "Blank" },
+                            ]
+                          : [
+                              { value: "label", label: "Label" },
+                              { value: "full", label: "Full Disc" },
+                              { value: "blank", label: "Blank" },
+                            ];
+                      const sideConfigs = [
+                        {
+                          isBack: false,
+                          name: sideLabels.front,
+                          modeField: "front_art_mode" as const,
+                          imgField: "front_image" as const,
+                          rawMode: disc.front_art_mode ?? null,
+                          imgUrl: disc.front_image ?? null,
+                        },
+                        {
+                          isBack: true,
+                          name: sideLabels.back,
+                          modeField: "back_art_mode" as const,
+                          imgField: "back_image" as const,
+                          rawMode: disc.back_art_mode ?? null,
+                          imgUrl: disc.back_image ?? null,
+                        },
+                      ];
+                      return (
+                        <div className="space-y-1.5 rounded-[2px] border border-[rgba(242,236,225,0.08)] bg-[#1d1915]/60 px-2.5 py-2">
+                          <p className="font-mono text-[9px] uppercase tracking-[0.06em] text-[#796d5e]">
+                            Artwork mode · pick photos in Side Artwork Slots above
+                          </p>
+                          {sideConfigs.map((sc) => {
+                            const eff: VinylSideArtMode =
+                              sc.rawMode === "blank" ||
+                              (sc.isBack &&
+                                Boolean(disc.single_sided) &&
+                                !sc.imgUrl &&
+                                sc.rawMode == null)
+                                ? "blank"
+                                : sc.rawMode === "full" || disc.finish === "picture"
+                                  ? "full"
+                                  : "label";
+                            return (
+                              <div
+                                key={`${idx}-${sc.modeField}`}
+                                className="flex flex-wrap items-center justify-between gap-2"
+                              >
+                                <span className="font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#a39686]">
+                                  {sc.name}
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <div
+                                    role="group"
+                                    aria-label={`LP ${idx + 1} ${sc.name} artwork mode`}
+                                    className="inline-flex overflow-hidden rounded-[2px] border border-[rgba(242,236,225,0.14)] bg-[#15120f]"
+                                  >
+                                    {rowModes.map((opt, oi) => {
+                                      const sel = eff === opt.value;
+                                      return (
+                                        <button
+                                          key={opt.value}
+                                          type="button"
+                                          aria-pressed={sel}
+                                          disabled={busy}
+                                          onClick={() => {
+                                            setArtSide(idx * 2 + (sc.isBack ? 1 : 0));
+                                            if (opt.value === "blank") {
+                                              updateDisc(idx, {
+                                                [sc.modeField]: "blank",
+                                                [sc.imgField]: null,
+                                              });
+                                            } else if (opt.value === "full") {
+                                              updateDisc(idx, {
+                                                [sc.modeField]:
+                                                  disc.finish === "picture" ? null : "full",
+                                              });
+                                            } else {
+                                              updateDisc(idx, { [sc.modeField]: "label" });
+                                            }
+                                          }}
+                                          className={`min-h-[28px] px-2.5 py-1.5 font-mono text-[9px] uppercase tracking-[0.05em] transition disabled:opacity-40 ${
+                                            oi > 0 ? "border-l border-[rgba(242,236,225,0.1)]" : ""
+                                          } ${
+                                            sel
+                                              ? "bg-[#d6a054]/25 font-semibold text-[#f2ece1]"
+                                              : "text-[#a39686] hover:text-[#f2ece1]"
+                                          }`}
+                                        >
+                                          {opt.label}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                  {sc.imgUrl && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      aria-label={`Clear LP ${idx + 1} ${sc.name} custom URL`}
+                                      onClick={() =>
+                                        updateDisc(idx, {
+                                          [sc.imgField]: null,
+                                          ...(sc.rawMode === "full"
+                                            ? { [sc.modeField]: null }
+                                            : {}),
+                                        })
+                                      }
+                                      className="min-h-[28px] rounded-[2px] border border-[rgba(242,236,225,0.14)] px-2 py-1 font-mono text-[9px] uppercase text-[#a39686] transition hover:border-[#d98276]/55 hover:text-[#d98276] disabled:opacity-40"
+                                    >
+                                      Clear URL
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
 
                     {/* Active color slot pickers */}
                     <div className="flex flex-wrap items-center gap-2">
@@ -878,7 +1044,7 @@ export function PressingOverrideEditor({
                                   setActiveSlots((prev) => ({ ...prev, [idx]: "base" }));
                                 }
                               }}
-                              className="ml-0.5 font-mono text-[9.5px] text-[#796d5e] hover:text-[#d98276]"
+                              className="-my-1 -mr-1 ml-0.5 inline-flex h-7 w-7 items-center justify-center rounded-[2px] font-mono text-[11px] text-[#796d5e] transition hover:text-[#d98276]"
                             >
                               ×
                             </button>
@@ -994,7 +1160,7 @@ export function PressingOverrideEditor({
                             aria-label={`Apply ${swatch.name} swatch to LP ${idx + 1} ${activeSlot}`}
                             disabled={busy}
                             onClick={() => handleSwatchClick(idx, swatch.hex)}
-                            className={`h-[18px] w-[18px] rounded-full border transition hover:scale-110 disabled:opacity-40 ${
+                            className={`h-6 w-6 rounded-full border transition hover:scale-110 disabled:opacity-40 ${
                               active
                                 ? "border-[#d6a054] ring-1 ring-[#d6a054]"
                                 : "border-[rgba(242,236,225,0.28)]"

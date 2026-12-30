@@ -1,13 +1,12 @@
 import {
   ArrowLeft,
+  ArrowRight,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
   FileText,
-  ImagePlus,
-  Images,
   Loader2,
   Music2,
   Pencil,
@@ -34,13 +33,16 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { CoverPickerModal } from "../components/CoverPickerModal";
 import { DiscogsLinksMenu } from "../components/DiscogsLinksMenu";
 import { DrawerPriceChart } from "../components/DrawerPriceChart";
 import { FxShippingCalc } from "../components/FxShippingCalc";
-import { MediaArtSlotsManager } from "../components/MediaArtSlotsManager";
 import { PlexListenLink } from "../components/PlexListenLink";
-import { PressingOverrideEditor } from "../components/PressingOverrideEditor";
+import { sanitizePressingDiscsForSave } from "../components/PressingOverrideEditor";
+import {
+  PressingStudioDrawer,
+  type PressingStudioTab,
+  type StudioQueueSection,
+} from "../components/PressingStudioDrawer";
 import { TracklistLoading, TracklistView } from "../components/TracklistView";
 import { mediaTypeLabel } from "../lib/mediaType";
 import { pickRandomReleaseId, rememberRandomPick } from "../lib/randomSpin";
@@ -250,6 +252,13 @@ interface ReleaseDetailPageProps {
   onPlayingDiscFocusedChange?: (focused: boolean) => void;
   sandboxDetail?: ReleaseDetail | null;
   onRemoveSandboxItem?: (releaseId: number) => void;
+  initialStudioTab?: PressingStudioTab | "audio" | null;
+  onStudioTabConsumed?: () => void;
+  studioCloseSeq?: number;
+  queueReleaseIds?: number[];
+  onSelectQueueRelease?: (releaseId: number, tab: PressingStudioTab) => void;
+  onOpenMediaAiQueue?: (section?: StudioQueueSection) => void;
+  onPressingDraftChange?: (dirty: boolean) => void;
 }
 
 const DEFAULT_MEDIA_OPTS = [
@@ -294,6 +303,13 @@ export function ReleaseDetailPage({
   onPlayingDiscFocusedChange,
   sandboxDetail = null,
   onRemoveSandboxItem,
+  initialStudioTab = null,
+  onStudioTabConsumed,
+  studioCloseSeq = 0,
+  queueReleaseIds,
+  onSelectQueueRelease,
+  onOpenMediaAiQueue,
+  onPressingDraftChange,
 }: ReleaseDetailPageProps) {
   const isSandbox = Boolean(sandboxDetail && sandboxDetail.release_id === releaseId);
   const [detail, setDetail] = useState<ReleaseDetail | null>(null);
@@ -354,6 +370,8 @@ export function ReleaseDetailPage({
   const ambientRef = useRef<HTMLDivElement>(null);
   const heroCoverRef = useRef<HTMLDivElement>(null);
   const stageColumnRef = useRef<HTMLDivElement>(null);
+  const rightGatefoldRef = useRef<HTMLDivElement>(null);
+  const studioFlipSnapRef = useRef<{ stage: DOMRect | null; right: DOMRect | null } | null>(null);
   const mobileSheetRef = useRef<HTMLDivElement>(null);
   const mobileStackSnapRef = useRef<{ stageTop: number; sheetTop: number | null } | null>(null);
   const vinylStageRef = useRef<VinylStageHandle>(null);
@@ -456,6 +474,18 @@ export function ReleaseDetailPage({
       ? draftPressingOverride
       : null;
 
+  const hasPressingDraft = Boolean(activeDraftPressing && !isSandbox);
+
+  useEffect(() => {
+    onPressingDraftChange?.(hasPressingDraft);
+  }, [hasPressingDraft, onPressingDraftChange]);
+
+  useEffect(() => {
+    return () => {
+      onPressingDraftChange?.(false);
+    };
+  }, [onPressingDraftChange]);
+
   const pressing = useMemo(
     () =>
       resolveVinylPressing(
@@ -549,7 +579,37 @@ export function ReleaseDetailPage({
   const [attachedReceiptPrompt, setAttachedReceiptPrompt] =
     useState<AttachedReceiptPrompt | null>(null);
   const [applyingReceiptPrompt, setApplyingReceiptPrompt] = useState(false);
-  const [coverPickerOpen, setCoverPickerOpen] = useState(false);
+  const [studioOpen, setStudioOpen] = useState<boolean>(() => Boolean(initialStudioTab && !isSandbox));
+  const studioOpenRef = useRef(studioOpen);
+  studioOpenRef.current = studioOpen;
+  const [studioTab, setStudioTab] = useState<PressingStudioTab>(() =>
+    initialStudioTab === "audio" ? "previews" : (initialStudioTab ?? "discs"),
+  );
+  const prevReleaseIdForStudioRef = useRef(releaseId);
+
+  const captureStudioFlipSnapshot = useCallback(() => {
+    if (
+      typeof window === "undefined" ||
+      window.innerWidth < 1024 ||
+      prefersReducedMotion()
+    ) {
+      studioFlipSnapRef.current = null;
+      return;
+    }
+    studioFlipSnapRef.current = {
+      stage: stageColumnRef.current ? stageColumnRef.current.getBoundingClientRect() : null,
+      right: rightGatefoldRef.current ? rightGatefoldRef.current.getBoundingClientRect() : null,
+    };
+  }, []);
+
+  const setStudioOpenWithFlip = useCallback(
+    (nextOpen: boolean) => {
+      if (studioOpenRef.current === nextOpen) return;
+      captureStudioFlipSnapshot();
+      setStudioOpen(nextOpen);
+    },
+    [captureStudioFlipSnapshot],
+  );
 
   // Franchise / series inline editor
   const [editingSeries, setEditingSeries] = useState(false);
@@ -561,7 +621,34 @@ export function ReleaseDetailPage({
   const [selectedAiModel, setSelectedAiModel] = useState("");
   const [scanningMediaArt, setScanningMediaArt] = useState(false);
   const [autoCroppingMediaArt, setAutoCroppingMediaArt] = useState(false);
+  const [rescanningMediaArt, setRescanningMediaArt] = useState(false);
   const [slotsRefreshSeq, setSlotsRefreshSeq] = useState(0);
+
+  useEffect(() => {
+    if (initialStudioTab && !isSandbox) {
+      setStudioTab(initialStudioTab === "audio" ? "previews" : initialStudioTab);
+      setStudioOpenWithFlip(true);
+      onStudioTabConsumed?.();
+    }
+  }, [initialStudioTab, isSandbox, onStudioTabConsumed, setStudioOpenWithFlip]);
+
+  const prevStudioCloseSeqRef = useRef(studioCloseSeq);
+
+  useEffect(() => {
+    if (prevStudioCloseSeqRef.current !== studioCloseSeq) {
+      prevStudioCloseSeqRef.current = studioCloseSeq;
+      setStudioOpenWithFlip(false);
+    }
+  }, [studioCloseSeq, setStudioOpenWithFlip]);
+
+  useEffect(() => {
+    if (prevReleaseIdForStudioRef.current !== releaseId) {
+      prevReleaseIdForStudioRef.current = releaseId;
+      if (!initialStudioTab) {
+        setStudioOpenWithFlip(false);
+      }
+    }
+  }, [releaseId, initialStudioTab, setStudioOpenWithFlip]);
 
   // Numbered edition local editor
   const [editionNumberDraft, setEditionNumberDraft] = useState("");
@@ -1405,6 +1492,60 @@ export function ReleaseDetailPage({
     }
   }, [sheetOpen, shownDiscIdx, showAllTracks]);
 
+  useLayoutEffect(() => {
+    const snap = studioFlipSnapRef.current;
+    studioFlipSnapRef.current = null;
+    if (
+      !snap ||
+      typeof window === "undefined" ||
+      window.innerWidth < 1024 ||
+      prefersReducedMotion()
+    ) {
+      return;
+    }
+    const ease = "cubic-bezier(0.22, 1, 0.36, 1)";
+    const stageEl = stageColumnRef.current;
+    if (stageEl && snap.stage && typeof stageEl.animate === "function") {
+      const next = stageEl.getBoundingClientRect();
+      const dx = snap.stage.left - next.left;
+      const dy = snap.stage.top - next.top;
+      if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) {
+        stageEl.getAnimations?.().forEach((a) => a.cancel());
+        stageEl.animate(
+          [
+            { transform: `translate3d(${dx}px, ${dy}px, 0)` },
+            { transform: "translate3d(0, 0, 0)" },
+          ],
+          { duration: 300, easing: ease },
+        );
+      }
+    }
+    const rightEl = rightGatefoldRef.current;
+    if (rightEl && snap.right && typeof rightEl.animate === "function") {
+      const next = rightEl.getBoundingClientRect();
+      const dx = snap.right.left - next.left;
+      const dy = snap.right.top - next.top;
+      rightEl.getAnimations?.().forEach((a) => a.cancel());
+      if (Math.abs(dx) < 600 && Math.abs(dy) < 900 && (Math.abs(dx) >= 1 || Math.abs(dy) >= 1)) {
+        rightEl.animate(
+          [
+            { transform: `translate3d(${dx}px, ${dy}px, 0)`, opacity: 0.55 },
+            { transform: "translate3d(0, 0, 0)", opacity: 1 },
+          ],
+          { duration: 300, easing: ease },
+        );
+      } else {
+        rightEl.animate(
+          [
+            { transform: "translate3d(0, 12px, 0)", opacity: 0.55 },
+            { transform: "translate3d(0, 0, 0)", opacity: 1 },
+          ],
+          { duration: 300, easing: ease },
+        );
+      }
+    }
+  }, [studioOpen]);
+
   const albumPreviewQueue = useMemo(
     () =>
       buildAlbumPreviewQueue({
@@ -1677,7 +1818,7 @@ export function ReleaseDetailPage({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isClosing || coverPickerOpen || confirmDelete || editingSeries) return;
+      if (isClosing || studioOpen || confirmDelete || editingSeries) return;
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.key === "Escape") {
@@ -1698,7 +1839,7 @@ export function ReleaseDetailPage({
     return () => window.removeEventListener("keydown", onKey);
   }, [
     isClosing,
-    coverPickerOpen,
+    studioOpen,
     confirmDelete,
     editingSeries,
     activeDiscIdx,
@@ -2064,6 +2205,35 @@ export function ReleaseDetailPage({
     }
   };
 
+  const handleRescanMediaArt = async () => {
+    if (!activeDetail || rescanningMediaArt || autoCroppingMediaArt || scanningMediaArt || savingMediaArt) {
+      return;
+    }
+    const targetReleaseId = activeDetail.release_id;
+    setRescanningMediaArt(true);
+    setError(null);
+    try {
+      const res = await api.rescanMediaArt(targetReleaseId);
+      setDetail((cur) =>
+        cur && cur.release_id === targetReleaseId
+          ? {
+              ...cur,
+              media_art: res.media_art,
+              media_art_hidden: res.media_art_hidden,
+            }
+          : cur,
+      );
+      setSlotsRefreshSeq((n) => n + 1);
+      const count = res.slots.filter((s) => Boolean(s.url)).length;
+      showToast(`CV re-detect found ${count} ${count === 1 ? "side" : "sides"}`);
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "CV re-detect failed");
+    } finally {
+      setRescanningMediaArt(false);
+    }
+  };
+
   const handleSaveSeries = async (seriesName: string | null, mediaType: SeriesMediaType) => {
     if (!activeDetail) return;
     setSavingSeries(true);
@@ -2316,6 +2486,9 @@ export function ReleaseDetailPage({
   const handleDraftPressingChange = useCallback(
     (draft: PressingOverrideRecord | null) => {
       setDraftPressingOverride(draft);
+      if (!draft) {
+        onPressingDraftChange?.(false);
+      }
       if (draft) {
         setDiscSelection((cur) =>
           cur.releaseId === releaseId && cur.idx >= draft.discs.length
@@ -2324,8 +2497,34 @@ export function ReleaseDetailPage({
         );
       }
     },
-    [releaseId],
+    [releaseId, onPressingDraftChange],
   );
+
+  const handleSaveDraftPressing = useCallback(async (): Promise<boolean> => {
+    if (!activeDetail || !activeDraftPressing) return true;
+    setError(null);
+    try {
+      const cleanDiscs = sanitizePressingDiscsForSave(activeDraftPressing.discs);
+      const res = await api.upsertPressingOverride(activeDetail.release_id, {
+        packaging: activeDraftPressing.packaging,
+        discs: cleanDiscs,
+      });
+      if (res.override) {
+        setDetail((cur) =>
+          cur && cur.release_id === activeDetail.release_id
+            ? { ...cur, pressing_override: res.override }
+            : cur,
+        );
+      }
+      setDraftPressingOverride(null);
+      onChanged();
+      showToast("Pressing override saved");
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save pressing override");
+      return false;
+    }
+  }, [activeDetail, activeDraftPressing, onChanged, showToast]);
 
   const inputCls =
     "mt-1 w-full rounded-[2px] border border-[rgba(242,236,225,0.16)] bg-[#15120f]/90 px-2.5 py-2 text-xs text-[#f2ece1] placeholder:text-[#796d5e] focus:border-[#d6a054] focus:outline-none";
@@ -2418,16 +2617,30 @@ export function ReleaseDetailPage({
                 isSpinningPlaying ? "playing" : isLoadedPlaying ? "paused" : undefined
               }
               onClick={() => handleSelectDisc(idx)}
+              style={
+                selected
+                  ? {
+                      borderColor: "var(--detail-accent)",
+                      backgroundColor:
+                        "color-mix(in srgb, var(--detail-accent) 20%, transparent)",
+                    }
+                  : isLoadedPlaying
+                    ? {
+                        borderColor:
+                          "color-mix(in srgb, var(--detail-accent) 55%, transparent)",
+                        backgroundColor:
+                          "color-mix(in srgb, var(--detail-accent) 10%, transparent)",
+                      }
+                    : undefined
+              }
               className={`inline-flex shrink-0 items-center rounded-[2px] border font-mono uppercase tracking-[0.06em] transition ${
                 isFocusedSwitcher
                   ? "gap-1 px-1.5 py-1 text-[9.5px]"
                   : "gap-1.5 px-2 py-1 text-[9.8px]"
               } ${
-                selected
-                  ? "border-[var(--detail-accent)] bg-[var(--detail-accent)]/20 text-[#f6f1e8]"
-                  : isLoadedPlaying
-                    ? "border-[var(--detail-accent)]/55 bg-[var(--detail-accent)]/10 text-[#f6f1e8]"
-                    : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
+                selected || isLoadedPlaying
+                  ? "text-[#f6f1e8]"
+                  : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
               }`}
             >
               {!pressing.hasDisc ? null : isLoadedPlaying ? (
@@ -2462,11 +2675,20 @@ export function ReleaseDetailPage({
               }
               setShowAllTracks(true);
             }}
+            style={
+              showAllTracks
+                ? {
+                    borderColor: "var(--detail-accent)",
+                    backgroundColor:
+                      "color-mix(in srgb, var(--detail-accent) 20%, transparent)",
+                  }
+                : undefined
+            }
             className={`inline-flex shrink-0 items-center rounded-[2px] border font-mono uppercase tracking-[0.06em] transition ${
               isFocusedSwitcher ? "px-1.5 py-1 text-[9.5px]" : "px-2 py-1 text-[9.8px]"
             } ${
               showAllTracks
-                ? "border-[var(--detail-accent)] bg-[var(--detail-accent)]/20 text-[#f6f1e8]"
+                ? "text-[#f6f1e8]"
                 : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
             }`}
           >
@@ -2626,14 +2848,20 @@ export function ReleaseDetailPage({
       {backdropSlot ? createPortal(backdropNodes, backdropSlot) : backdropNodes}
 
       <div
-        className={`relative z-10 mx-auto flex min-h-full w-full max-w-[1260px] flex-col transition-[padding] duration-[260ms] [transition-timing-function:var(--ease-fluid)] ${
+        className={`relative z-10 mx-auto flex min-h-full w-full max-w-[1260px] flex-col ${
+          studioOpen && !isSandbox ? "lg:pr-[420px] xl:pr-[476px]" : ""
+        } ${
           sheetOpen ? "min-h-0 flex-1" : ""
         } ${
           chromeCollapsed
-            ? "px-3 pt-[calc(20px+env(safe-area-inset-top,0px))] pb-[calc(14px+env(safe-area-inset-bottom,0px))] sm:px-8 sm:pt-6 lg:pb-14"
-            : sheetOpen
-              ? "px-4 pb-5 pt-4 sm:px-8 sm:pt-6 lg:pb-14"
-              : "px-4 pb-14 pt-4 sm:px-8 sm:pt-6"
+            ? studioOpen && !isSandbox
+              ? "px-3 pt-[calc(20px+env(safe-area-inset-top,0px))] pb-[59dvh] sm:px-8 sm:pt-6 lg:pb-14"
+              : "px-3 pt-[calc(20px+env(safe-area-inset-top,0px))] pb-[calc(14px+env(safe-area-inset-bottom,0px))] sm:px-8 sm:pt-6 lg:pb-14"
+            : studioOpen && !isSandbox
+              ? "px-4 pb-[59dvh] pt-4 sm:px-8 sm:pt-6 lg:pb-14"
+              : sheetOpen
+                ? "px-4 pb-5 pt-4 sm:px-8 sm:pt-6 lg:pb-14"
+                : "px-4 pb-14 pt-4 sm:px-8 sm:pt-6"
         } ${pageExitClass}`}
       >
         {/* Editorial Top Action Bar (stays stationary across sibling switches, collapses in disc-focus mode) */}
@@ -2741,8 +2969,11 @@ export function ReleaseDetailPage({
           </div>
         </div>
 
-        {error && (
-          <div className="mb-4 rounded-[2px] border border-[#d98276]/45 bg-[#d98276]/15 px-4 py-3 text-xs text-[#f6f1e8]">
+        {error && !(studioOpen && !isSandbox) && (
+          <div
+            role="alert"
+            className="mb-4 rounded-[2px] border border-[#d98276]/45 bg-[#d98276]/15 px-4 py-3 text-xs text-[#f6f1e8]"
+          >
             {error}
           </div>
         )}
@@ -2757,15 +2988,25 @@ export function ReleaseDetailPage({
           <div
             className={
               sheetOpen
-                ? "flex min-h-0 w-full min-w-0 flex-1 flex-col items-center justify-center gap-5 lg:grid lg:grid-cols-[47%_53%] lg:items-stretch lg:justify-start lg:gap-0"
-                : "grid flex-1 grid-cols-1 gap-8 lg:grid-cols-[47%_53%] lg:gap-0"
+                ? studioOpen && !isSandbox
+                  ? "flex min-h-0 w-full min-w-0 flex-1 flex-col items-center justify-center gap-5 lg:justify-start"
+                  : "flex min-h-0 w-full min-w-0 flex-1 flex-col items-center justify-center gap-5 lg:grid lg:grid-cols-[47%_53%] lg:items-stretch lg:justify-start lg:gap-0"
+                : studioOpen && !isSandbox
+                  ? "grid flex-1 grid-cols-1 gap-6"
+                  : "grid flex-1 grid-cols-1 gap-8 lg:grid-cols-[47%_53%] lg:gap-0"
             }
           >
             {/* LEFT GATEFOLD: Multi-LP Spinning Disc Stage + Swatch Chips */}
             <div
               ref={stageColumnRef}
-              className={`flex flex-col items-center justify-start transition-[padding,gap] duration-[260ms] [transition-timing-function:var(--ease-fluid)] lg:sticky lg:top-8 lg:self-start lg:pr-8 lg:pt-12 ${
-                sheetOpen ? "shrink-0 gap-0 pt-0 lg:gap-5" : "gap-5 pt-4"
+              className={`flex flex-col items-center justify-start ${
+                studioOpen && !isSandbox
+                  ? sheetOpen
+                    ? "shrink-0 gap-0 pt-0 lg:gap-3"
+                    : "gap-4 pt-2"
+                  : sheetOpen
+                    ? "shrink-0 gap-0 pt-0 lg:sticky lg:top-8 lg:self-start lg:gap-5 lg:pr-8 lg:pt-12"
+                    : "gap-5 pt-4 lg:sticky lg:top-8 lg:self-start lg:pr-8 lg:pt-12"
               }`}
             >
               <VinylStage
@@ -2794,6 +3035,7 @@ export function ReleaseDetailPage({
                 animateMetaClass={metaAnimClass}
                 focusedMode={sheetOpen}
                 isPlayingPreview={previewAudio.isPlaying}
+                suppressHint={studioOpen && !isSandbox}
                 onPortalFlightChange={handlePortalFlightChange}
               />
 
@@ -2810,118 +3052,65 @@ export function ReleaseDetailPage({
                     >
                       <button
                         type="button"
+                        data-testid="open-pressing-studio-button"
                         disabled={!activeDetail}
-                        onClick={() => setCoverPickerOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.20)] bg-[rgba(15,12,10,0.35)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.84)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
+                        onClick={() => {
+                          const defaultTab: PressingStudioTab =
+                            !pressing.hasDisc &&
+                            pressing.unit !== "Cassette" &&
+                            !activeDetail?.pressing_override
+                              ? "sleeve"
+                              : "discs";
+                          setStudioTab(defaultTab);
+                          setStudioOpenWithFlip(true);
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                          studioOpen
+                            ? "border-[#d6a054] bg-[#d6a054] text-[#161310]"
+                            : "border-[#d6a054]/50 bg-[rgba(15,12,10,0.42)] text-[#e6c38d] hover:border-[#d6a054] hover:bg-[#d6a054]/15 hover:text-[#f6f1e8]"
+                        }`}
                       >
-                        <ImagePlus className="h-3 w-3" />
-                        Change Cover
+                        <Sparkles className="h-3 w-3" />
+                        Release Studio
                       </button>
-                      {activeDetail && (activeDetail.media_art || activeDetail.media_art_hidden) && (
-                        <button
-                          type="button"
-                          disabled={savingMediaArt}
-                          onClick={handleToggleMediaArt}
-                          title={
-                            activeDetail.media_art_hidden
-                              ? "Draw this release with the label, disc or shell photos found on Discogs"
-                              : "Ignore the Discogs photos and draw this release's labels, discs or shells"
-                          }
-                          className="inline-flex items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.20)] bg-[rgba(15,12,10,0.35)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.84)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
+                      {activeDraftPressing && !studioOpen && (
+                        <span
+                          data-testid="stage-draft-pill"
+                          className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
                         >
-                          <Images className="h-3 w-3" />
-                          {activeDetail.media_art_hidden ? "Use Discogs Photos" : "Use Drawn Art"}
-                        </button>
+                          Draft
+                        </span>
                       )}
-                      {activeDetail &&
-                        discogsConfigured &&
-                        mediaArtStatus?.llm_configured &&
-                        mediaArtStatus?.enabled &&
-                        (pressing.hasDisc || pressing.unit === "Cassette") && (
-                          <div
-                            data-testid="stage-ai-scan-control"
-                            className="inline-flex items-center rounded-[2px] border border-[rgba(246,241,232,0.20)] bg-[rgba(15,12,10,0.35)] transition hover:border-[var(--detail-accent)]"
-                          >
-                            <button
-                              type="button"
-                              disabled={scanningMediaArt || savingMediaArt}
-                              onClick={() => void handleAiScanMediaArt()}
-                              title="Scan this release's Discogs gallery with AI to match labels, disc faces, tape shells & back cover"
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[rgba(246,241,232,0.84)] transition hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
-                            >
-                              {scanningMediaArt ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <Sparkles className="h-3 w-3" />
-                              )}
-                              {scanningMediaArt ? "Scanning Photos…" : "AI Scan Photos"}
-                            </button>
-                            <select
-                              aria-label="AI scan model"
-                              disabled={scanningMediaArt || savingMediaArt}
-                              value={selectedAiModel || mediaArtStatus.ai_model}
-                              onChange={(e) => setSelectedAiModel(e.target.value)}
-                              className="border-l border-[rgba(246,241,232,0.16)] bg-transparent py-1.5 pl-2 pr-1.5 font-mono text-[10px] tracking-[0.03em] text-[rgba(246,241,232,0.84)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
-                            >
-                              {mediaArtStatus.available_models.map((opt) => (
-                                <option
-                                  key={opt.id}
-                                  value={opt.id}
-                                  className="bg-[#171310] text-[#f6f1e8]"
-                                >
-                                  {opt.short_label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        )}
-                      {activeDetail &&
-                        !isSandbox &&
-                        mediaArtStatus?.llm_configured &&
-                        Boolean(activeDetail.media_art) &&
-                        !activeDetail.media_art_hidden && (
-                          <button
-                            type="button"
-                            data-testid="stage-ai-autocrop-button"
-                            disabled={autoCroppingMediaArt || scanningMediaArt || savingMediaArt}
-                            onClick={() => void handleAiAutoCropMediaArt()}
-                            title="Recalibrate all circular label and disc crops for this release with AI Auto-Crop"
-                            className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#d6a054]/50 bg-[#1b150f]/80 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[#e6c38d] transition hover:border-[#d6a054] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-45"
-                          >
-                            {autoCroppingMediaArt ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <Sparkles className="h-3 w-3" />
-                            )}
-                            {autoCroppingMediaArt ? "Auto-Cropping…" : "AI Auto-Crop"}
-                          </button>
-                        )}
-                      {activeDetail?.media_art_ai_model &&
+                      {heroItem.cover_audit?.status === "flagged" ? (
+                        <span
+                          data-testid="stage-status-pill"
+                          className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]"
+                        >
+                          Flagged cover
+                        </span>
+                      ) : activeDetail?.media_art_ai_model &&
                         !activeDetail.media_art_hidden &&
-                        (activeDetail.media_art || activeDetail.back_cover_automatic) && (
-                          <span
-                            data-testid="stage-media-art-ai-badge"
-                            title={`Discogs photos matched by ${activeDetail.media_art_ai_model}`}
-                            className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/35 bg-[#d6a054]/12 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#e6c38d]"
-                          >
-                            <Sparkles className="h-2.5 w-2.5" />
-                            AI Photos ·{" "}
-                            {formatShortModelLabel(
-                              activeDetail.media_art_ai_model,
-                              mediaArtStatus?.available_models,
-                            )}
-                          </span>
-                        )}
-                      {heroItem.cover_audit?.status === "flagged" && (
-                        <span className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]">
-                          Flag
+                        (activeDetail.media_art || activeDetail.back_cover_automatic) ? (
+                        <span
+                          data-testid="stage-media-art-ai-badge"
+                          title={`Discogs photos matched by ${activeDetail.media_art_ai_model}`}
+                          className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/35 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#e6c38d]"
+                        >
+                          AI ·{" "}
+                          {formatShortModelLabel(
+                            activeDetail.media_art_ai_model,
+                            mediaArtStatus?.available_models,
+                          )}
                         </span>
-                      )}
-                      {heroItem.cover_source && heroItem.cover_source !== "discogs" && (
-                        <span className="rounded-[2px] border border-[#85c299]/40 bg-[#85c299]/12 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]">
-                          HD
+                      ) : (heroItem.pressing_override ||
+                          (heroItem.cover_source && heroItem.cover_source !== "discogs")) ? (
+                        <span
+                          data-testid="stage-status-pill"
+                          className="rounded-[2px] border border-[#85c299]/40 bg-[#85c299]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
+                        >
+                          Custom
                         </span>
-                      )}
+                      ) : null}
                     </div>
                   )}
                 </div>
@@ -2929,7 +3118,7 @@ export function ReleaseDetailPage({
             </div>
 
             {/* Mobile / portrait-tablet coupled tracklist card directly beneath the foreground vinyl */}
-            {sheetOpen && activeDetail && shownDisc && (
+            {sheetOpen && activeDetail && shownDisc && !(studioOpen && !isSandbox) && (
               <div
                 ref={mobileSheetRef}
                 role="region"
@@ -3046,19 +3235,62 @@ export function ReleaseDetailPage({
               </div>
             )}
 
+            {/* Compact inline Flip / Put Back pills below stage when Studio sheet is open on < lg */}
+            {sheetOpen && activeDetail && shownDisc && studioOpen && !isSandbox && isDiscFocused && (
+              <div
+                data-testid="studio-mobile-disc-actions"
+                className="flex flex-wrap items-center justify-center gap-2 lg:hidden"
+              >
+                <button
+                  type="button"
+                  aria-label={`Flip to ${otherSideLabel}`}
+                  disabled={isFocusedDiscPlaying}
+                  onClick={() => {
+                    if (isFocusedDiscPlaying) return;
+                    setDiscFace((cur) => (cur === "front" ? "back" : "front"));
+                  }}
+                  title={
+                    isFocusedDiscPlaying
+                      ? "Pause preview before flipping disc"
+                      : `Flip disc to ${otherSideLabel}`
+                  }
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.2)] bg-[rgba(15,12,10,0.42)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.88)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <RotateCw className="h-3 w-3" />
+                  <span>Flip to {otherSideLabel}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Put disc back"
+                  onClick={() => handleSelectDisc(-1)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.48)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#f6f1e8] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
+                >
+                  <X className="h-3 w-3" />
+                  <span>Put Back</span>
+                </button>
+              </div>
+            )}
+
             {/* RIGHT GATEFOLD: Editorial Metadata, Tracklist & Ledger */}
             <div
+              ref={rightGatefoldRef}
               className={
-                hideOverviewForFocus
-                  ? "hidden lg:relative lg:flex lg:flex-col lg:pl-12 lg:pt-6"
-                  : "relative flex flex-col lg:pl-12 lg:pt-6"
+                studioOpen && !isSandbox
+                  ? hideOverviewForFocus
+                    ? "hidden lg:relative lg:flex lg:w-full lg:flex-col lg:border-t lg:border-[rgba(246,241,232,0.12)] lg:pt-5"
+                    : "relative flex flex-col border-t border-[rgba(246,241,232,0.12)] pt-6"
+                  : hideOverviewForFocus
+                    ? "hidden lg:relative lg:flex lg:flex-col lg:pl-12 lg:pt-6"
+                    : "relative flex flex-col lg:pl-12 lg:pt-6"
               }
             >
               <span
                 key={`divider-${releaseId}`}
                 aria-hidden="true"
                 data-testid="gatefold-divider"
-                className={`gatefold-divider pointer-events-none absolute bottom-0 left-0 top-0 hidden w-px bg-[rgba(246,241,232,0.14)] lg:block ${dividerAnimClass}`}
+                className={`gatefold-divider pointer-events-none absolute bottom-0 left-0 top-0 hidden w-px bg-[rgba(246,241,232,0.14)] ${
+                  studioOpen && !isSandbox ? "" : "lg:block"
+                } ${dividerAnimClass}`}
               />
               {isDiscFocused && activeDetail && shownDisc && (
                 <div
@@ -3132,7 +3364,15 @@ export function ReleaseDetailPage({
                               {discOfTotal(pressing, shownDiscIdx)}
                             </span>
                             {shownSidesLabel && (
-                              <span className="rounded-[2px] border border-[var(--detail-accent)]/40 bg-[var(--detail-accent)]/12 px-1.5 py-px text-[9px]">
+                              <span
+                                className="rounded-[2px] border px-1.5 py-px text-[9px]"
+                                style={{
+                                  borderColor:
+                                    "color-mix(in srgb, var(--detail-accent) 40%, transparent)",
+                                  backgroundColor:
+                                    "color-mix(in srgb, var(--detail-accent) 15%, transparent)",
+                                }}
+                              >
                                 Side {shownSidesLabel}
                               </span>
                             )}
@@ -4513,60 +4753,39 @@ export function ReleaseDetailPage({
                       </form>
                     </section>
 
-                    {!isSandbox && (pressing.hasDisc || Boolean(activeDetail.pressing_override)) && (
-                      <MediaArtSlotsManager
-                        releaseId={activeDetail.release_id}
-                        refreshKey={`${JSON.stringify(activeDetail.media_art ?? null)}:${String(Boolean(activeDetail.media_art_hidden))}:${activeDetail.media_art_ai_model ?? ""}:${slotsRefreshSeq}`}
-                        llmConfigured={Boolean(mediaArtStatus?.llm_configured)}
-                        aiModel={selectedAiModel || mediaArtStatus?.ai_model || null}
-                        onUpdated={(res) => {
-                          setDetail((cur) =>
-                            cur && cur.release_id === activeDetail.release_id
-                              ? {
-                                  ...cur,
-                                  media_art: res.media_art,
-                                  media_art_hidden: res.media_art_hidden,
-                                }
-                              : cur,
-                          );
-                          onChanged();
-                        }}
-                        onToast={showToast}
-                        onError={(msg) => setError(msg)}
-                      />
-                    )}
-
-                    {(pressing.hasDisc || Boolean(activeDetail.pressing_override)) && (
-                      <PressingOverrideEditor
-                        key={`pressing-${activeDetail.release_id}-${activeDetail.pressing_override?.updated_at ?? "none"}`}
-                        releaseId={activeDetail.release_id}
-                        formats={activeDetail.formats}
-                        coverSrc={coverSrc}
-                        savedOverride={activeDetail.pressing_override ?? null}
-                        draftOverride={activeDraftPressing}
-                        onDraftChange={handleDraftPressingChange}
-                        onSaved={(record) => {
-                          setDetail((cur) =>
-                            cur && cur.release_id === activeDetail.release_id
-                              ? { ...cur, pressing_override: record }
-                              : cur,
-                          );
-                          setDraftPressingOverride(null);
-                          onChanged();
-                          showToast("Pressing override saved");
-                        }}
-                        onReset={() => {
-                          setDetail((cur) =>
-                            cur && cur.release_id === activeDetail.release_id
-                              ? { ...cur, pressing_override: null }
-                              : cur,
-                          );
-                          setDraftPressingOverride(null);
-                          onChanged();
-                          showToast("Reset to Discogs metadata");
-                        }}
-                        onError={(msg) => setError(msg)}
-                      />
+                    {!isSandbox && (
+                      <section
+                        data-testid="manage-studio-callout"
+                        className="flex flex-wrap items-center justify-between gap-3 border-t border-[rgba(246,241,232,0.12)] pt-5"
+                      >
+                        <p className="text-xs text-[rgba(246,241,232,0.72)]">
+                          {pressing.isVinyl
+                            ? "Manage cover & sleeve art, discs & labels, pressing finishes, and track previews in "
+                            : pressing.hasDisc
+                              ? "Manage cover art, disc artwork, and track previews in "
+                              : pressing.unit === "Cassette"
+                                ? "Manage cover art, cassette shell photos, and track previews in "
+                                : "Manage cover art and track previews in "}
+                          <strong className="font-medium text-[#f6f1e8]">Release Studio</strong>.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const defaultTab: PressingStudioTab =
+                              !pressing.hasDisc &&
+                              pressing.unit !== "Cassette" &&
+                              !activeDetail?.pressing_override
+                                ? "sleeve"
+                                : "discs";
+                            setStudioTab(defaultTab);
+                            setStudioOpenWithFlip(true);
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-[#e6c38d] transition hover:border-[#d6a054] hover:bg-[#d6a054]/20 hover:text-[#f6f1e8]"
+                        >
+                          Open Release Studio
+                          <ArrowRight className="h-3 w-3" />
+                        </button>
+                      </section>
                     )}
 
                     <section className="border-t border-[rgba(246,241,232,0.12)] pt-6">
@@ -4712,53 +4931,131 @@ export function ReleaseDetailPage({
         )}
       </div>
 
-      <CoverPickerModal
-        open={coverPickerOpen}
-        release={activeDetail}
-        onUpdated={() => {
-          if (activeDetail) {
+      {heroItem && !isSandbox && (
+        <PressingStudioDrawer
+          open={studioOpen}
+          initialTab={studioTab}
+          onClose={() => setStudioOpenWithFlip(false)}
+          release={heroItem}
+          detail={activeDetail}
+          coverSrc={coverSrc}
+          pressing={pressing}
+          mediaArtStatus={mediaArtStatus}
+          selectedAiModel={selectedAiModel}
+          onSelectAiModel={setSelectedAiModel}
+          discogsConfigured={discogsConfigured}
+          savingMediaArt={savingMediaArt}
+          scanningMediaArt={scanningMediaArt}
+          autoCroppingMediaArt={autoCroppingMediaArt}
+          rescanningMediaArt={rescanningMediaArt}
+          onToggleMediaArt={() => void handleToggleMediaArt()}
+          onAiScanMediaArt={() => void handleAiScanMediaArt()}
+          onAiAutoCropMediaArt={() => void handleAiAutoCropMediaArt()}
+          onRescanMediaArt={() => void handleRescanMediaArt()}
+          slotsRefreshKey={`${JSON.stringify(activeDetail?.media_art ?? null)}:${String(Boolean(activeDetail?.media_art_hidden))}:${activeDetail?.media_art_ai_model ?? ""}:${slotsRefreshSeq}`}
+          onMediaArtUpdated={(res) => {
+            if (!activeDetail) return;
+            setDetail((cur) =>
+              cur && cur.release_id === activeDetail.release_id
+                ? {
+                    ...cur,
+                    media_art: res.media_art,
+                    media_art_hidden: res.media_art_hidden,
+                  }
+                : cur,
+            );
+            onChanged();
+          }}
+          draftPressing={activeDraftPressing}
+          onDraftPressingChange={handleDraftPressingChange}
+          onSaveDraftPressing={handleSaveDraftPressing}
+          onPressingSaved={(record) => {
+            if (!activeDetail) return;
+            setDetail((cur) =>
+              cur && cur.release_id === activeDetail.release_id
+                ? { ...cur, pressing_override: record }
+                : cur,
+            );
+            setDraftPressingOverride(null);
+            onChanged();
+            showToast("Pressing override saved");
+          }}
+          onPressingReset={() => {
+            if (!activeDetail) return;
+            setDetail((cur) =>
+              cur && cur.release_id === activeDetail.release_id
+                ? { ...cur, pressing_override: null }
+                : cur,
+            );
+            setDraftPressingOverride(null);
+            onChanged();
+            showToast("Reset to Discogs metadata");
+          }}
+          onCoverUpdated={() => {
+            if (activeDetail) {
+              api
+                .getRelease(activeDetail.release_id)
+                .then((refreshed) => {
+                  setDetail(refreshed);
+                  if (refreshed.cover_palette) {
+                    setPalette(refreshed.cover_palette);
+                  } else {
+                    setPalette(null);
+                    api
+                      .getCoverPalette(activeDetail.release_id)
+                      .then((res) => {
+                        if (res.palette) setPalette(res.palette);
+                      })
+                      .catch(() => {});
+                  }
+                })
+                .catch(() => {});
+            }
+            onChanged();
+            showToast("Cover updated");
+          }}
+          onGatefoldChange={(url) => {
+            const changedId = activeDetail?.release_id;
+            setDetail((cur) =>
+              cur && cur.release_id === changedId ? { ...cur, gatefold_image: url } : cur,
+            );
+            showToast(url ? "Gatefold interior saved" : "Gatefold interior removed");
+          }}
+          onBackCoverChange={(url) => {
+            const changedId = activeDetail?.release_id;
+            setDetail((cur) =>
+              cur && cur.release_id === changedId
+                ? { ...cur, back_cover_image: url, back_cover_automatic: false }
+                : cur,
+            );
+            showToast(url ? "Back cover saved" : "Back cover removed");
+          }}
+          onPreviewsChanged={() => {
+            if (!activeDetail) return;
+            const changedId = activeDetail.release_id;
             api
-              .getRelease(activeDetail.release_id)
+              .getRelease(changedId)
               .then((refreshed) => {
-                setDetail(refreshed);
-                if (refreshed.cover_palette) {
-                  setPalette(refreshed.cover_palette);
-                } else {
-                  setPalette(null);
-                  api
-                    .getCoverPalette(activeDetail.release_id)
-                    .then((res) => {
-                      if (res.palette) setPalette(res.palette);
-                    })
-                    .catch(() => {});
-                }
+                setDetail((cur) => (cur && cur.release_id === changedId ? refreshed : cur));
               })
               .catch(() => {});
+            onChanged();
+          }}
+          queueReleaseIds={queueReleaseIds}
+          onSelectQueueRelease={onSelectQueueRelease}
+          onOpenMediaAiQueue={
+            onOpenMediaAiQueue
+              ? (section) => {
+                  setStudioOpenWithFlip(false);
+                  onOpenMediaAiQueue(section);
+                }
+              : undefined
           }
-          onChanged();
-          showToast("Cover updated");
-        }}
-        onClose={() => setCoverPickerOpen(false)}
-        gatefoldImage={activeDetail?.gatefold_image}
-        onGatefoldChange={(url) => {
-          const changedId = activeDetail?.release_id;
-          setDetail((cur) =>
-            cur && cur.release_id === changedId ? { ...cur, gatefold_image: url } : cur,
-          );
-          showToast(url ? "Gatefold interior saved" : "Gatefold interior removed");
-        }}
-        backCoverImage={activeDetail?.back_cover_image ?? null}
-        backCoverAutomatic={activeDetail?.back_cover_automatic ?? false}
-        onBackCoverChange={(url) => {
-          const changedId = activeDetail?.release_id;
-          setDetail((cur) =>
-            cur && cur.release_id === changedId
-              ? { ...cur, back_cover_image: url, back_cover_automatic: false }
-              : cur,
-          );
-          showToast(url ? "Back cover saved" : "Back cover removed");
-        }}
-      />
+          error={error}
+          onToast={showToast}
+          onError={(msg) => setError(msg)}
+        />
+      )}
 
       <ConfirmDialog
         open={confirmDelete}

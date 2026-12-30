@@ -1,0 +1,1879 @@
+// @ts-expect-error Vitest runs in Node without @types/node in frontend tsconfig
+import { readFileSync } from "node:fs";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import mediaAiQueuePanelSource from "../components/MediaAiQueuePanel.tsx?raw";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import mediaArtCircleCropModalSource from "../components/MediaArtCircleCropModal.tsx?raw";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import pressingOverrideEditorSource from "../components/PressingOverrideEditor.tsx?raw";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import pressingStudioDrawerSource from "../components/PressingStudioDrawer.tsx?raw";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import releasePreviewEditorSource from "../components/ReleasePreviewEditor.tsx?raw";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useRef } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "../App";
+import { api } from "../lib/api";
+import { useDialogFocus } from "../lib/useDialogFocus";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import releaseDetailPageSource from "../pages/ReleaseDetailPage.tsx?raw";
+// @ts-expect-error Vite raw import provides source text in Vitest without @types/node
+import settingsPageSource from "../pages/SettingsPage.tsx?raw";
+import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
+import { SettingsPage } from "../pages/SettingsPage";
+import type {
+  AppSettings,
+  MediaArtSlotsResponse,
+  MediaArtStatusResponse,
+  ReleaseDetail,
+  ResolvePreviewResponse,
+  SyncStatus,
+} from "../types";
+
+const BASE_DETAIL: ReleaseDetail = {
+  instance_id: 1,
+  release_id: 901,
+  folder_id: 1,
+  date_added: "2026-10-01T00:00:00Z",
+  rating: 5,
+  title: "Velvet Meridian",
+  artists: ["Studio Quartet"],
+  year: 2026,
+  genres: ["Jazz"],
+  styles: ["Ambient"],
+  labels: [{ name: "Demo Pressing", catno: "DP-9" }],
+  formats: [{ name: "Vinyl", qty: "1", text: "Amber", descriptions: ["LP"] }],
+  cover_image: "https://example.invalid/cover.jpg",
+  thumb: "https://example.invalid/cover.jpg",
+  cover_source: "discogs",
+  cover_audit: {
+    status: "flagged",
+    issues: ["low_res"],
+    discogs_width: 400,
+    discogs_height: 400,
+    aspect_ratio: 1,
+    likely_vinyl_exclusive: false,
+    vinyl_exclusive_reasons: [],
+  },
+  master_id: null,
+  media_condition: null,
+  sleeve_condition: null,
+  notes_text: null,
+  lowest_price: 38,
+  num_for_sale: 2,
+  price_updated_at: null,
+  track_titles: ["Dawn", "Dusk"],
+  purchase: null,
+  valuation: {
+    fallback_value: 38,
+    value_source: "marketplace",
+    traded_market_value: 38,
+    last_known_price: 38,
+    gain_usd: null,
+    gain_pct: null,
+  },
+  tracklist: [
+    {
+      position: "A1",
+      title: "Dawn",
+      duration: "3:15",
+      type: "track",
+      preview_url: "https://example.invalid/dawn.m4a",
+    },
+    {
+      position: "B1",
+      title: "Dusk",
+      duration: "4:02",
+      type: "track",
+    },
+  ],
+  identifiers: [],
+  community: { have: 20, want: 10, rating: 4.7 },
+  videos: [],
+  details_fetched_at: "2026-10-01T00:00:00Z",
+  synced_at: "2026-10-01T00:00:00Z",
+  price_history: [],
+  cover_palette: null,
+  media_art: {
+    labels: [
+      "/api/covers/901/media-art/side_a.jpg?v=1",
+      "/api/covers/901/media-art/side_b.jpg?v=1",
+    ],
+    discs: [],
+    shells: [],
+  },
+  media_art_hidden: false,
+  media_art_ai_model: "google/gemini-3.5-flash-lite",
+};
+
+const READY_STATUS: MediaArtStatusResponse = {
+  enabled: true,
+  llm_configured: true,
+  ai_fallback_enabled: false,
+  ai_model: "google/gemini-3.5-flash-lite",
+  available_models: [
+    {
+      id: "google/gemini-3.5-flash-lite",
+      label: "Gemini 3.5 Flash-Lite",
+      short_label: "3.5 Flash-Lite",
+      tier: "recommended",
+      hint: "Best accuracy",
+    },
+  ],
+  total_releases: 4,
+  with_art: 3,
+  ai_scanned: 2,
+  missing_or_incomplete: 1,
+  ai_running: false,
+  ai_current: 0,
+  ai_total: 0,
+  ai_updated: 0,
+  ai_skipped: 0,
+  ai_current_title: null,
+  ai_model_used: null,
+  ai_last_error: null,
+  ai_message: "",
+};
+
+const SLOTS_RESPONSE: MediaArtSlotsResponse = {
+  release_id: 901,
+  media_art: BASE_DETAIL.media_art!,
+  media_art_hidden: false,
+  manual: false,
+  slots: [
+    {
+      slot: 0,
+      label: "LP 1 · Side A",
+      category: "labels",
+      filename: "side_a.jpg",
+      url: "/api/covers/901/media-art/side_a.jpg?v=1",
+      source_url: "https://i.discogs.com/side_a.jpg",
+      cx: 0.5,
+      cy: 0.5,
+      r: 0.4,
+      kind: "round_label_closeup",
+    },
+    {
+      slot: 1,
+      label: "LP 1 · Side B",
+      category: "labels",
+      filename: "side_b.jpg",
+      url: "/api/covers/901/media-art/side_b.jpg?v=1",
+      source_url: "https://i.discogs.com/side_b.jpg",
+      cx: 0.5,
+      cy: 0.5,
+      r: 0.4,
+      kind: "round_label_closeup",
+    },
+  ],
+};
+
+const PREVIEW_TRACKS_RESPONSE: ResolvePreviewResponse = {
+  release_id: 901,
+  meta: {
+    release_id: 901,
+    status: "partial",
+    provider: "itunes",
+    itunes_collection_id: 555,
+    itunes_collection_name: "Velvet Meridian LP",
+    storefront: "us",
+    matched_tracks: 1,
+    total_tracks: 2,
+    manual: false,
+    external_listen_url: null,
+    external_listen_label: null,
+    checked_at: "2026-10-01T00:00:00Z",
+  },
+  tracklist: BASE_DETAIL.tracklist,
+};
+
+const BASE_SETTINGS: AppSettings = {
+  archive_title: "Synthetic Archive",
+  price_floor_usd: 2,
+  fx_rates: { USD: 1 },
+  daily_sync_hour: 3,
+  daily_sync_minute: 0,
+  price_refresh_mode: "daily",
+  price_refresh_weekday: 6,
+  rolling_batch_size: 20,
+  scheduler_enabled: true,
+  wantlist_monitor_enabled: true,
+  wantlist_restock_only_alerts: true,
+  wantlist_grail_tracked_low_alerts: true,
+  wantlist_high_interval_minutes: 5,
+  wantlist_normal_interval_minutes: 30,
+  wantlist_drop_pct_threshold: 15,
+  wantlist_alert_cooldown_hours: 24,
+  show_non_vinyl: false,
+};
+
+const BASE_SYNC_STATUS: SyncStatus = {
+  progress: {
+    running: false,
+    job_type: null,
+    phase: null,
+    current: 0,
+    total: 0,
+    started_at: null,
+    message: "",
+  },
+  last_run: null,
+  discogs_configured: true,
+  discogs_username: "demo",
+  scheduler_active: true,
+  timezone: "UTC",
+  settings: BASE_SETTINGS,
+};
+
+function stubDetailApis() {
+  vi.spyOn(api, "getRelease").mockResolvedValue(BASE_DETAIL);
+  vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 901, palette: null });
+  vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
+  vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(SLOTS_RESPONSE);
+  vi.spyOn(api, "getReleasePreviewTracks").mockResolvedValue(PREVIEW_TRACKS_RESPONSE);
+  vi.spyOn(api, "getPreviewAIAssistStatus").mockResolvedValue({
+    running: false,
+    release_id: null,
+    release_title: null,
+    phase: "idle",
+    step_message: "",
+    matched_before: 0,
+    matched_now: 0,
+    total_tracks: 0,
+    itunes_calls: 0,
+    max_itunes_calls: 28,
+    llm_calls: 0,
+    cost_usd: 0,
+    discovered_albums: [],
+    proposed_matches: [],
+    logs: [],
+    last_error: null,
+    started_at: null,
+    finished_at: null,
+  });
+  vi.spyOn(api, "getCoverCandidates").mockResolvedValue({
+    release_id: 901,
+    query_used: "Velvet Meridian",
+    audit: BASE_DETAIL.cover_audit!,
+    current_source: "discogs",
+    current_cover_url: BASE_DETAIL.cover_image,
+    discogs_cover_url: BASE_DETAIL.cover_image,
+    candidates: [],
+  });
+}
+
+describe("PressingStudioDrawer (Option B hybrid)", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.history.replaceState({}, "", "/#/");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    window.history.replaceState({}, "", "/#/");
+  });
+
+  it("opens Sleeve | Discs & Labels | Previews with a real inline preview editor and live refresh", async () => {
+    stubDetailApis();
+    const rescanSpy = vi.spyOn(api, "rescanMediaArt").mockResolvedValue({
+      ...SLOTS_RESPONSE,
+      manual: false,
+    });
+    const searchSpy = vi.spyOn(api, "searchPreviewAlbums").mockResolvedValue({
+      query: "Velvet Meridian Studio Quartet",
+      storefront: "us",
+      candidates: [
+        {
+          collection_id: 777,
+          collection_name: "Velvet Meridian (Deluxe)",
+          artist_name: "Studio Quartet",
+          track_count: 2,
+          release_date: "2026-01-01",
+          artwork_url: "https://example.invalid/art.jpg",
+          collection_view_url: "https://music.apple.com/album/777",
+          storefront: "us",
+        },
+      ],
+    });
+    const applySpy = vi.spyOn(api, "applyPreviewAlbum").mockResolvedValue({
+      ...PREVIEW_TRACKS_RESPONSE,
+      meta: { ...PREVIEW_TRACKS_RESPONSE.meta, matched_tracks: 2, status: "matched" },
+      tracklist: [
+        BASE_DETAIL.tracklist[0],
+        {
+          ...BASE_DETAIL.tracklist[1],
+          preview_url: "https://example.invalid/dusk.m4a",
+        },
+      ],
+    });
+    const extSpy = vi.spyOn(api, "setReleaseExternalListenLink").mockResolvedValue({
+      ...PREVIEW_TRACKS_RESPONSE,
+      meta: {
+        ...PREVIEW_TRACKS_RESPONSE.meta,
+        external_listen_url: "https://bandcamp.example/album",
+        external_listen_label: "Bandcamp",
+      },
+    });
+    const onChanged = vi.fn();
+    const onSelectQueueRelease = vi.fn();
+    const onOpenMediaAiQueue = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={onChanged}
+        queueReleaseIds={[900, 901, 902]}
+        onSelectQueueRelease={onSelectQueueRelease}
+        onOpenMediaAiQueue={onOpenMediaAiQueue}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+
+    // Manage & Ledger no longer embeds MediaArtSlotsManager or PressingOverrideEditor
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+    expect(screen.queryByTestId("media-art-slots-manager")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
+    const callout = await screen.findByTestId("manage-studio-callout");
+    await user.click(within(callout).getByRole("button", { name: /Open Release Studio/i }));
+
+    // Drawer opens on Discs & Labels with queue stepper + Media & AI Queue button
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    const stepper = within(drawer).getByTestId("studio-queue-stepper");
+    expect(stepper).toHaveTextContent("2 / 3");
+    await user.click(within(stepper).getByRole("button", { name: "Next queued record" }));
+    expect(onSelectQueueRelease).toHaveBeenCalledWith(902, "discs");
+
+    await user.click(within(drawer).getByTestId("studio-open-queue-btn"));
+    expect(onOpenMediaAiQueue).toHaveBeenCalledWith("photos");
+
+    // Reopen drawer after navigating away closed it
+    await user.click(studioBtn);
+    const reopened = await screen.findByTestId("pressing-studio-drawer");
+
+    // Unified CV re-detect action works
+    expect(await within(reopened).findByTestId("media-art-slots-manager")).toBeInTheDocument();
+    await user.click(within(reopened).getByTestId("studio-rescan-cv-button"));
+    await waitFor(() => expect(rescanSpy).toHaveBeenCalledWith(901));
+
+    // Switch to Sleeve tab
+    await user.click(within(reopened).getByRole("tab", { name: "Sleeve" }));
+    expect(await within(reopened).findByLabelText("Upload cover image")).toBeInTheDocument();
+
+    // Switch to Track Previews tab and verify REAL inline ReleasePreviewEditor (zero Settings redirect!)
+    await user.click(within(reopened).getByRole("tab", { name: "Track Previews" }));
+    expect(await within(reopened).findByTestId("release-preview-editor")).toBeInTheDocument();
+    expect(
+      within(reopened).queryByRole("button", { name: /Open Track Previews in Media & AI/i }),
+    ).not.toBeInTheDocument();
+    expect(within(reopened).getByRole("button", { name: /AI Find Missing/i })).toBeInTheDocument();
+
+    // Save external link inline
+    const extInput = within(reopened).getByLabelText("External listen link");
+    await user.type(extInput, "https://bandcamp.example/album");
+    await user.click(within(reopened).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(extSpy).toHaveBeenCalledWith(901, { url: "https://bandcamp.example/album" }),
+    );
+
+    // Search and apply Apple Music album inline
+    await user.click(within(reopened).getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(searchSpy).toHaveBeenCalled());
+    await user.click(await within(reopened).findByRole("button", { name: "Fill Smart" }));
+    await waitFor(() =>
+      expect(applySpy).toHaveBeenCalledWith(901, {
+        itunes_collection_id: 777,
+        storefront: "us",
+        match_mode: "smart",
+        merge: true,
+      }),
+    );
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  });
+
+  it("handles layered Escape: closes crop modal first, then drawer, without closing release page", async () => {
+    stubDetailApis();
+    const onBack = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={onBack}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+    await screen.findByTestId("pressing-studio-drawer");
+
+    // Open Circle Crop modal inside drawer
+    await user.click(await screen.findByLabelText("Adjust circle for LP 1 · Side A"));
+    expect(screen.getByTestId("media-art-crop-modal")).toBeInTheDocument();
+
+    // First Escape closes crop modal only
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("media-art-crop-modal")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("pressing-studio-drawer")).toBeInTheDocument();
+    expect(onBack).not.toHaveBeenCalled();
+
+    // Second Escape closes drawer only
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("pressing-studio-drawer")).not.toBeInTheDocument(),
+    );
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it("supports ?studio=sleeve|discs|previews|audio deep-linking via App hash routing", async () => {
+    stubDetailApis();
+    vi.spyOn(api, "getAuthStatus").mockResolvedValue({
+      auth_enabled: false,
+      authenticated: true,
+      username: null,
+      auth_method: null,
+      password_login_enabled: false,
+      read_only: false,
+      csrf_token: null,
+      archive_title: "Synthetic Archive",
+    });
+    vi.spyOn(api, "getCollection").mockResolvedValue({
+      items: [BASE_DETAIL],
+      facets: {
+        genres: [],
+        styles: [],
+        retailers: [],
+        formats: [],
+        artists: [],
+        series: [],
+        folders: [{ folder_id: 1, name: "All", count: 1 }],
+        fields: [],
+      },
+      total: 1,
+      price_floor_usd: 2,
+    });
+    vi.spyOn(api, "getStats").mockResolvedValue({
+      total_records: 1,
+      records_with_purchase: 0,
+      records_missing_purchase: 1,
+      records_missing_purchase_date: 0,
+      total_cost_usd: 0,
+      fallback_value_usd: 38,
+      realtime_listings_usd: 38,
+      traded_cost_usd: 0,
+      traded_market_usd: 0,
+      traded_gain_usd: 0,
+      traded_gain_pct: 0,
+      discogs_min_usd: null,
+      discogs_median_usd: null,
+      discogs_max_usd: null,
+      discogs_value_date: null,
+      avg_cost_usd: 0,
+      avg_value_usd: 38,
+      preorders_count: 0,
+      preorders_spend_usd: 0,
+      unassigned_count: 0,
+      unassigned_spend_usd: 0,
+      price_floor_usd: 2,
+      winners: [],
+      losers: [],
+      series: [],
+      by_style: [],
+      by_genre: [],
+      by_year: [],
+      by_decade: [],
+      by_retailer: [],
+      by_format: [],
+      acquisitions_by_month: [],
+      acquisitions_confirmed_by_month: [],
+      flatline_start: null,
+      flatline_end: null,
+    });
+    vi.spyOn(api, "getInbox").mockResolvedValue([]);
+    vi.spyOn(api, "getPreorders").mockResolvedValue([]);
+    vi.spyOn(api, "getUnassigned").mockResolvedValue([]);
+    vi.spyOn(api, "getRetailers").mockResolvedValue([]);
+    vi.spyOn(api, "getWantlist").mockResolvedValue([]);
+    vi.spyOn(api, "getWantlistAlerts").mockResolvedValue([]);
+    vi.spyOn(api, "getWantlistStatus").mockResolvedValue({
+      progress: {
+        running: false,
+        current: 0,
+        total: 0,
+        silent: false,
+        started_at: null,
+        message: "",
+      },
+      monitor_active: false,
+      discogs_configured: true,
+      unacknowledged_alerts: 0,
+      high_priority_count: 0,
+      normal_priority_count: 0,
+      paused_priority_count: 0,
+      priced_count: 0,
+      total_count: 0,
+      last_checked_at: null,
+    });
+    vi.spyOn(api, "getSyncStatus").mockResolvedValue(BASE_SYNC_STATUS);
+    vi.spyOn(api, "getSyncRuns").mockResolvedValue([]);
+
+    window.history.replaceState({}, "", "/#/release/901?studio=audio");
+    render(<App />);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    expect(within(drawer).getByRole("tab", { name: "Track Previews" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(await within(drawer).findByTestId("release-preview-editor")).toBeInTheDocument();
+  });
+
+  it("renders compact Defaults and inline MediaAiQueuePanel in Settings -> Media & AI", async () => {
+    vi.spyOn(api, "getShowcaseStatus").mockResolvedValue({
+      enabled: false,
+      bundle_synced: false,
+      record_count: 0,
+      cover_count: 0,
+      last_exported_at: null,
+      last_error: null,
+    });
+    vi.spyOn(api, "getTriageStatus").mockResolvedValue({ llm_configured: true, llm_model: "gemini" });
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(READY_STATUS);
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
+      total_ai_scanned: 0,
+      found_art_count: 0,
+      back_cover_only_count: 0,
+      empty_count: 0,
+      hidden_count: 0,
+      items: [],
+    });
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue({
+      total_releases: 1,
+      matched_releases: 0,
+      partial_releases: 1,
+      unmatched_releases: 0,
+      unchecked_releases: 0,
+      total_tracks: 2,
+      matched_tracks: 1,
+      progress: {
+        running: false,
+        processed: 0,
+        total: 0,
+        matched_releases: 0,
+        partial_releases: 0,
+        unmatched_releases: 0,
+        current_title: null,
+        last_error: null,
+        started_at: null,
+        finished_at: null,
+      },
+      unmatched: [],
+      releases: [],
+    });
+    vi.spyOn(api, "getWantlistNotificationStatus").mockResolvedValue({
+      bot_configured: false,
+      chat_configured: false,
+      ready: false,
+      enabled: false,
+      chat_id_source: "none",
+      chat_id_masked: null,
+      thread_id_source: "none",
+      effective_thread_id: null,
+      last_sent_at: null,
+      last_status: null,
+      last_error: null,
+    });
+
+    render(
+      <SettingsPage
+        syncStatus={BASE_SYNC_STATUS}
+        runs={[]}
+        items={[BASE_DETAIL]}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={vi.fn()}
+        onOpenRecordStudio={vi.fn()}
+        activeSubTab="media"
+      />,
+    );
+
+    const defaults = await screen.findByTestId("settings-media-defaults-section");
+    expect(within(defaults).getByText("Defaults")).toBeInTheDocument();
+    expect(await within(defaults).findByLabelText("Default Vision AI model")).toBeInTheDocument();
+    const panel = await screen.findByTestId("media-ai-queue-panel");
+    expect(
+      await within(panel).findByRole("button", { name: /AI Scan Missing Photos \(1\)/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("release-preview-editor")).not.toBeInTheDocument();
+  });
+
+  it("deduplicates AI model label, toggles sheet expand, and guards unsaved DRAFT changes on queue stepping", async () => {
+    stubDetailApis();
+    const saveSpy = vi.spyOn(api, "upsertPressingOverride").mockResolvedValue({
+      release_id: 901,
+      override: {
+        release_id: 901,
+        packaging: "2lp",
+        discs: [
+          {
+            label: "Amber",
+            finish: "solid",
+            base: "#151619",
+            secondary: "#2a2d33",
+            tertiary: null,
+            label_color: null,
+            front_image: null,
+            back_image: null,
+            single_sided: false,
+            front_art_mode: null,
+            back_art_mode: null,
+          },
+        ],
+        updated_at: "2026-12-30T10:00:00Z",
+      },
+    });
+    const onSelectQueueRelease = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+        queueReleaseIds={[900, 901, 902]}
+        onSelectQueueRelease={onSelectQueueRelease}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    // Model option deduplicated: no "(3.5 Flash-Lite)" duplicate suffix
+    const modelSelect = await within(drawer).findByLabelText("AI scan model");
+    expect(modelSelect.querySelector("option")?.textContent).toBe("Gemini 3.5 Flash-Lite");
+
+    // Sheet expand / compact toggle
+    const expandBtn = within(drawer).getByTestId("studio-sheet-expand-btn");
+    expect(drawer).toHaveAttribute("data-sheet-expanded", "false");
+    await user.click(expandBtn);
+    expect(drawer).toHaveAttribute("data-sheet-expanded", "true");
+    expect(expandBtn).toHaveAttribute("aria-expanded", "true");
+
+    // Dirty the pressing override draft
+    await user.click(within(drawer).getByRole("button", { name: "2LP" }));
+    expect(within(drawer).getByTestId("studio-draft-pill")).toBeInTheDocument();
+
+    // Stepping Next triggers unsaved confirmation banner instead of silently discarding
+    const stepper = within(drawer).getByTestId("studio-queue-stepper");
+    await user.click(within(stepper).getByRole("button", { name: "Next queued record" }));
+    const banner = await within(drawer).findByTestId("studio-unsaved-banner");
+    expect(onSelectQueueRelease).not.toHaveBeenCalled();
+
+    // Cancel keeps draft and stays put
+    await user.click(within(banner).getByRole("button", { name: "Cancel" }));
+    expect(within(drawer).queryByTestId("studio-unsaved-banner")).not.toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-draft-pill")).toBeInTheDocument();
+
+    // Save & Continue persists draft (even while switched to Sleeve tab!) and advances
+    await user.click(within(drawer).getByRole("tab", { name: "Sleeve" }));
+    await user.click(within(stepper).getByRole("button", { name: "Next queued record" }));
+    const bannerAgain = await within(drawer).findByTestId("studio-unsaved-banner");
+    await user.click(within(bannerAgain).getByRole("button", { name: "Save & Continue" }));
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onSelectQueueRelease).toHaveBeenCalledWith(902, "sleeve"));
+
+    // Discard & Continue clears draft and advances without saving
+    await user.click(within(drawer).getByRole("tab", { name: "Discs & Labels" }));
+    await user.click(within(drawer).getByRole("button", { name: "3LP" }));
+    await user.click(within(stepper).getByRole("button", { name: "Previous queued record" }));
+    const discardBanner = await within(drawer).findByTestId("studio-unsaved-banner");
+    await user.click(within(discardBanner).getByRole("button", { name: "Discard & Continue" }));
+    expect(onSelectQueueRelease).toHaveBeenLastCalledWith(900, "discs");
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+    expect(within(drawer).queryByTestId("studio-draft-pill")).not.toBeInTheDocument();
+  });
+
+  it("hides AI Find Missing in Previews tab when llm_configured is false", async () => {
+    stubDetailApis();
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
+      ...READY_STATUS,
+      llm_configured: false,
+    });
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    await user.click(within(drawer).getByRole("tab", { name: "Track Previews" }));
+    expect(await within(drawer).findByTestId("release-preview-editor")).toBeInTheDocument();
+    expect(
+      within(drawer).queryByRole("button", { name: /AI Find Missing|AI Find All/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("closes PressingStudioDrawer when ?studio= is stripped from the hash on the same releaseId", async () => {
+    stubDetailApis();
+    vi.spyOn(api, "getAuthStatus").mockResolvedValue({
+      auth_enabled: false,
+      authenticated: true,
+      username: null,
+      auth_method: null,
+      password_login_enabled: false,
+      read_only: false,
+      csrf_token: null,
+      archive_title: "Synthetic Archive",
+    });
+    vi.spyOn(api, "getCollection").mockResolvedValue({
+      items: [BASE_DETAIL],
+      facets: {
+        genres: [],
+        styles: [],
+        retailers: [],
+        formats: [],
+        artists: [],
+        series: [],
+        folders: [{ folder_id: 1, name: "All", count: 1 }],
+        fields: [],
+      },
+      total: 1,
+      price_floor_usd: 2,
+    });
+    vi.spyOn(api, "getStats").mockResolvedValue({
+      total_records: 1,
+      records_with_purchase: 0,
+      records_missing_purchase: 1,
+      records_missing_purchase_date: 0,
+      total_cost_usd: 0,
+      fallback_value_usd: 38,
+      realtime_listings_usd: 38,
+      traded_cost_usd: 0,
+      traded_market_usd: 0,
+      traded_gain_usd: 0,
+      traded_gain_pct: 0,
+      discogs_min_usd: null,
+      discogs_median_usd: null,
+      discogs_max_usd: null,
+      discogs_value_date: null,
+      avg_cost_usd: 0,
+      avg_value_usd: 38,
+      preorders_count: 0,
+      preorders_spend_usd: 0,
+      unassigned_count: 0,
+      unassigned_spend_usd: 0,
+      price_floor_usd: 2,
+      winners: [],
+      losers: [],
+      series: [],
+      by_style: [],
+      by_genre: [],
+      by_year: [],
+      by_decade: [],
+      by_retailer: [],
+      by_format: [],
+      acquisitions_by_month: [],
+      acquisitions_confirmed_by_month: [],
+      flatline_start: null,
+      flatline_end: null,
+    });
+    vi.spyOn(api, "getInbox").mockResolvedValue([]);
+    vi.spyOn(api, "getPreorders").mockResolvedValue([]);
+    vi.spyOn(api, "getUnassigned").mockResolvedValue([]);
+    vi.spyOn(api, "getRetailers").mockResolvedValue([]);
+    vi.spyOn(api, "getWantlist").mockResolvedValue([]);
+    vi.spyOn(api, "getWantlistAlerts").mockResolvedValue([]);
+    vi.spyOn(api, "getWantlistStatus").mockResolvedValue({
+      progress: {
+        running: false,
+        current: 0,
+        total: 0,
+        silent: false,
+        started_at: null,
+        message: "",
+      },
+      monitor_active: false,
+      discogs_configured: true,
+      unacknowledged_alerts: 0,
+      high_priority_count: 0,
+      normal_priority_count: 0,
+      paused_priority_count: 0,
+      priced_count: 0,
+      total_count: 0,
+      last_checked_at: null,
+    });
+    vi.spyOn(api, "getSyncStatus").mockResolvedValue(BASE_SYNC_STATUS);
+    vi.spyOn(api, "getSyncRuns").mockResolvedValue([]);
+
+    window.history.replaceState({}, "", "/#/release/901?studio=discs");
+    render(<App />);
+
+    expect(await screen.findByTestId("pressing-studio-drawer")).toBeInTheDocument();
+
+    // Simulate Browser Back stripping ?studio= on the same releaseId
+    window.history.replaceState({}, "", "/#/release/901");
+    fireEvent(window, new HashChangeEvent("hashchange"));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("pressing-studio-drawer")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("keeps live model pill bound to saved settings until Save Settings and deduplicates keyless copy", async () => {
+    vi.spyOn(api, "getShowcaseStatus").mockResolvedValue({
+      enabled: false,
+      bundle_synced: false,
+      record_count: 0,
+      cover_count: 0,
+      last_exported_at: null,
+      last_error: null,
+    });
+    vi.spyOn(api, "getTriageStatus").mockResolvedValue({ llm_configured: true, llm_model: "gemini" });
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
+      ...READY_STATUS,
+      available_models: [
+        ...READY_STATUS.available_models,
+        {
+          id: "openai/gpt-5-mini",
+          label: "GPT-5 Mini",
+          short_label: "GPT-5 Mini",
+          tier: "alt",
+          hint: "Alternative",
+        },
+      ],
+    });
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
+      total_ai_scanned: 0,
+      found_art_count: 0,
+      back_cover_only_count: 0,
+      empty_count: 0,
+      hidden_count: 0,
+      items: [],
+    });
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue({
+      total_releases: 1,
+      matched_releases: 1,
+      partial_releases: 0,
+      unmatched_releases: 0,
+      unchecked_releases: 0,
+      total_tracks: 2,
+      matched_tracks: 2,
+      progress: {
+        running: false,
+        processed: 0,
+        total: 0,
+        matched_releases: 0,
+        partial_releases: 0,
+        unmatched_releases: 0,
+        current_title: null,
+        last_error: null,
+        started_at: null,
+        finished_at: null,
+      },
+      unmatched: [],
+      releases: [],
+    });
+    vi.spyOn(api, "getWantlistNotificationStatus").mockResolvedValue({
+      bot_configured: false,
+      chat_configured: false,
+      ready: false,
+      enabled: false,
+      chat_id_source: "none",
+      chat_id_masked: null,
+      thread_id_source: "none",
+      effective_thread_id: null,
+      last_sent_at: null,
+      last_status: null,
+      last_error: null,
+    });
+    const user = userEvent.setup();
+
+    const { unmount } = render(
+      <SettingsPage
+        syncStatus={{
+          ...BASE_SYNC_STATUS,
+          settings: { ...BASE_SETTINGS, media_art_ai_model: "google/gemini-3.5-flash-lite" },
+        }}
+        runs={[]}
+        items={[BASE_DETAIL]}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={vi.fn()}
+        onOpenRecordStudio={vi.fn()}
+        activeSubTab="media"
+      />,
+    );
+
+    const modelSelect = await screen.findByLabelText("Default Vision AI model");
+    await user.selectOptions(modelSelect, "openai/gpt-5-mini");
+    expect(screen.getByTestId("media-queue-model-pill")).toHaveTextContent("3.5 Flash-Lite");
+    expect(screen.getByTestId("media-queue-model-pill")).not.toHaveTextContent("GPT-5 Mini");
+    expect(screen.getByRole("button", { name: "Discard" })).toHaveClass("uppercase");
+    unmount();
+
+    // Keyless mode has single callout in Defaults, no redundant "Keyless Mode" badge
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
+      ...READY_STATUS,
+      llm_configured: false,
+    });
+    render(
+      <SettingsPage
+        syncStatus={BASE_SYNC_STATUS}
+        runs={[]}
+        items={[BASE_DETAIL]}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={vi.fn()}
+        onOpenRecordStudio={vi.fn()}
+        activeSubTab="media"
+      />,
+    );
+    const defaults = await screen.findByTestId("settings-media-defaults-section");
+    expect(within(defaults).queryByText("Keyless Mode")).not.toBeInTheDocument();
+    expect(within(defaults).getByText(/Set/i)).toHaveTextContent("LLM_API_KEY");
+    expect(screen.getByTestId("media-bulk-scan-bar")).not.toHaveTextContent("LLM_API_KEY");
+  });
+
+  it("uses only valid Tailwind v3 opacity steps in Option A Studio and Media & AI files", () => {
+    const optionAFiles: Array<[string, string]> = [
+      ["components/PressingStudioDrawer.tsx", pressingStudioDrawerSource],
+      ["components/PressingOverrideEditor.tsx", pressingOverrideEditorSource],
+      ["components/MediaAiQueuePanel.tsx", mediaAiQueuePanelSource],
+      ["components/MediaArtCircleCropModal.tsx", mediaArtCircleCropModalSource],
+      ["components/ReleasePreviewEditor.tsx", releasePreviewEditorSource],
+      ["pages/SettingsPage.tsx", settingsPageSource],
+      ["pages/ReleaseDetailPage.tsx", releaseDetailPageSource],
+    ];
+    const deadOpacityRe =
+      /(?:bg|text|border|ring|from|to|via|divide|placeholder|outline|decoration|fill|stroke|shadow|accent|caret)-[^\s"'`]+\/(?:8|12|16|18|22|24|28|32|36|38|42|48|52|62|68|72|78|82|88|92)(?=[\s"'`]|$)/g;
+    const hits: string[] = [];
+    for (const [rel, content] of optionAFiles) {
+      const matches = content.match(deadOpacityRe) ?? [];
+      if (matches.length > 0) {
+        hits.push(`${rel}: ${matches.join(", ")}`);
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("useDialogFocus skips display:none and visibility:hidden controls", async () => {
+    function FocusHarness() {
+      const ref = useRef<HTMLDivElement | null>(null);
+      useDialogFocus(true, ref);
+      return (
+        <div ref={ref} tabIndex={-1} data-testid="focus-dialog">
+          <button type="button" style={{ display: "none" }}>
+            Hidden Expand
+          </button>
+          <button type="button" style={{ visibility: "hidden" }}>
+            Invisible Button
+          </button>
+          <button type="button">Visible Close</button>
+        </div>
+      );
+    }
+
+    render(<FocusHarness />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Visible Close" })).toHaveFocus(),
+    );
+  });
+
+  it("guards Media & AI Queue → with unsaved banner, clears banner on Escape, and shows API errors inside drawer", async () => {
+    stubDetailApis();
+    vi.spyOn(api, "upsertPressingOverride").mockRejectedValue(new Error("Server rejected save"));
+    const onOpenMediaAiQueue = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+        onOpenMediaAiQueue={onOpenMediaAiQueue}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    // Dirty the pressing override draft
+    await user.click(within(drawer).getByRole("button", { name: "2LP" }));
+    expect(within(drawer).getByTestId("studio-draft-pill")).toBeInTheDocument();
+
+    // Clicking Media & AI Queue → opens unsaved confirmation banner instead of leaving immediately
+    await user.click(within(drawer).getByTestId("studio-open-queue-btn"));
+    expect(await within(drawer).findByTestId("studio-unsaved-banner")).toBeInTheDocument();
+    expect(onOpenMediaAiQueue).not.toHaveBeenCalled();
+
+    // Escape clears the banner only, leaving the drawer open with the draft intact
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(within(drawer).queryByTestId("studio-unsaved-banner")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("pressing-studio-drawer")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-draft-pill")).toBeInTheDocument();
+
+    // Save failure surfaces inline role="alert" inside the drawer
+    await user.click(within(drawer).getByRole("button", { name: "Save Pressing Override" }));
+    const inlineAlert = await within(drawer).findByTestId("studio-inline-error");
+    expect(inlineAlert).toHaveAttribute("role", "alert");
+    expect(inlineAlert).toHaveTextContent("Server rejected save");
+
+    // Dismissing the alert clears it
+    await user.click(within(inlineAlert).getByRole("button", { name: "Dismiss error" }));
+    await waitFor(() =>
+      expect(within(drawer).queryByTestId("studio-inline-error")).not.toBeInTheDocument(),
+    );
+
+    // Discard & Continue from Media & AI Queue → clears draft and invokes callback
+    await user.click(within(drawer).getByTestId("studio-open-queue-btn"));
+    const banner = await within(drawer).findByTestId("studio-unsaved-banner");
+    await user.click(within(banner).getByRole("button", { name: "Discard & Continue" }));
+    expect(onOpenMediaAiQueue).toHaveBeenCalledWith("photos");
+  });
+
+  it("confirms before discarding dirty Settings on Open in Studio → and omits dash when model hint is empty", async () => {
+    vi.spyOn(api, "getShowcaseStatus").mockResolvedValue({
+      enabled: false,
+      bundle_synced: false,
+      record_count: 0,
+      cover_count: 0,
+      last_exported_at: null,
+      last_error: null,
+    });
+    vi.spyOn(api, "getTriageStatus").mockResolvedValue({ llm_configured: true, llm_model: "gemini" });
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue({
+      ...READY_STATUS,
+      available_models: [
+        {
+          id: "google/gemini-3.5-flash-lite",
+          label: "Gemini 3.5 Flash-Lite",
+          short_label: "3.5 Flash-Lite",
+          tier: "recommended",
+          hint: "",
+        },
+        {
+          id: "openai/gpt-5-mini",
+          label: "GPT-5 Mini",
+          short_label: "GPT-5 Mini",
+          tier: "alt",
+          hint: "Alternative",
+        },
+      ],
+    });
+    vi.spyOn(api, "getMediaArtAiReview").mockResolvedValue({
+      total_ai_scanned: 0,
+      found_art_count: 0,
+      back_cover_only_count: 0,
+      empty_count: 0,
+      hidden_count: 0,
+      items: [],
+    });
+    vi.spyOn(api, "getPreviewStatus").mockResolvedValue({
+      total_releases: 1,
+      matched_releases: 0,
+      partial_releases: 1,
+      unmatched_releases: 0,
+      unchecked_releases: 0,
+      total_tracks: 2,
+      matched_tracks: 1,
+      progress: {
+        running: false,
+        processed: 0,
+        total: 0,
+        matched_releases: 0,
+        partial_releases: 0,
+        unmatched_releases: 0,
+        current_title: null,
+        last_error: null,
+        started_at: null,
+        finished_at: null,
+      },
+      unmatched: [],
+      releases: [],
+    });
+    vi.spyOn(api, "getWantlistNotificationStatus").mockResolvedValue({
+      bot_configured: false,
+      chat_configured: false,
+      ready: false,
+      enabled: false,
+      chat_id_source: "none",
+      chat_id_masked: null,
+      thread_id_source: "none",
+      effective_thread_id: null,
+      last_sent_at: null,
+      last_status: null,
+      last_error: null,
+    });
+    const onOpenRecordStudio = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <SettingsPage
+        syncStatus={BASE_SYNC_STATUS}
+        runs={[]}
+        items={[BASE_DETAIL]}
+        onTriggerSync={vi.fn()}
+        onRefreshWantlistBaseline={vi.fn()}
+        onSettingsSaved={vi.fn()}
+        onOpenRecordStudio={onOpenRecordStudio}
+        activeSubTab="media"
+      />,
+    );
+
+    const modelSelect = await screen.findByLabelText("Default Vision AI model");
+    const firstOpt = modelSelect.querySelector("option");
+    expect(firstOpt?.textContent).toBe("Gemini 3.5 Flash-Lite");
+    expect(firstOpt?.textContent).not.toContain("—");
+
+    // Make Settings dirty, then click Open in Studio →
+    await user.selectOptions(modelSelect, "openai/gpt-5-mini");
+    expect(screen.getByTestId("settings-sticky-save-bar")).toBeInTheDocument();
+
+    const row = await screen.findByTestId("media-queue-row-901");
+    await user.click(within(row).getByRole("button", { name: "Open in Studio →" }));
+    const confirmDialog = await screen.findByRole("dialog");
+    expect(confirmDialog).toHaveTextContent("Discard unsaved settings?");
+    expect(onOpenRecordStudio).not.toHaveBeenCalled();
+
+    // Cancel preserves dirty state
+    await user.click(within(confirmDialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByTestId("settings-sticky-save-bar")).toBeInTheDocument();
+
+    // Confirm discards and calls onOpenRecordStudio
+    await user.click(within(row).getByRole("button", { name: "Open in Studio →" }));
+    const confirmAgain = await screen.findByRole("dialog");
+    await user.click(within(confirmAgain).getByRole("button", { name: "Discard & Open Studio" }));
+    expect(onOpenRecordStudio).toHaveBeenCalledWith(901, "sleeve", [901]);
+  });
+
+  it("shows single studio-inline-error (hiding page-level alert) when Studio API fails", async () => {
+    stubDetailApis();
+    vi.spyOn(api, "upsertPressingOverride").mockRejectedValue(new Error("Studio save failed"));
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    await user.click(within(drawer).getByRole("button", { name: "2LP" }));
+    await user.click(within(drawer).getByRole("button", { name: "Save Pressing Override" }));
+
+    await waitFor(() => {
+      const alerts = screen.getAllByRole("alert");
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]).toHaveAttribute("data-testid", "studio-inline-error");
+      expect(alerts[0]).toHaveTextContent("Studio save failed");
+    });
+  });
+
+  it("renders Media & AI Queue inline with eyebrow when !showQueueStepper and with stepper row when showQueueStepper", async () => {
+    stubDetailApis();
+    const user = userEvent.setup();
+
+    const { unmount } = render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+        onOpenMediaAiQueue={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    const inlineQueueBtn = within(drawer).getByTestId("studio-open-queue-btn");
+    expect(within(drawer).queryByTestId("studio-queue-stepper")).not.toBeInTheDocument();
+    expect(inlineQueueBtn.parentElement).toHaveTextContent("Release Studio");
+    unmount();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+        queueReleaseIds={[900, 901, 902]}
+        onSelectQueueRelease={vi.fn()}
+        onOpenMediaAiQueue={vi.fn()}
+      />,
+    );
+
+    const studioBtn2 = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn2).toBeEnabled());
+    await user.click(studioBtn2);
+
+    const drawer2 = await screen.findByTestId("pressing-studio-drawer");
+    const stepper = within(drawer2).getByTestId("studio-queue-stepper");
+    const stepperQueueBtn = within(drawer2).getByTestId("studio-open-queue-btn");
+    expect(stepper.parentElement).toContainElement(stepperQueueBtn);
+    expect(stepper.parentElement).not.toHaveTextContent("Release Studio");
+  });
+
+  it("confirms before discarding unsaved pressing draft on top-nav tab click in App", async () => {
+    stubDetailApis();
+    vi.spyOn(api, "getAuthStatus").mockResolvedValue({
+      auth_enabled: false,
+      authenticated: true,
+      username: null,
+      auth_method: null,
+      password_login_enabled: false,
+      read_only: false,
+      csrf_token: null,
+      archive_title: "Synthetic Archive",
+    });
+    vi.spyOn(api, "getCollection").mockResolvedValue({
+      items: [BASE_DETAIL],
+      facets: {
+        genres: [],
+        styles: [],
+        retailers: [],
+        formats: [],
+        artists: [],
+        series: [],
+        folders: [{ folder_id: 1, name: "All", count: 1 }],
+        fields: [],
+      },
+      total: 1,
+      price_floor_usd: 2,
+    });
+    vi.spyOn(api, "getStats").mockResolvedValue({
+      total_records: 1,
+      records_with_purchase: 0,
+      records_missing_purchase: 1,
+      records_missing_purchase_date: 0,
+      total_cost_usd: 0,
+      fallback_value_usd: 38,
+      realtime_listings_usd: 38,
+      traded_cost_usd: 0,
+      traded_market_usd: 0,
+      traded_gain_usd: 0,
+      traded_gain_pct: 0,
+      discogs_min_usd: null,
+      discogs_median_usd: null,
+      discogs_max_usd: null,
+      discogs_value_date: null,
+      avg_cost_usd: 0,
+      avg_value_usd: 38,
+      preorders_count: 0,
+      preorders_spend_usd: 0,
+      unassigned_count: 0,
+      unassigned_spend_usd: 0,
+      price_floor_usd: 2,
+      winners: [],
+      losers: [],
+      series: [],
+      by_style: [],
+      by_genre: [],
+      by_year: [],
+      by_decade: [],
+      by_retailer: [],
+      by_format: [],
+      acquisitions_by_month: [],
+      acquisitions_confirmed_by_month: [],
+      flatline_start: null,
+      flatline_end: null,
+    });
+    vi.spyOn(api, "getInbox").mockResolvedValue([]);
+    vi.spyOn(api, "getPreorders").mockResolvedValue([]);
+    vi.spyOn(api, "getUnassigned").mockResolvedValue([]);
+    vi.spyOn(api, "getRetailers").mockResolvedValue([]);
+    vi.spyOn(api, "getWantlist").mockResolvedValue([]);
+    vi.spyOn(api, "getWantlistAlerts").mockResolvedValue([]);
+    vi.spyOn(api, "getWantlistStatus").mockResolvedValue({
+      progress: {
+        running: false,
+        current: 0,
+        total: 0,
+        silent: false,
+        started_at: null,
+        message: "",
+      },
+      monitor_active: false,
+      discogs_configured: true,
+      unacknowledged_alerts: 0,
+      high_priority_count: 0,
+      normal_priority_count: 0,
+      paused_priority_count: 0,
+      priced_count: 0,
+      total_count: 0,
+      last_checked_at: null,
+    });
+    vi.spyOn(api, "getSyncStatus").mockResolvedValue(BASE_SYNC_STATUS);
+    vi.spyOn(api, "getSyncRuns").mockResolvedValue([]);
+
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/#/release/901?studio=discs");
+    render(<App />);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    await user.click(within(drawer).getByRole("button", { name: "2LP" }));
+    expect(within(drawer).getByTestId("studio-draft-pill")).toBeInTheDocument();
+
+    // Clicking top-nav Portfolio shows ConfirmDialog instead of silently discarding
+    const header = document.querySelector("header")!;
+    await user.click(within(header).getByRole("button", { name: "Portfolio" }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "" }).catch(() =>
+      screen.getByText("Discard unsaved pressing changes?").closest('[role="dialog"]') as HTMLElement,
+    );
+    expect(confirmDialog).toHaveTextContent("Discard unsaved pressing changes?");
+
+    // Cancel keeps user on release with draft intact
+    await user.click(within(confirmDialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Discard unsaved pressing changes?")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("pressing-studio-drawer")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-draft-pill")).toBeInTheDocument();
+    expect(window.location.hash).toContain("#/release/901");
+
+    // Discard & Leave navigates to Portfolio and clears the draft guard
+    await user.click(within(header).getByRole("button", { name: "Portfolio" }));
+    const confirmAgain = (await screen.findByText("Discard unsaved pressing changes?")).closest(
+      '[role="dialog"]',
+    ) as HTMLElement;
+    await user.click(within(confirmAgain).getByRole("button", { name: "Discard & Leave" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("pressing-studio-drawer")).not.toBeInTheDocument(),
+    );
+    expect(window.location.hash).toBe("#/stats");
+  });
+
+  it("includes Studio puck clearance rules for desktop top-right and mobile expanded sheet", () => {
+    const indexCssSource = readFileSync("src/index.css", "utf8");
+    const tailwindConfigSource = readFileSync("tailwind.config.js", "utf8");
+    expect(indexCssSource).toMatch(
+      /body\[data-studio-open="true"\]\s+\[data-testid="floating-vinyl-puck"\]\[data-corner="top-right"\]\[data-dragging="false"\]\s*\{[^}]*margin-top:\s*max\(0px,\s*calc\(var\(--app-header-h,\s*72px\)\s*\+\s*32px\)\)/,
+    );
+    expect(indexCssSource).toMatch(
+      /body\[data-studio-open="true"\]\[data-studio-sheet="expanded"\]\s+\[data-testid="floating-vinyl-puck"\]\[data-corner\^="bottom-"\]\[data-dragging="false"\]\s*\{[^}]*opacity:\s*0\s*!important;[^}]*visibility:\s*hidden;[^}]*pointer-events:\s*none;/,
+    );
+    expect(tailwindConfigSource).toContain("!./src/__tests__/**");
+  });
+
+  it("decouples Disc Artwork Display from Discogs Photo Detection and hides AI controls + slots in Drawn Art mode", async () => {
+    stubDetailApis();
+    let currentHidden = false;
+    vi.spyOn(api, "setMediaArtHidden").mockImplementation(async (_id, hidden) => {
+      currentHidden = hidden;
+      return {
+        release_id: 901,
+        media_art: BASE_DETAIL.media_art ?? null,
+        media_art_hidden: currentHidden,
+      };
+    });
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    const displayCard = within(drawer).getByTestId("studio-art-display-card");
+    const detectionCard = within(drawer).getByTestId("studio-media-action-bar");
+    expect(within(displayCard).getByText("Disc Artwork Display")).toBeInTheDocument();
+    expect(within(detectionCard).getByText("Discogs Photo Detection")).toBeInTheDocument();
+    expect(within(detectionCard).getByText("Vision AI model")).toBeInTheDocument();
+    expect(within(detectionCard).getByTestId("studio-ai-scan-button")).toBeInTheDocument();
+    expect(within(detectionCard).getByTestId("studio-media-art-provenance")).toBeInTheDocument();
+    expect(await within(drawer).findByTestId("media-art-slots-manager")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("pressing-override-editor")).toBeInTheDocument();
+
+    // Switch to Drawn Art -> hides AI controls, photo detection section, and Side Artwork Slots
+    await user.click(within(displayCard).getByRole("button", { name: "Drawn Art" }));
+    await waitFor(() =>
+      expect(within(displayCard).getByRole("button", { name: "Drawn Art" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      ),
+    );
+    expect(within(displayCard).getByTestId("studio-drawn-art-note")).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-media-action-bar")).not.toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-ai-scan-button")).not.toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-ai-autocrop-button")).not.toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-rescan-cv-button")).not.toBeInTheDocument();
+    expect(within(drawer).queryByTestId("media-art-slots-manager")).not.toBeInTheDocument();
+    expect(within(drawer).getByTestId("pressing-override-editor")).toBeInTheDocument();
+  });
+
+  it("keeps disc-focus-panel rendered below stage on lg+ when Studio is open and swaps mobile sheet for compact pills", async () => {
+    stubDetailApis();
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+    await screen.findByTestId("pressing-studio-drawer");
+
+    // Pull out LP 1 via swatch/stage control
+    const pullBtn = screen.getByRole("button", { name: "Highlight LP 1: Amber" });
+    await user.click(pullBtn);
+
+    const focusPanel = await screen.findByTestId("disc-focus-panel");
+    // Parent right-gatefold wrapper must remain visible on lg+ (not unconditional "hidden")
+    expect(focusPanel.parentElement?.className).toContain("lg:flex");
+    expect(focusPanel.parentElement?.className).not.toBe("hidden");
+    expect(within(focusPanel).getByRole("button", { name: /Flip to Side B/i })).toBeInTheDocument();
+    expect(within(focusPanel).getByRole("button", { name: /Put Disc Back/i })).toBeInTheDocument();
+
+    // Mobile disc tracklist sheet must NOT stack behind Studio bottom sheet; compact pills remain
+    expect(screen.queryByTestId("mobile-disc-tracklist-sheet")).not.toBeInTheDocument();
+    const mobileActions = screen.getByTestId("studio-mobile-disc-actions");
+    expect(within(mobileActions).getByRole("button", { name: "Flip to Side B" })).toBeInTheDocument();
+    expect(within(mobileActions).getByRole("button", { name: "Put disc back" })).toBeInTheDocument();
+  });
+
+  it("applies enter/exit animation classes when opening and closing PressingStudioDrawer", async () => {
+    stubDetailApis();
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={901}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    expect(drawer).toHaveClass("studio-drawer-enter");
+    expect(drawer).not.toHaveClass("studio-drawer-exit");
+
+    // Closing starts exit animation with aria-hidden + pointer-events-none, then unmounts
+    await user.click(within(drawer).getByRole("button", { name: "Close Release Studio" }));
+    expect(drawer).toHaveClass("studio-drawer-exit");
+    expect(drawer).toHaveClass("pointer-events-none");
+    expect(drawer.parentElement).toHaveAttribute("aria-hidden", "true");
+    await waitFor(() =>
+      expect(screen.queryByTestId("pressing-studio-drawer")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("adapts Release Studio for CD/Optical releases with Disc Art tab, Back Cover only, Disc Artwork Slots, and no vinyl editor unless overridden", async () => {
+    const cdDetail: ReleaseDetail = {
+      ...BASE_DETAIL,
+      release_id: 902,
+      title: "Glass Signal CD",
+      formats: [{ name: "CD", qty: "1", text: "", descriptions: ["Album"] }],
+      media_art: {
+        labels: [],
+        discs: ["/api/covers/902/media-art/disc_1.jpg?v=1"],
+        shells: [],
+      },
+      media_art_hidden: false,
+      pressing_override: null,
+    };
+    const cdSlots: MediaArtSlotsResponse = {
+      release_id: 902,
+      media_art: cdDetail.media_art!,
+      media_art_hidden: false,
+      manual: false,
+      slots: [
+        {
+          slot: 0,
+          label: "CD 1",
+          category: "discs",
+          filename: "disc_1.jpg",
+          url: "/api/covers/902/media-art/disc_1.jpg?v=1",
+          source_url: "https://i.discogs.com/disc_1.jpg",
+          cx: 0.5,
+          cy: 0.5,
+          r: 0.45,
+          kind: "disc_face",
+        },
+      ],
+    };
+    stubDetailApis();
+    vi.spyOn(api, "getRelease").mockResolvedValue(cdDetail);
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(cdSlots);
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={902}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    expect(studioBtn).toHaveTextContent("Release Studio");
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    expect(drawer).toHaveAttribute("aria-label", "Release Studio");
+    const tablist = within(drawer).getByRole("tablist", { name: "Release Studio sections" });
+    expect(within(tablist).getByRole("tab", { name: "Cover" })).toBeInTheDocument();
+    expect(within(tablist).getByRole("tab", { name: "Disc Art" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(tablist).getByRole("tab", { name: "Track Previews" })).toBeInTheDocument();
+
+    // Disc Artwork Display + AI Auto-Crop All + Disc Artwork Slots, NO vinyl PressingOverrideEditor
+    expect(within(drawer).getByText("Disc Artwork Display")).toBeInTheDocument();
+    expect(within(drawer).getByText(/disc face photos on stage/i)).toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-ai-autocrop-button")).toBeInTheDocument();
+    const slotsMgr = await within(drawer).findByTestId("media-art-slots-manager");
+    expect(within(slotsMgr).getByText("Disc Artwork Slots")).toBeInTheDocument();
+    expect(within(slotsMgr).getByRole("button", { name: "Adjust circle for CD 1" })).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
+
+    // Cover tab has Front Cover + Back Cover, NO Gatefold
+    await user.click(within(tablist).getByRole("tab", { name: "Cover" }));
+    const subTabs = within(drawer).getByTestId("sleeve-sub-tabs");
+    expect(within(subTabs).getByRole("tab", { name: "Front Cover" })).toBeInTheDocument();
+    expect(within(subTabs).getByRole("tab", { name: "Back Cover" })).toBeInTheDocument();
+    expect(within(subTabs).queryByRole("tab", { name: "Gatefold" })).not.toBeInTheDocument();
+
+    // Manage & Ledger callout uses CD-specific copy
+    await user.click(within(drawer).getByRole("button", { name: "Close Release Studio" }));
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+    const callout = await screen.findByTestId("manage-studio-callout");
+    expect(callout).toHaveTextContent(
+      /Manage cover art, disc artwork, and track previews in Release Studio\./i,
+    );
+  });
+
+  it("adapts Release Studio for Cassette releases with Shell Artwork Slots, rectangular previews, no Crop/Auto-Crop, and no vinyl editor", async () => {
+    const cassetteDetail: ReleaseDetail = {
+      ...BASE_DETAIL,
+      release_id: 903,
+      title: "Synthetic Tape",
+      formats: [{ name: "Cassette", qty: "1", text: "", descriptions: ["Album"] }],
+      media_art: {
+        labels: [],
+        discs: [],
+        shells: [
+          "/api/covers/903/media-art/shell_a.jpg?v=1",
+          "/api/covers/903/media-art/shell_b.jpg?v=1",
+        ],
+      },
+      media_art_hidden: false,
+      pressing_override: null,
+    };
+    const cassetteSlots: MediaArtSlotsResponse = {
+      release_id: 903,
+      media_art: cassetteDetail.media_art!,
+      media_art_hidden: false,
+      manual: false,
+      slots: [
+        {
+          slot: 0,
+          label: "Side A",
+          category: "shells",
+          filename: "shell_a.jpg",
+          url: "/api/covers/903/media-art/shell_a.jpg?v=1",
+          source_url: "https://i.discogs.com/shell_a.jpg",
+          cx: 0.5,
+          cy: 0.5,
+          r: 0.5,
+          kind: "cassette_shell",
+        },
+        {
+          slot: 1,
+          label: "Side B",
+          category: "shells",
+          filename: "shell_b.jpg",
+          url: "/api/covers/903/media-art/shell_b.jpg?v=1",
+          source_url: "https://i.discogs.com/shell_b.jpg",
+          cx: 0.5,
+          cy: 0.5,
+          r: 0.5,
+          kind: "cassette_shell",
+        },
+      ],
+    };
+    stubDetailApis();
+    vi.spyOn(api, "getRelease").mockResolvedValue(cassetteDetail);
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(cassetteSlots);
+    const user = userEvent.setup();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={903}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    const tablist = within(drawer).getByRole("tablist", { name: "Release Studio sections" });
+    expect(within(tablist).getByRole("tab", { name: "Cover" })).toBeInTheDocument();
+    expect(within(tablist).getByRole("tab", { name: "Cassette Art" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(tablist).getByRole("tab", { name: "Track Previews" })).toBeInTheDocument();
+
+    // Shell Artwork Display + AI Scan + CV re-detect, NO circular AI Auto-Crop All
+    expect(within(drawer).getByText("Shell Artwork Display")).toBeInTheDocument();
+    expect(within(drawer).getByRole("group", { name: "Shell art source" })).toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-ai-scan-button")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("studio-rescan-cv-button")).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("studio-ai-autocrop-button")).not.toBeInTheDocument();
+
+    // Shell Artwork Slots rendered rectangularly without circular Crop button
+    const slotsMgr = await within(drawer).findByTestId("media-art-slots-manager");
+    expect(within(slotsMgr).getByText("Shell Artwork Slots")).toBeInTheDocument();
+    const slot0 = within(slotsMgr).getByTestId("media-art-slot-0");
+    const thumbWrapper = within(slot0).getByRole("img", { name: "Side A" }).parentElement;
+    expect(thumbWrapper?.className).toContain("h-11");
+    expect(thumbWrapper?.className).toContain("w-[70px]");
+    expect(thumbWrapper?.className).toContain("rounded-[2px]");
+    expect(thumbWrapper?.className).not.toContain("rounded-full");
+    expect(within(slot0).queryByRole("button", { name: /Adjust circle/i })).not.toBeInTheDocument();
+    expect(within(slot0).getByRole("button", { name: "Move Side A left" })).toBeInTheDocument();
+    expect(within(slot0).getByRole("button", { name: "Move Side A right" })).toBeInTheDocument();
+    expect(within(slot0).getByRole("button", { name: "Swap Side A" })).toBeInTheDocument();
+    expect(within(slot0).getByRole("button", { name: "Clear Side A" })).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
+
+    // Cover tab has Front Cover + Back Cover, NO Gatefold
+    await user.click(within(tablist).getByRole("tab", { name: "Cover" }));
+    const subTabs = within(drawer).getByTestId("sleeve-sub-tabs");
+    expect(within(subTabs).getByRole("tab", { name: "Back Cover" })).toBeInTheDocument();
+    expect(within(subTabs).queryByRole("tab", { name: "Gatefold" })).not.toBeInTheDocument();
+
+    // Manage & Ledger callout uses Cassette-specific copy
+    await user.click(within(drawer).getByRole("button", { name: "Close Release Studio" }));
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+    const callout = await screen.findByTestId("manage-studio-callout");
+    expect(callout).toHaveTextContent(
+      /Manage cover art, cassette shell photos, and track previews in Release Studio\./i,
+    );
+  });
+
+  it("adapts Release Studio for Digital releases with Cover | Track Previews only, no sub-tab bar, and deep-link fallback", async () => {
+    const digitalDetail: ReleaseDetail = {
+      ...BASE_DETAIL,
+      release_id: 904,
+      title: "Midnight Download",
+      formats: [{ name: "File", qty: "1", text: "FLAC", descriptions: ["Album"] }],
+      media_art: null,
+      media_art_hidden: false,
+      back_cover_image: null,
+      gatefold_image: null,
+      pressing_override: null,
+    };
+    stubDetailApis();
+    vi.spyOn(api, "getRelease").mockResolvedValue(digitalDetail);
+    const user = userEvent.setup();
+
+    const { unmount } = render(
+      <ReleaseDetailPage
+        releaseId={904}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+
+    const studioBtn = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studioBtn).toBeEnabled());
+    await user.click(studioBtn);
+
+    const drawer = await screen.findByTestId("pressing-studio-drawer");
+    const tablist = within(drawer).getByRole("tablist", { name: "Release Studio sections" });
+    expect(within(tablist).getAllByRole("tab")).toHaveLength(2);
+    expect(within(tablist).getByRole("tab", { name: "Cover" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(tablist).getByRole("tab", { name: "Track Previews" })).toBeInTheDocument();
+    expect(within(tablist).queryByRole("tab", { name: /Discs|Disc Art|Cassette Art/i })).not.toBeInTheDocument();
+    expect(within(drawer).queryByTestId("sleeve-sub-tabs")).not.toBeInTheDocument();
+    expect(within(drawer).getByRole("tabpanel", { name: "Cover" })).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: "Close Release Studio" }));
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+    expect(await screen.findByTestId("manage-studio-callout")).toHaveTextContent(
+      /Manage cover art and track previews in Release Studio\./i,
+    );
+    unmount();
+
+    // Deep link ?studio=discs also lands gracefully on Cover
+    render(
+      <ReleaseDetailPage
+        releaseId={904}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        initialStudioTab="discs"
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    const deepDrawer = await screen.findByTestId("pressing-studio-drawer");
+    const deepTablist = within(deepDrawer).getByRole("tablist", {
+      name: "Release Studio sections",
+    });
+    expect(within(deepTablist).getAllByRole("tab")).toHaveLength(2);
+    expect(within(deepTablist).getByRole("tab", { name: "Cover" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(deepDrawer).queryByTestId("sleeve-sub-tabs")).not.toBeInTheDocument();
+  });
+});
