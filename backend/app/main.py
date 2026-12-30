@@ -144,6 +144,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        resolved_store.fail_interrupted_sync_runs()
         if (
             resolved_settings.legacy_vinyl_dir is not None
             and resolved_settings.legacy_vinyl_dir.is_dir()

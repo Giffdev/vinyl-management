@@ -137,6 +137,22 @@ def _build_client(tmp_path: Path):
     return TestClient(app), mock_discogs
 
 
+def test_startup_marks_interrupted_sync_runs_failed(tmp_path: Path):
+    client, _ = _build_client(tmp_path)
+    store = client.app.state.store
+    interrupted = [store.create_sync_run("full"), store.create_sync_run("prices")]
+    completed = store.finish_sync_run(store.create_sync_run("light"), status="success")
+
+    with client:
+        runs = {run["id"]: run for run in client.get("/api/sync/runs").json()}
+
+    for run_id in interrupted:
+        assert runs[run_id]["status"] == "failed"
+        assert runs[run_id]["finished_at"] is not None
+        assert runs[run_id]["error_message"] == "Interrupted by server restart"
+    assert runs[completed["id"]] == completed
+
+
 def test_full_api_lifecycle(tmp_path: Path):
     client, mock_discogs = _build_client(tmp_path)
 

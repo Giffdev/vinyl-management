@@ -2505,6 +2505,18 @@ class VinylStore:
             row = conn.execute("SELECT * FROM sync_runs WHERE id = ?", (run_id,)).fetchone()
         return dict(row)
 
+    def fail_interrupted_sync_runs(self) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE sync_runs
+                SET status = 'failed', finished_at = ?,
+                    error_message = 'Interrupted by server restart'
+                WHERE status = 'running'
+                """,
+                (utc_now_iso(),),
+            )
+
     def list_sync_runs(self, limit: int = 30) -> list[dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(
