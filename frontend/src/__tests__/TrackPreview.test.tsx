@@ -266,6 +266,25 @@ describe("TrackPreview", () => {
     expect(queue.map((q) => q.duration)).toEqual([245, undefined]);
   });
 
+  it("never writes volume on iPad, where volume 0 before play() made WebKit end every track", async () => {
+    vi.stubGlobal("Audio", FakeAudio);
+    const origUA = navigator.userAgent;
+    Object.defineProperty(navigator, "userAgent", {
+      value: "Mozilla/5.0 (iPad; CPU OS 27_2 like Mac OS X) AppleWebKit/605.1.15",
+      configurable: true,
+    });
+    try {
+      const user = userEvent.setup();
+      render(<Harness releaseKey={1} tracks={SAMPLE_TRACKS} />);
+      await user.click(screen.getByRole("button", { name: "Preview Main Theme" }));
+      const audio = FakeAudio.instances[0];
+      expect(audio.volumeAtPlayStart).toBe(1);
+      expect(audio.volume).toBe(1);
+    } finally {
+      Object.defineProperty(navigator, "userAgent", { value: origUA, configurable: true });
+    }
+  });
+
   it("fades in on start, crossfades on switch, fades out on pause/release change, and tapers tail", async () => {
     vi.stubGlobal("Audio", FakeAudio);
     const raf = new FakeRafController();

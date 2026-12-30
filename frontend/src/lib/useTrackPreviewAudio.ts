@@ -368,17 +368,18 @@ export function writeSavedPreviewVolume(snapshot: PreviewVolumeSnapshot): void {
   }
 }
 
+function isAppleTouchDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  const platform = navigator.platform || "";
+  const maxTouchPoints =
+    typeof navigator.maxTouchPoints === "number" ? navigator.maxTouchPoints : 0;
+  return /iPad|iPhone|iPod/.test(ua) || (platform === "MacIntel" && maxTouchPoints > 1);
+}
+
 export function detectAudioVolumeSupport(): boolean {
   if (typeof window === "undefined" || typeof Audio === "undefined") return true;
-  if (typeof navigator !== "undefined") {
-    const ua = navigator.userAgent || "";
-    const platform = navigator.platform || "";
-    const maxTouchPoints =
-      typeof navigator.maxTouchPoints === "number" ? navigator.maxTouchPoints : 0;
-    if (/iPad|iPhone|iPod/.test(ua) || (platform === "MacIntel" && maxTouchPoints > 1)) {
-      return false;
-    }
-  }
+  if (isAppleTouchDevice()) return false;
   try {
     // Prefer document.createElement("audio") to avoid triggering test Audio mocks on mount.
     const testAudio =
@@ -396,6 +397,9 @@ export function detectAudioVolumeSupport(): boolean {
 }
 
 function setSafeVolume(audio: HTMLAudioElement, value: number): void {
+  // iOS/iPadOS ignore volume writes, and writing 0 before play() makes WebKit collapse the
+  // duration and fire "ended" immediately, which skipped every track.
+  if (isAppleTouchDevice()) return;
   try {
     audio.volume = clampVolume(value);
   } catch {
