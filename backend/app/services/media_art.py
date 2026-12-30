@@ -878,12 +878,14 @@ class MediaArtService:
         tag: str,
         sides: int = 0,
         titles: list[str] | None = None,
+        owner_back: str | None = None,
     ) -> tuple[dict[str, list[str]], str | None, dict[str, dict[str, Any]]]:
         """The release's media art, back-cover URL, and per-file crop provenance.
 
         `sides` is the release's vinyl side count; when known, label photos that name their
         side ("SIDE B") are put in that side's slot. `titles` (from tracklist_titles) let a
-        back cover without a visible barcode be found by its tracklist.
+        back cover without a visible barcode be found by its tracklist. `owner_back` is the
+        photo the owner picked as the back cover, which is never cropped as a disc or label.
         """
         found: dict[str, list[str]] = {
             "close_ups": [],
@@ -900,9 +902,12 @@ class MediaArtService:
         try:
             sleeves: list[_Photo] = []
             for n, photo in enumerate(photos):
+                if owner_back and photo.url == owner_back:
+                    sleeves.append(photo)
+                    continue
                 try:
                     if not await self._detect_photo(
-                        release_id, kind, n, photo, tag, client, found, sources
+                        release_id, kind, n, photo, tag, client, found, sources, titles or []
                     ):
                         sleeves.append(photo)
                 except (OSError, ValueError, Image.DecompressionBombError) as exc:
@@ -1021,8 +1026,14 @@ class MediaArtService:
         client: httpx.AsyncClient,
         found: dict[str, list[str]],
         sources: dict[str, dict[str, Any]] | None = None,
+        titles: list[str] | None = None,
     ) -> bool:
-        """Saves the photo's disc or shell art; True when it was one."""
+        """Saves the photo's disc or shell art; True when it was one.
+
+        A CD gallery's first photo after the front is where the tray card usually is, so with
+        the release's `titles` a tray-card-shaped one that prints the tracklist stays a sleeve.
+        Vinyl labels list each side's tracks, so a round vinyl photo is never overruled.
+        """
         if kind == "cassette":
             lo, hi = SHELL_ASPECT
             if photo.aspect is None or not lo <= photo.aspect <= hi:
@@ -1048,6 +1059,14 @@ class MediaArtService:
             return False
         # Round sleeve artwork can pass for a disc, but a disc never carries a retail barcode.
         if await asyncio.to_thread(find_barcode, data):
+            return False
+        if (
+            n == 0
+            and kind == "optical"
+            and titles
+            and _tracklist_back_shaped(photo, kind)
+            and await asyncio.to_thread(shows_tracklist, data, titles)
+        ):
             return False
         if disc.face is None:
             if kind != "vinyl" or disc.label is None:
@@ -1387,6 +1406,7 @@ class MediaArtService:
                     gallery_hash[-8:],
                     _vinyl_sides(release, kind),
                     tracklist_titles(details),
+                    self.store.get_back_cover(release_id),
                 )
                 fallback_enabled = bool(
                     self.store.get_settings().get("media_art_ai_fallback", False)
@@ -1816,14 +1836,20 @@ class MediaArtService:
                     tag,
                     _vinyl_sides(release, kind),
                     tracklist_titles(details),
+                    self.store.get_back_cover(release_id),
                 )
             except BaseException:
                 self._remove_files(release_id, keep=previous_names)
                 raise
+            cropped = {s.get("url") for s in sources.values()}
             final_back = (
                 back_cover
                 if back_cover is not None
-                else (previous_back if previous_back in back_urls else None)
+                else (
+                    previous_back
+                    if previous_back in back_urls and previous_back not in cropped
+                    else None
+                )
             )
             self.store.upsert_media_art(
                 release_id,
@@ -1876,6 +1902,9 @@ class MediaArtService:
                     await client.aclose()
             row = self.store.get_media_art(release_id)
             if back_cover is None or row is None or row["back_cover"]:
+                return False
+            # The cached art is kept, so a photo it crops as a disc or label can't be the back.
+            if back_cover in {s.get("url") for s in (row.get("sources") or {}).values()}:
                 return False
             self.store.upsert_media_art(
                 release_id,

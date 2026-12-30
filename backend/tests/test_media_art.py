@@ -220,6 +220,30 @@ def _tracklist_sleeve(width: int = 600, height: int = 600) -> bytes:
     return _jpeg(im)
 
 
+def _round_tray_card() -> bytes:
+    """A CD tray card printed with a big disc, its tracklist written across it."""
+    im = Image.new("RGB", (600, 540), "#ece6d8")
+    draw = ImageDraw.Draw(im)
+    draw.ellipse((50, 20, 550, 520), "#1b1b1b")
+    draw.ellipse((230, 200, 370, 340), "#c0392b")
+    font = ImageFont.load_default(size=26)
+    for y, title in zip((80, 120, 160, 380, 420, 460), _TRACKS, strict=True):
+        draw.text((300, y), title, fill="#f2f2f2", font=font, anchor="mm")
+    return _jpeg(im)
+
+
+def _side_label(side: str, titles: tuple[str, ...]) -> bytes:
+    """A close-up of one side's label, printing the side and its tracks."""
+    with Image.open(io.BytesIO(_record(label=False, size=600))) as record:
+        im = record.convert("RGB")
+    draw = ImageDraw.Draw(im)
+    font = ImageFont.load_default(size=26)
+    draw.text((300, 120), f"Side {side}", fill="#f4f1ea", font=font, anchor="mm")
+    for n, title in enumerate(titles):
+        draw.text((300, 380 + n * 40), title, fill="#f4f1ea", font=font, anchor="mm")
+    return _jpeg(im)
+
+
 def _shaded_table(size: int = 300) -> tuple[Image.Image, ImageDraw.ImageDraw]:
     im = Image.new("RGB", (size, size))
     draw = ImageDraw.Draw(im)
@@ -980,13 +1004,100 @@ async def test_back_cover_without_a_barcode_is_found_by_its_tracklist(tmp_path: 
         }
 
 
+@pytest.mark.skipif(shutil.which("tesseract") is None, reason="tesseract isn't installed")
+async def test_back_cover_listing_the_tracks_is_not_cropped_as_a_disc(tmp_path: Path):
+    tray = _round_tray_card()
+    assert find_disc(tray) is not None and not find_barcode(tray)
+    store = _store_with(tmp_path, {1: "CD"})
+    gallery = _Gallery(
+        {1: [_photo("front", kind="primary"), _photo("tray", 600, 540), _photo("cd")]},
+        details={
+            "title": "Demo Album",
+            "tracklist": [{"position": str(n), "title": t} for n, t in enumerate(_TRACKS, 1)],
+        },
+    )
+    files = {"tray": tray, "cd": _record(label=False)}
+
+    async def no_sleep(_s: float) -> None:
+        return None
+
+    async with httpx.AsyncClient(transport=_transport(files, [])) as client:
+        service = MediaArtService(
+            store, gallery, media_dir=tmp_path / "media", http_client=client, sleep_fn=no_sleep
+        )
+
+        def assert_tray_is_the_back() -> None:
+            row = store.get_media_art(1)
+            assert row["back_cover"] == "https://i.discogs.com/tray.jpg"
+            assert _untagged(row["art"]["discs"]) == ["rel_1_face_1.jpg"]
+
+        await service.backfill()
+        assert_tray_is_the_back()
+        await service.rescan_release(store.get_release_by_id(1))
+        assert_tray_is_the_back()
+
+
+@pytest.mark.skipif(shutil.which("tesseract") is None, reason="tesseract isn't installed")
+async def test_vinyl_labels_listing_their_tracks_stay_labels(tmp_path: Path):
+    side_a = _side_label("A", _TRACKS[:3])
+    assert find_disc(side_a) is not None
+    store = _store_with(tmp_path, {1: "Vinyl"})
+    gallery = _Gallery(
+        {1: [_photo("front", kind="primary"), _photo("side-a"), _photo("side-b")]},
+        details={
+            "title": "Demo Album",
+            "tracklist": [{"position": str(n), "title": t} for n, t in enumerate(_TRACKS, 1)],
+        },
+    )
+    files = {"side-a": side_a, "side-b": _side_label("B", _TRACKS[3:])}
+
+    async def no_sleep(_s: float) -> None:
+        return None
+
+    async with httpx.AsyncClient(transport=_transport(files, [])) as client:
+        service = MediaArtService(
+            store, gallery, media_dir=tmp_path / "media", http_client=client, sleep_fn=no_sleep
+        )
+        await service.backfill()
+        row = store.get_media_art(1)
+        assert row["back_cover"] is None
+        assert _untagged(row["art"]["labels"]) == ["rel_1_face_0.jpg", "rel_1_face_1.jpg"]
+
+
+async def test_the_owners_back_cover_is_not_cropped_as_a_disc(tmp_path: Path):
+    store = _store_with(tmp_path, {1: "CD"})
+    tray = "https://i.discogs.com/tray.jpg"
+    gallery = _Gallery({1: [_photo("front", kind="primary"), _photo("tray"), _photo("cd")]})
+    files = {"tray": _record(label=False), "cd": _record(label=False)}
+
+    async def no_sleep(_s: float) -> None:
+        return None
+
+    async with httpx.AsyncClient(transport=_transport(files, [])) as client:
+        service = MediaArtService(
+            store, gallery, media_dir=tmp_path / "media", http_client=client, sleep_fn=no_sleep
+        )
+        await service.backfill()
+        row = store.get_media_art(1)
+        assert _untagged(row["art"]["discs"]) == ["rel_1_face_0.jpg", "rel_1_face_1.jpg"]
+
+        # An earlier back cover that's now cropped as a disc isn't kept.
+        store.upsert_media_art(1, source_key=row["source_key"], art=row["art"], back_cover=tray)
+        await service.rescan_release(store.get_release_by_id(1))
+        assert store.get_media_art(1)["back_cover"] is None
+
+        store.set_back_cover(1, tray)
+        await service.rescan_release(store.get_release_by_id(1))
+        assert _untagged(store.get_media_art(1)["art"]["discs"]) == ["rel_1_face_1.jpg"]
+
+
 async def test_backfill_looks_again_for_back_covers_once(tmp_path: Path):
-    store = _store_with(tmp_path, {rid: "Vinyl" for rid in (1, 2, 3, 4, 5)})
-    backs = {4: "plain", 5: "round-back"}
+    store = _store_with(tmp_path, {rid: "Vinyl" for rid in (1, 2, 3, 4, 5, 6)})
+    backs = {4: "plain", 5: "round-back", 6: "round-back"}
     gallery = _Gallery(
         {
             rid: [_photo("lp-front", kind="primary"), _photo(backs.get(rid, "lp-back"))]
-            for rid in (1, 2, 3, 4, 5)
+            for rid in (1, 2, 3, 4, 5, 6)
         }
     )
     files = {
@@ -999,14 +1110,23 @@ async def test_backfill_looks_again_for_back_covers_once(tmp_path: Path):
         "discs": [],
         "shells": [],
     }
-    # Scanned by the current detector, which missed the small barcode and took 5's back for a
-    # label; 2 was scanned by the AI and 3's owner removed the back cover.
+    # Scanned by the current detector, which missed the small barcode and the round-art back;
+    # 2 was scanned by the AI and 3's owner removed the back cover.
     sleeves = ["https://i.discogs.com/inner-front.jpg", "https://i.discogs.com/inner-back.jpg"]
     store.upsert_media_art(1, source_key=f"{DETECTOR_VERSION}:cv", art=art, inner_sleeves=sleeves)
     store.upsert_media_art(2, source_key=f"{LLM_VERSION}:llm:model:hash", art=art)
     store.upsert_media_art(3, source_key=f"{DETECTOR_VERSION}:cv", art=art)
     store.upsert_media_art(4, source_key=f"{DETECTOR_VERSION}:cv", art=art)
     store.upsert_media_art(5, source_key=f"{DETECTOR_VERSION}:cv", art=art)
+    # 6's cached art is a label crop of its back, which the recheck keeps.
+    store.upsert_media_art(
+        6,
+        source_key=f"{DETECTOR_VERSION}:cv",
+        art=art,
+        sources={
+            "rel_1_label_0_0000abcd.jpg": {"url": "https://i.discogs.com/round-back.jpg"},
+        },
+    )
     store.set_back_cover(3, None)
 
     async def no_sleep(_s: float) -> None:
@@ -1017,13 +1137,13 @@ async def test_backfill_looks_again_for_back_covers_once(tmp_path: Path):
             store, gallery, media_dir=tmp_path / "media", http_client=client, sleep_fn=no_sleep
         )
         assert await service.backfill() == 2
-        assert sorted(gallery.calls) == [1, 4, 5]
+        assert sorted(gallery.calls) == [1, 4, 5, 6]
         row = store.get_media_art(1)
         assert row["back_cover"] == "https://i.discogs.com/lp-back.jpg"
         assert row["art"] == art and row["source_key"] == f"{DETECTOR_VERSION}:cv"
         assert row["inner_sleeves"] == sleeves
         assert store.get_media_art(5)["back_cover"] == "https://i.discogs.com/round-back.jpg"
-        assert all(store.get_media_art(rid)["back_cover"] is None for rid in (2, 3, 4))
+        assert all(store.get_media_art(rid)["back_cover"] is None for rid in (2, 3, 4, 6))
 
         gallery.calls.clear()
         assert await service.backfill() == 0
