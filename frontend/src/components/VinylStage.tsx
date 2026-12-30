@@ -799,13 +799,15 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     }
 
     const dir = toFace === "back" ? 1 : -1;
+    // A flat SVG disappears at 90 degrees. Keep a thin edge visible through the swap.
+    const edgeDeg = dir * 89;
     const phase1Ms = 410;
     const phase2Ms = 410;
     clearElementAnims(flipperEl);
     const p1 = flipperEl.animate(
       [
         { transform: "rotateY(0deg) scale(1)" },
-        { transform: `rotateY(${dir * 90}deg) scale(1.03)` },
+        { transform: `rotateY(${edgeDeg}deg) scale(1.03)` },
       ],
       {
         duration: phase1Ms,
@@ -837,10 +839,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       });
       applyRotorTime(flipperEl, savedTime, rateNow);
 
-      // Start phase 2 BEFORE cancelling phase 1 so the disc never drops to 0px / transform: none
+      // Install the reveal before cancelling the outgoing transform.
       const p2 = flipperEl.animate(
         [
-          { transform: `rotateY(${-dir * 90}deg) scale(1.03)` },
+          { transform: `rotateY(${-edgeDeg}deg) scale(1.03)` },
           { transform: "rotateY(0deg) scale(1)" },
         ],
         {
@@ -849,6 +851,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           fill: "forwards",
         },
       );
+      // The finish event can arrive past the midpoint. Don't replay the edge-on frame.
+      if (typeof p1.startTime === "number") {
+        p2.startTime = p1.startTime + phase1Ms;
+      }
       flipAnimsRef.current[discIdx] = p2;
       p1.onfinish = null;
       p1.cancel();
