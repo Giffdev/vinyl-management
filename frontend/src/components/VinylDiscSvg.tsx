@@ -1640,6 +1640,148 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   const liquidEdgeRim = isDarkOil ? "#50647a" : disc.tertiary || "#9dd4ff";
   const liquidDeepTone = isDarkOil ? "#050608" : shiftHexLuminance(disc.secondary, -0.34);
 
+  const drawnLabel = (
+    <>
+      <circle cx={c} cy={c} r={labelR} fill={`url(#${safeId}-lbl-paper)`} />
+      <circle
+        cx={c}
+        cy={c}
+        r={labelR}
+        fill="none"
+        stroke={mini ? "rgba(255,255,255,0.22)" : "rgba(18,14,10,0.26)"}
+        strokeWidth={mini ? 1.5 : 0.75}
+      />
+      {mini && isBackFace && (
+        <circle
+          cx={c}
+          cy={c}
+          r={labelR * 0.56}
+          fill="none"
+          stroke={labelInk(0.5)}
+          strokeWidth={1.3}
+          data-mini-back-ring="true"
+        />
+      )}
+      {!mini && (
+        <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
+          {/* Pressed label lip & double concentric hairline recess rings */}
+          <circle
+            cx={c}
+            cy={c}
+            r={labelR - 0.85}
+            fill="none"
+            stroke="rgba(255,255,255,0.26)"
+            strokeWidth={0.65}
+          />
+          <circle
+            cx={c}
+            cy={c}
+            r={labelR - 5}
+            fill="none"
+            stroke={labelInk(0.24)}
+            strokeWidth={0.75}
+          />
+          <circle
+            cx={c}
+            cy={c}
+            r={labelR - 7.4}
+            fill="none"
+            stroke={labelInk(0.11)}
+            strokeWidth={0.5}
+          />
+          {/* Inner center pressing-ring ridge */}
+          <circle
+            cx={c}
+            cy={c}
+            r={16.4}
+            fill="none"
+            stroke={labelInk(0.14)}
+            strokeWidth={0.75}
+          />
+          <circle
+            cx={c}
+            cy={c}
+            r={15.6}
+            fill="none"
+            stroke="rgba(255,255,255,0.16)"
+            strokeWidth={0.55}
+          />
+          {/* Archival label typography bars & side rules */}
+          {formattedSide ? (
+            <>
+              {isBackFace && (
+                <rect
+                  x={c - sidePillW / 2}
+                  y={103.5}
+                  width={sidePillW}
+                  height={11.5}
+                  rx={5.75}
+                  fill={labelInk(0.14)}
+                  stroke={labelInk(0.55)}
+                  strokeWidth={0.8}
+                  data-face-badge="back"
+                />
+              )}
+              <text
+                x={c}
+                y={112}
+                textAnchor="middle"
+                fontSize={7.8}
+                fontWeight={700}
+                letterSpacing="0.09em"
+                fill={labelInk(isBackFace ? 0.9 : 0.82)}
+                style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+              >
+                {formattedSide}
+              </text>
+            </>
+          ) : (
+            <>
+              <rect x={111} y={104.5} width={42} height={2.8} rx={0.9} fill={labelInk(0.46)} />
+              <rect x={118} y={110} width={28} height={1.7} rx={0.6} fill={labelInk(0.28)} />
+            </>
+          )}
+          <line x1={100} y1={131.5} x2={114} y2={131.5} stroke={labelInk(0.22)} strokeWidth={0.7} />
+          <line x1={150} y1={131.5} x2={164} y2={131.5} stroke={labelInk(0.22)} strokeWidth={0.7} />
+          {formattedSide ? (
+            <>
+              <text
+                x={c}
+                y={152.5}
+                textAnchor="middle"
+                fontSize={4.9}
+                fontWeight={600}
+                letterSpacing="0.14em"
+                fill={labelInk(0.52)}
+                style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+              >
+                {disc.size === "7in" ? '7"' : disc.size === "10in" ? '10"' : "LP"}
+              </text>
+              <text
+                x={c}
+                y={158.8}
+                textAnchor="middle"
+                fontSize={4.5}
+                fontWeight={600}
+                letterSpacing="0.08em"
+                fill={labelInk(0.4)}
+                style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+              >
+                {disc.rpm === "45" ? "45 RPM" : disc.rpm === "78" ? "78 RPM" : "33⅓ RPM"}
+              </text>
+            </>
+          ) : (
+            <>
+              <rect x={108} y={147.5} width={48} height={1.8} rx={0.6} fill={labelInk(0.32)} />
+              <rect x={115} y={152.2} width={34} height={1.5} rx={0.5} fill={labelInk(0.24)} />
+              <rect x={122} y={156.5} width={20} height={1.2} rx={0.5} fill={labelInk(0.18)} />
+            </>
+          )}
+        </g>
+      )}
+    </>
+  );
+
   return (
     <div className="vinyl-disc-surface" style={showHalo ? { overflow: "visible" } : undefined}>
       {isLiveLiquid && (
@@ -2301,29 +2443,25 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
         />
         {/* Archival center paper label (omitted on full-bleed picture discs) */}
         {sideArt && !isPicture ? (
-          <g className={mini ? undefined : "disc-rotor"} style={{ animationDelay: rotorDelay }}>
-            {/* Plain paper label under the photo, so the center is never see-through while it loads. */}
-            <circle
-              cx={c}
-              cy={c}
-              r={labelR}
-              fill={`url(#${safeId}-lbl-paper)`}
-              data-label-underlay="true"
-            />
-            <clipPath id={`${safeId}-label-art`}>
-              <circle cx={c} cy={c} r={labelR} />
-            </clipPath>
-            <image
-              href={sideArt}
-              x={c - labelR}
-              y={c - labelR}
-              width={labelR * 2}
-              height={labelR * 2}
-              clipPath={`url(#${safeId}-label-art)`}
-              preserveAspectRatio="xMidYMid slice"
-              onError={() => setFailedArt(sideArt)}
-            />
-          </g>
+          <>
+            {/* The drawn side label stays underneath until the photo arrives and covers it. */}
+            {drawnLabel}
+            <g className={mini ? undefined : "disc-rotor"} style={{ animationDelay: rotorDelay }}>
+              <clipPath id={`${safeId}-label-art`}>
+                <circle cx={c} cy={c} r={labelR} />
+              </clipPath>
+              <image
+                href={sideArt}
+                x={c - labelR}
+                y={c - labelR}
+                width={labelR * 2}
+                height={labelR * 2}
+                clipPath={`url(#${safeId}-label-art)`}
+                preserveAspectRatio="xMidYMid slice"
+                onError={() => setFailedArt(sideArt)}
+              />
+            </g>
+          </>
         ) : isPicture ? (
           !mini && (
             <>
@@ -2377,145 +2515,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
             </>
           )
         ) : (
-          <>
-            <circle cx={c} cy={c} r={labelR} fill={`url(#${safeId}-lbl-paper)`} />
-            <circle
-              cx={c}
-              cy={c}
-              r={labelR}
-              fill="none"
-              stroke={mini ? "rgba(255,255,255,0.22)" : "rgba(18,14,10,0.26)"}
-              strokeWidth={mini ? 1.5 : 0.75}
-            />
-            {mini && isBackFace && (
-              <circle
-                cx={c}
-                cy={c}
-                r={labelR * 0.56}
-                fill="none"
-                stroke={labelInk(0.5)}
-                strokeWidth={1.3}
-                data-mini-back-ring="true"
-              />
-            )}
-            {!mini && (
-              <g className="disc-rotor" style={{ animationDelay: rotorDelay }}>
-                {/* Pressed label lip & double concentric hairline recess rings */}
-                <circle
-                  cx={c}
-                  cy={c}
-                  r={labelR - 0.85}
-                  fill="none"
-                  stroke="rgba(255,255,255,0.26)"
-                  strokeWidth={0.65}
-                />
-                <circle
-                  cx={c}
-                  cy={c}
-                  r={labelR - 5}
-                  fill="none"
-                  stroke={labelInk(0.24)}
-                  strokeWidth={0.75}
-                />
-                <circle
-                  cx={c}
-                  cy={c}
-                  r={labelR - 7.4}
-                  fill="none"
-                  stroke={labelInk(0.11)}
-                  strokeWidth={0.5}
-                />
-                {/* Inner center pressing-ring ridge */}
-                <circle
-                  cx={c}
-                  cy={c}
-                  r={16.4}
-                  fill="none"
-                  stroke={labelInk(0.14)}
-                  strokeWidth={0.75}
-                />
-                <circle
-                  cx={c}
-                  cy={c}
-                  r={15.6}
-                  fill="none"
-                  stroke="rgba(255,255,255,0.16)"
-                  strokeWidth={0.55}
-                />
-                {/* Archival label typography bars & side rules */}
-                {formattedSide ? (
-                  <>
-                    {isBackFace && (
-                      <rect
-                        x={c - sidePillW / 2}
-                        y={103.5}
-                        width={sidePillW}
-                        height={11.5}
-                        rx={5.75}
-                        fill={labelInk(0.14)}
-                        stroke={labelInk(0.55)}
-                        strokeWidth={0.8}
-                        data-face-badge="back"
-                      />
-                    )}
-                    <text
-                      x={c}
-                      y={112}
-                      textAnchor="middle"
-                      fontSize={7.8}
-                      fontWeight={700}
-                      letterSpacing="0.09em"
-                      fill={labelInk(isBackFace ? 0.9 : 0.82)}
-                      style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
-                    >
-                      {formattedSide}
-                    </text>
-                  </>
-                ) : (
-                  <>
-                    <rect x={111} y={104.5} width={42} height={2.8} rx={0.9} fill={labelInk(0.46)} />
-                    <rect x={118} y={110} width={28} height={1.7} rx={0.6} fill={labelInk(0.28)} />
-                  </>
-                )}
-                <line x1={100} y1={131.5} x2={114} y2={131.5} stroke={labelInk(0.22)} strokeWidth={0.7} />
-                <line x1={150} y1={131.5} x2={164} y2={131.5} stroke={labelInk(0.22)} strokeWidth={0.7} />
-                {formattedSide ? (
-                  <>
-                    <text
-                      x={c}
-                      y={152.5}
-                      textAnchor="middle"
-                      fontSize={4.9}
-                      fontWeight={600}
-                      letterSpacing="0.14em"
-                      fill={labelInk(0.52)}
-                      style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
-                    >
-                      {disc.size === "7in" ? '7"' : disc.size === "10in" ? '10"' : "LP"}
-                    </text>
-                    <text
-                      x={c}
-                      y={158.8}
-                      textAnchor="middle"
-                      fontSize={4.5}
-                      fontWeight={600}
-                      letterSpacing="0.08em"
-                      fill={labelInk(0.4)}
-                      style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
-                    >
-                      {disc.rpm === "45" ? "45 RPM" : disc.rpm === "78" ? "78 RPM" : "33⅓ RPM"}
-                    </text>
-                  </>
-                ) : (
-                  <>
-                    <rect x={108} y={147.5} width={48} height={1.8} rx={0.6} fill={labelInk(0.32)} />
-                    <rect x={115} y={152.2} width={34} height={1.5} rx={0.5} fill={labelInk(0.24)} />
-                    <rect x={122} y={156.5} width={20} height={1.2} rx={0.5} fill={labelInk(0.18)} />
-                  </>
-                )}
-              </g>
-            )}
-          </>
+          drawnLabel
         )}
         {/* Realistic 3D recessed center spindle hole */}
         {mini ? (

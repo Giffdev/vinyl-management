@@ -81,16 +81,15 @@ it("flips full-face picture art and falls back to the sleeve on image failure", 
   expect(container.querySelector('image[href="sleeve.jpg"]')).toBeInTheDocument();
 });
 
-it("keeps a paper label under a label photo while the photo loads", () => {
+it("keeps the drawn side label under a label photo until the photo covers it", () => {
   const disc = {
     finish: "solid" as const, label: "Black", base: "#111111",
     secondary: "#222222", labelColor: "#c8a46a", frontImage: front,
   };
-  const { container } = render(<VinylDiscSvg disc={disc} uid="label-photo" />);
+  const { container } = render(<VinylDiscSvg disc={disc} uid="label-photo" sideLabel="Side A" />);
   const photo = container.querySelector(`image[href="${front}"]`)!;
-  const underlay = container.querySelector('[data-label-underlay="true"]')!;
-  expect(underlay).toHaveAttribute("fill", expect.stringContaining("lbl-paper"));
-  expect(underlay.compareDocumentPosition(photo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const side = screen.getByText("SIDE A");
+  expect(side.compareDocumentPosition(photo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it("draws a CD as a printed label face over a clear hub and a rainbow play side", () => {
