@@ -1207,6 +1207,18 @@
 .gatefold-left {
   clip-path: inset(0 50% 0 0);
 }
+.gatefold-spread[data-paired="true"] .gatefold-left {
+  width: 50%;
+  clip-path: none;
+  object-position: right center;
+  transform-origin: right;
+}
+.gatefold-spread[data-paired="true"] .gatefold-right {
+  left: 50%;
+  width: 50%;
+  clip-path: none;
+  object-position: left center;
+}
 .gatefold-spread .gatefold-front {
   left: 50%;
   width: 50%;
@@ -1214,7 +1226,7 @@
   transform: rotateY(-180deg);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .gatefold-left {
+  .gatefold-spread[data-state="ready"] .gatefold-left {
     animation: open-gatefold 720ms ease-in-out both;
   }
   .gatefold-front {

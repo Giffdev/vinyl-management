@@ -80,7 +80,7 @@ export interface PressingStudioDrawerProps {
   onPressingReset: () => void;
   onCoverUpdated: () => void;
   onBackCoverChange: (url: string | null) => void;
-  onGatefoldChange: (url: string | null) => void;
+  onGatefoldChange: (url: string | null, rightUrl?: string | null) => void;
   onPreviewsChanged?: () => void;
   queueReleaseIds?: number[];
   onSelectQueueRelease?: (releaseId: number, tab: PressingStudioTab) => void;
@@ -1505,6 +1505,7 @@ export function PressingStudioDrawer({
                   backCoverImage={detail?.back_cover_image ?? null}
                   backCoverAutomatic={detail?.back_cover_automatic ?? false}
                   gatefoldImage={detail?.gatefold_image ?? null}
+                  gatefoldRightImage={detail?.gatefold_right_image ?? null}
                   onUpdated={onCoverUpdated}
                   onBackCoverChange={
                     supportsMediaPhotos || Boolean(detail?.back_cover_image)

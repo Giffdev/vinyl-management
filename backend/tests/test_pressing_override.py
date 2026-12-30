@@ -161,6 +161,59 @@ def test_gatefold_is_independent_of_back_cover_and_exported_safely(tmp_path: Pat
     assert store.get_back_cover(9001) == back
 
 
+def test_gatefold_pair_round_trip_and_replacement(tmp_path: Path):
+    client, store = _build_client(tmp_path)
+    path = "/api/covers/9001/gatefold"
+    left = "https://i.discogs.com/demo/left.jpg"
+    right = "https://i.discogs.com/demo/right.jpg"
+    pair = {"image_url": left, "right_image_url": right}
+
+    def check_images(first: str | None, second: str | None):
+        payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
+        for item in (client.get("/api/collection/9001").json(), payload["items"][0]):
+            assert (item["gatefold_image"], item["gatefold_right_image"]) == (first, second)
+
+    assert client.put(path, json=pair).json() == {
+        "release_id": 9001,
+        "gatefold_image": left,
+        "gatefold_right_image": right,
+    }
+    invalid = right + "?token=private"
+    for bad in (
+        {"right_image_url": right},
+        {**pair, "right_image_url": invalid},
+        {**pair, "right_image_url": left},
+    ):
+        assert client.put(path, json=bad).status_code == 422
+    check_images(left, right)
+    store.set_gatefold_interior(9001, left, invalid)
+    payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
+    assert payload["items"][0]["gatefold_image"] is None
+    assert payload["items"][0]["gatefold_right_image"] is None
+
+    spread = "https://i.discogs.com/demo/spread.jpg"
+    assert client.put(path, json={"image_url": spread}).status_code == 200
+    check_images(spread, None)
+    assert client.put(path, json=pair).status_code == 200
+    assert client.put(path, json={"image_url": None}).status_code == 200
+    check_images(None, None)
+
+
+def test_gatefold_migration_preserves_existing_spread(tmp_path: Path):
+    store = VinylStore(tmp_path / "vinyl.db")
+    image = "https://i.discogs.com/demo/spread.jpg"
+    with store.connect() as conn:
+        conn.execute("DROP TABLE gatefold_interiors")
+        conn.execute(
+            "CREATE TABLE gatefold_interiors (release_id INTEGER PRIMARY KEY, "
+            "image_url TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        conn.execute("INSERT INTO gatefold_interiors VALUES (9001, ?, '2026-01-01')", (image,))
+    store.init_db()
+    store.init_db()
+    assert store.get_gatefold_interior(9001) == (image, None)
+
+
 def test_glow_override_round_trip(tmp_path: Path):
     client, _ = _build_client(tmp_path)
     disc = {"finish": "glow", "base": "#c96288", "secondary": "#f0aac2"}

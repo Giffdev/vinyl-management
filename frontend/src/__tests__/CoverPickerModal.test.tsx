@@ -171,13 +171,49 @@ describe("CoverPickerModal", () => {
     const { rerender } = render(<CoverPickerModal {...props} />);
     await user.click(await screen.findByRole("button", { name: /Choose the gatefold interior/ }));
     await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
-    expect(save).toHaveBeenCalledWith(500, url);
-    expect(props.onGatefoldChange).toHaveBeenCalledWith(url);
+    expect(save).toHaveBeenCalledWith(500, url, undefined);
+    expect(props.onGatefoldChange).toHaveBeenCalledWith(url, null);
     rerender(<CoverPickerModal {...props} gatefoldImage={url} />);
     await user.click(screen.getByRole("button", { name: "Remove Gatefold Interior" }));
-    expect(save).toHaveBeenLastCalledWith(500, null);
-    expect(props.onGatefoldChange).toHaveBeenLastCalledWith(null);
+    expect(save).toHaveBeenLastCalledWith(500, null, undefined);
+    expect(props.onGatefoldChange).toHaveBeenLastCalledWith(null, null);
     expect(props.onBackCoverChange).not.toHaveBeenCalled();
+  });
+
+  it("previews, swaps and saves two distinct gatefold photos together in Release Studio", async () => {
+    const left = "https://i.discogs.com/demo/left.jpg";
+    const right = "https://i.discogs.com/demo/right.jpg";
+    vi.spyOn(api, "getCoverCandidates").mockResolvedValue(CANDIDATES);
+    vi.spyOn(api, "getReleaseImages").mockResolvedValue(
+      [right, left].map((url) => ({ url, thumbnail: url.replace(".jpg", "-thumb.jpg") })),
+    );
+    const save = vi.spyOn(api, "setGatefold").mockResolvedValue({
+      release_id: 500, gatefold_image: left, gatefold_right_image: right,
+    });
+    const props = { embedded: true, release: RELEASE, onUpdated: vi.fn(), onGatefoldChange: vi.fn() };
+    const user = userEvent.setup();
+    const { rerender } = render(<CoverPickerBody {...props} />);
+    await user.click(screen.getByRole("tab", { name: "Gatefold" }));
+    await user.click(screen.getByRole("button", { name: "Two photos" }));
+    const submit = screen.getByRole("button", { name: "Save gatefold" });
+    await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+    expect(screen.getByRole("button", { name: "Right panel" })).toHaveAttribute("aria-pressed", "true");
+    expect(submit).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Discogs photo 1" }));
+    expect(submit).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Discogs photo 2" }));
+    await user.click(screen.getByRole("button", { name: "Swap sides" }));
+    expect(save).not.toHaveBeenCalled();
+    await user.click(submit);
+    expect(save).toHaveBeenCalledWith(500, left, right);
+    expect(props.onGatefoldChange).toHaveBeenCalledWith(left, right);
+    rerender(<CoverPickerBody {...props} gatefoldImage={left} gatefoldRightImage={right} />);
+    expect(screen.getByRole("button", { name: "Left panel" }).querySelector("img")).toHaveAttribute("src", left);
+    expect(screen.getByRole("button", { name: "Right panel" }).querySelector("img")).toHaveAttribute("src", right);
+    await user.click(screen.getByRole("button", { name: "Full spread" }));
+    await user.click(screen.getByRole("button", { name: /Choose the gatefold interior/ }));
+    await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
+    expect(save).toHaveBeenLastCalledWith(500, right, undefined);
   });
 
   it("loads candidates, searches, applies candidate/custom URL, and resets cover", async () => {

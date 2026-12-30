@@ -6,13 +6,17 @@ import { StageControlButton } from "./StageControls";
 interface GatefoldInteriorProps {
   title: string;
   interior: string;
+  rightInterior?: string | null;
   cover: string | null;
 }
 
-export function GatefoldInterior({ title, interior, cover }: GatefoldInteriorProps) {
+export function GatefoldInterior({ title, interior, rightInterior, cover }: GatefoldInteriorProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [loaded, setLoaded] = useState({ left: false, right: false });
+  const [failed, setFailed] = useState(false);
+  const ready = loaded.right && (!rightInterior || loaded.left);
+  const status = failed ? "error" : ready ? "ready" : "loading";
   useBodyScrollLock(open);
 
   return (
@@ -23,7 +27,8 @@ export function GatefoldInterior({ title, interior, cover }: GatefoldInteriorPro
         aria-label="Open gatefold"
         aria-haspopup="dialog"
         onClick={() => {
-          setStatus("loading");
+          setLoaded({ left: false, right: false });
+          setFailed(false);
           setOpen(true);
           dialog.current?.showModal();
         }}
@@ -52,25 +57,32 @@ export function GatefoldInterior({ title, interior, cover }: GatefoldInteriorPro
           </button>
         </div>
         {open && (
-          <div className="gatefold-spread" data-state={status}>
+          <div className="gatefold-spread" data-state={status} data-paired={Boolean(rightInterior)}>
             {status !== "ready" && (
               <p role="status" className="absolute inset-0 grid place-items-center text-sm">
                 {status === "error" ? "Gatefold artwork is unavailable." : "Opening gatefold..."}
               </p>
             )}
             <img
-              src={interior}
-              alt={`${title} (gatefold interior)`}
+              src={rightInterior || interior}
+              alt={rightInterior ? `${title} (right panel)` : `${title} (gatefold interior)`}
               referrerPolicy="no-referrer"
-              onLoad={() => setStatus("ready")}
-              onError={() => setStatus("error")}
+              onLoad={() => setLoaded((cur) => ({ ...cur, right: true }))}
+              onError={() => setFailed(true)}
               className="gatefold-right"
             />
-            {status === "ready" && (
-              <>
-                <img src={interior} alt="" referrerPolicy="no-referrer" className="gatefold-left" />
-                {cover && <img src={cover} alt="" referrerPolicy="no-referrer" className="gatefold-front" />}
-              </>
+            {(rightInterior || status === "ready") && (
+              <img
+                src={interior}
+                alt={rightInterior ? `${title} (left panel)` : ""}
+                referrerPolicy="no-referrer"
+                onLoad={() => setLoaded((cur) => ({ ...cur, left: true }))}
+                onError={() => setFailed(true)}
+                className="gatefold-left"
+              />
+            )}
+            {status === "ready" && cover && (
+              <img src={cover} alt="" referrerPolicy="no-referrer" className="gatefold-front" />
             )}
           </div>
         )}

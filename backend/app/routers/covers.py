@@ -13,6 +13,7 @@ from app.models import (
     CoverPaletteInfo,
     CoverPaletteResponse,
     CoverUploadInput,
+    GatefoldInput,
     GatefoldResponse,
     MediaArtAIAssistRequest,
     MediaArtAIReviewResponse,
@@ -168,14 +169,18 @@ async def set_back_cover(
 
 @router.put("/{release_id}/gatefold", response_model=GatefoldResponse)
 async def set_gatefold_interior(
-    release_id: int, payload: SleevePhotoInput, request: Request
+    release_id: int, payload: GatefoldInput, request: Request
 ) -> GatefoldResponse:
     store = request.app.state.store
     if not store.get_release_by_id(release_id):
         raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
-    store.set_gatefold_interior(release_id, payload.image_url)
+    store.set_gatefold_interior(release_id, payload.image_url, payload.right_image_url)
     request.app.state.showcase_exporter.schedule_export()
-    return GatefoldResponse(release_id=release_id, gatefold_image=payload.image_url)
+    return GatefoldResponse(
+        release_id=release_id,
+        gatefold_image=payload.image_url,
+        gatefold_right_image=payload.right_image_url,
+    )
 
 
 @router.put("/{release_id}/media-art", response_model=MediaArtStateResponse)

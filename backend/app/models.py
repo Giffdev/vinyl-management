@@ -556,6 +556,20 @@ class SleevePhotoInput(BaseModel):
         return value
 
 
+class GatefoldInput(SleevePhotoInput):
+    """image_url is the full spread unless a separate right panel is supplied."""
+
+    right_image_url: str | None = Field(default=None, max_length=2048)
+
+    @model_validator(mode="after")
+    def _validate_panels(self) -> GatefoldInput:
+        if self.right_image_url is not None:
+            self._validate_image(self.right_image_url)
+            if not self.image_url or self.image_url == self.right_image_url:
+                raise ValueError("Choose distinct left and right gatefold photos")
+        return self
+
+
 class BackCoverResponse(BaseModel):
     release_id: int
     back_cover_image: str | None = None
@@ -564,6 +578,7 @@ class BackCoverResponse(BaseModel):
 class GatefoldResponse(BaseModel):
     release_id: int
     gatefold_image: str | None = None
+    gatefold_right_image: str | None = None
 
 
 class ReleaseDetail(ReleaseSummary):
@@ -579,6 +594,7 @@ class ReleaseDetail(ReleaseSummary):
     external_listen_url: str | None = None
     external_listen_label: str | None = None
     gatefold_image: str | None = None
+    gatefold_right_image: str | None = None
     plex_url: str | None = None
     plex_app_url: str | None = None
     edition_hint: EditionHint | None = None

@@ -492,6 +492,7 @@ export interface ReleaseDetail extends ReleaseSummary {
   receipts?: ReleaseReceiptRecord[];
   cover_palette?: CoverPaletteInfo | null;
   gatefold_image?: string | null;
+  gatefold_right_image?: string | null;
   external_listen_url?: string | null;
   external_listen_label?: string | null;
   plex_url?: string | null;

@@ -3036,6 +3036,7 @@ export function ReleaseDetailPage({
                 coverSrc={heroItem.cover_image || heroItem.thumb}
                 backCoverSrc={activeDetail?.back_cover_image ?? null}
                 gatefoldSrc={activeDetail?.gatefold_image}
+                gatefoldRightSrc={activeDetail?.gatefold_right_image}
                 pressing={stagePressing}
                 activeDiscIdx={activeDiscIdx}
                 activeDiscFace={discFace}
@@ -4973,15 +4974,16 @@ export function ReleaseDetailPage({
             onChanged();
             showToast("Cover updated");
           }}
-          onGatefoldChange={(url) => {
+          onGatefoldChange={(url, rightUrl = null) => {
+            const gatefold = { gatefold_image: url, gatefold_right_image: rightUrl };
             if (isSandbox) {
-              persistSandboxPatch({ gatefold_image: url });
+              persistSandboxPatch(gatefold);
               showToast(url ? "Sandbox gatefold saved" : "Sandbox gatefold removed");
               return;
             }
             const changedId = activeDetail?.release_id;
             setDetail((cur) =>
-              cur && cur.release_id === changedId ? { ...cur, gatefold_image: url } : cur,
+              cur && cur.release_id === changedId ? { ...cur, ...gatefold } : cur,
             );
             showToast(url ? "Gatefold interior saved" : "Gatefold interior removed");
           }}

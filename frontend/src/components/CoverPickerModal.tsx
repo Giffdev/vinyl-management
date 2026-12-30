@@ -8,12 +8,16 @@ import type { CoverCandidate, CoverCandidatesResponse, ReleaseSummary } from "..
 import { CoverArt } from "./CoverArt";
 import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
 
-export interface CoverPickerBodyProps {
+interface GatefoldProps {
+  onGatefoldChange?: (url: string | null, rightUrl: string | null) => void;
+  gatefoldImage?: string | null;
+  gatefoldRightImage?: string | null;
+}
+
+export interface CoverPickerBodyProps extends GatefoldProps {
   release: ReleaseSummary;
   onUpdated: () => void;
   onClose?: () => void;
-  onGatefoldChange?: (url: string | null) => void;
-  gatefoldImage?: string | null;
   /** With this, the picker also selects the Discogs photo shown when the cover is flipped over. */
   onBackCoverChange?: (url: string | null) => void;
   backCoverImage?: string | null;
@@ -23,13 +27,11 @@ export interface CoverPickerBodyProps {
   embedded?: boolean;
 }
 
-interface CoverPickerModalProps {
+interface CoverPickerModalProps extends GatefoldProps {
   open: boolean;
   release: ReleaseSummary | null;
   onUpdated: () => void;
   onClose: () => void;
-  onGatefoldChange?: (url: string | null) => void;
-  gatefoldImage?: string | null;
   /** With this, the modal also picks the Discogs photo shown when the cover is flipped over. */
   onBackCoverChange?: (url: string | null) => void;
   backCoverImage?: string | null;
@@ -56,12 +58,132 @@ function issueLabel(issue: string, w: number | null, h: number | null): string {
   return issue;
 }
 
+function GatefoldPhotos({ releaseId, image, rightImage, embedded, disabled, onSave }: {
+  releaseId: number;
+  image: string | null;
+  rightImage: string | null;
+  embedded: boolean;
+  disabled: boolean;
+  onSave: (url: string, rightUrl?: string) => void;
+}) {
+  const [paired, setPaired] = useState(Boolean(rightImage));
+  const [side, setSide] = useState<"left" | "right">("left");
+  const [panels, setPanels] = useState({ left: rightImage ? image : null, right: rightImage });
+  const { left, right } = panels;
+  const complete = left && right && left !== right;
+  const unchanged = left === image && right === rightImage;
+
+  return (
+    <>
+      <div className="flex gap-1 rounded-[2px] bg-canvas-deep p-1" role="group" aria-label="Gatefold layout">
+        {[false, true].map((pair) => (
+          <button
+            key={String(pair)}
+            type="button"
+            disabled={disabled}
+            aria-pressed={paired === pair}
+            onClick={() => setPaired(pair)}
+            className="flex-1 rounded-[2px] px-2 py-1.5 text-xs text-muted hover:text-ink aria-pressed:bg-surface-elevated aria-pressed:text-accent"
+          >
+            {pair ? "Two photos" : "Full spread"}
+          </button>
+        ))}
+      </div>
+      {paired ? (
+        <>
+          <div className="mx-auto grid max-w-72 grid-cols-2">
+            {(["left", "right"] as const).map((panel) => (
+              <button
+                key={panel}
+                type="button"
+                aria-pressed={side === panel}
+                disabled={disabled}
+                onClick={() => setSide(panel)}
+                className="rounded-[2px] border border-ink/15 bg-canvas-deep pt-2 text-xs text-muted hover:border-accent/60 aria-pressed:border-accent aria-pressed:text-accent"
+              >
+                {panel === "left" ? "Left panel" : "Right panel"}
+                {panels[panel] ? (
+                  <img
+                    src={panels[panel]}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className={`mt-2 aspect-square w-full object-contain ${panel === "left" ? "object-right" : "object-left"}`}
+                  />
+                ) : (
+                  <span aria-hidden="true" className="mt-2 grid aspect-square place-items-center text-xl">+</span>
+                )}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              disabled={disabled || !complete}
+              onClick={() => setPanels({ left: right, right: left })}
+              className="text-xs text-accent hover:text-ink disabled:opacity-50"
+            >
+              Swap sides
+            </button>
+            <button
+              type="button"
+              disabled={disabled || !complete || unchanged}
+              onClick={() => complete && onSave(left, right)}
+              className="rounded-[2px] bg-accent px-3 py-2 text-xs font-semibold text-canvas disabled:opacity-50"
+            >
+              Save gatefold
+            </button>
+          </div>
+          <p aria-live="polite" className="text-xs text-muted">
+            {complete
+              ? `Choose another photo to replace the ${side} panel.`
+              : left && left === right
+                ? "Choose a different photo for each panel."
+                : `Choose a photo for the ${side} panel.`}
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="text-[11px] text-dim">
+            Choose one photo of the full inside spread. Open it with the Gatefold button
+            in the Sleeve controls below the album art.
+          </p>
+          {image && !rightImage && (
+            <div className={embedded ? "rounded-[2px] border border-ink/[0.1] bg-canvas-deep p-2.5" : ""}>
+              <img
+                src={image}
+                alt="Current gatefold interior"
+                referrerPolicy="no-referrer"
+                className={embedded ? "max-h-36 w-full object-contain" : "h-20 max-w-full object-contain"}
+              />
+            </div>
+          )}
+        </>
+      )}
+      <DiscogsArtworkPicker
+        key={paired ? "panels" : "spread"}
+        releaseId={releaseId}
+        disabled={disabled}
+        selected={paired ? panels[side] : rightImage ? null : image}
+        defaultOpen={paired && !rightImage}
+        browseLabel="Choose the gatefold interior from this pressing's Discogs photos"
+        onSelect={(url) => {
+          if (!paired) return onSave(url);
+          setPanels({ ...panels, [side]: url });
+          if (side === "left" && !right) setSide("right");
+          if (side === "right" && !left) setSide("left");
+        }}
+      />
+    </>
+  );
+}
+
 export function CoverPickerBody({
   release,
   onUpdated,
   onClose,
   onGatefoldChange,
   gatefoldImage = null,
+  gatefoldRightImage = null,
   onBackCoverChange,
   backCoverImage = null,
   backCoverAutomatic = false,
@@ -203,13 +325,13 @@ export function CoverPickerBody({
     }
   };
 
-  const saveSleevePhoto = async (kind: "back" | "gatefold", url: string | null) => {
+  const saveSleevePhoto = async (kind: "back" | "gatefold", url: string | null, rightUrl?: string) => {
     setApplying(url ?? `${kind}-reset`);
     setError(null);
     try {
       if (kind === "gatefold") {
-        const res = await api.setGatefold(release.release_id, url);
-        onGatefoldChange?.(res.gatefold_image);
+        const res = await api.setGatefold(release.release_id, url, rightUrl);
+        onGatefoldChange?.(res.gatefold_image, res.gatefold_right_image ?? null);
       } else {
         const res = await api.setBackCover(release.release_id, url);
         onBackCoverChange?.(res.back_cover_image);
@@ -460,33 +582,14 @@ export function CoverPickerBody({
           </button>
         )}
       </div>
-      <p className="text-[11px] text-dim">
-        For a gatefold sleeve, choose one photo of the full inside spread. This adds
-        Open Gatefold to the dashboard and showcase.
-      </p>
-      {gatefoldImage && (
-        <div
-          className={
-            showSleeveSubTabs
-              ? "rounded-[2px] border border-ink/[0.1] bg-canvas-deep p-2.5"
-              : ""
-          }
-        >
-          <img
-            src={gatefoldImage}
-            alt="Current gatefold interior"
-            referrerPolicy="no-referrer"
-            className={showSleeveSubTabs ? "max-h-36 w-full object-contain" : "h-20 max-w-full object-contain"}
-          />
-        </div>
-      )}
-      <DiscogsArtworkPicker
-        key={`gatefold-${release.release_id}`}
+      <GatefoldPhotos
+        key={`${release.release_id}:${gatefoldImage}:${gatefoldRightImage}`}
         releaseId={release.release_id}
+        embedded={showSleeveSubTabs}
         disabled={applying !== null}
-        selected={gatefoldImage}
-        browseLabel="Choose the gatefold interior from this pressing's Discogs photos"
-        onSelect={(url) => saveSleevePhoto("gatefold", url)}
+        image={gatefoldImage}
+        rightImage={gatefoldRightImage}
+        onSave={(url, rightUrl) => saveSleevePhoto("gatefold", url, rightUrl)}
       />
     </div>
   );
@@ -707,6 +810,7 @@ export function CoverPickerModal({
   onClose,
   onGatefoldChange,
   gatefoldImage = null,
+  gatefoldRightImage = null,
   onBackCoverChange,
   backCoverImage = null,
   backCoverAutomatic = false,
@@ -784,6 +888,7 @@ export function CoverPickerModal({
           onClose={onClose}
           onGatefoldChange={onGatefoldChange}
           gatefoldImage={gatefoldImage}
+          gatefoldRightImage={gatefoldRightImage}
           onBackCoverChange={onBackCoverChange}
           backCoverImage={backCoverImage}
           backCoverAutomatic={backCoverAutomatic}
