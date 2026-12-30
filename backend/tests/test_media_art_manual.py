@@ -289,6 +289,50 @@ async def test_refresh_skips_manual_and_ai_scan_clears_manual(tmp_path: Path) ->
         assert len(ai_row["sources"]) == 2
 
 
+@pytest.mark.parametrize(
+    ("medium", "category", "prefix", "expected"),
+    [("CD", "discs", "face", 1), ("Vinyl", "labels", "label", 2)],
+)
+def test_swap_unused_crop_keeps_original_indices_and_sources(
+    tmp_path: Path, medium: str, category: str, prefix: str, expected: int
+) -> None:
+    settings = _make_settings(tmp_path)
+    store = VinylStore(settings.db_path)
+    _seed_release(store, 203, [{"name": medium, "qty": "1", "descriptions": []}])
+    media_dir = settings.data_dir / "covers" / "media"
+    media_dir.mkdir(parents=True, exist_ok=True)
+    first = f"rel_203_{prefix}_0_aaaaaaaa.jpg"
+    extra = f"rel_203_{prefix}_3_bbbbbbbb.jpg"
+    for name in (first, extra):
+        (media_dir / name).write_bytes(_record())
+    source = "https://i.discogs.com/alternate.jpg"
+    store.upsert_media_art(
+        203,
+        source_key="test",
+        art={category: [first, "", "", extra]},
+        sources={extra: {"url": source}},
+    )
+    app = create_app(settings=settings, store=store)
+    with TestClient(app) as client:
+        path = "/api/covers/203/media-art"
+        slots = client.get(f"{path}/slots").json()["slots"]
+        assert [s["slot"] for s in slots] == [*range(expected), 3]
+        assert slots[-1]["unused"] and slots[-1]["category"] == category
+        assert slots[-1]["filename"] == extra
+        order = [3, *range(1, expected), 0]
+        result = client.put(f"{path}/order", json={"category": category, "order": order})
+        swapped = result.json()["slots"]
+        assert swapped[0]["source_url"] == source
+        assert not swapped[0]["unused"]
+        assert swapped[-1]["filename"] == first
+        assert (media_dir / first).is_file()
+        # A missing active file must not shift the unused crop onto the stage.
+        (media_dir / extra).rename(tmp_path / extra)
+        state = client.get(f"{path}/slots").json()
+        assert state["media_art"][category][:expected] == [""] * expected
+        assert state["slots"][-1]["filename"] == first
+
+
 def test_slots_crop_order_endpoints_and_ssrf_guard(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     store = VinylStore(settings.db_path)

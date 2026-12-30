@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowLeftRight, ArrowRight, ChevronDown, ChevronUp, Crop, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
+import { MAX_PRESSING_DISCS } from "../lib/vinylPressing";
 import type {
   MediaArtCategory,
   MediaArtSlotInfo,
@@ -17,17 +18,6 @@ interface MediaArtSlotsManagerProps {
   onUpdated: (res: MediaArtSlotsResponse) => void;
   onToast?: (msg: string) => void;
   onError?: (msg: string | null) => void;
-}
-
-function buildCategoryOrder(
-  slots: MediaArtSlotInfo[],
-  category: MediaArtCategory,
-): Array<number | null> {
-  const maxSlot = slots
-    .filter((s) => s.category === category)
-    .reduce((acc, s) => Math.max(acc, s.slot), -1);
-  if (maxSlot < 0) return [];
-  return Array.from({ length: maxSlot + 1 }, (_, i) => i);
 }
 
 export function MediaArtSlotsManager({
@@ -150,7 +140,7 @@ export function MediaArtSlotsManager({
       setData(res);
       setSwapSource(null);
       onUpdated(res);
-      const count = res.slots.filter((s) => Boolean(s.url)).length;
+      const count = res.slots.filter((s) => !s.unused && s.url).length;
       onToast?.(`CV re-detect found ${count} ${count === 1 ? "side" : "sides"}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "CV re-detect failed";
@@ -172,10 +162,16 @@ export function MediaArtSlotsManager({
     return null;
   };
 
+  const unused = slots.filter((s) => s.unused);
+  const physicalCount = slots.length - unused.length;
+  const unusedIndices = (category: MediaArtCategory) =>
+    unused.filter((s) => s.category === category).map((s) => s.slot);
+
   const handleSwapPair = (a: MediaArtSlotInfo, b: MediaArtSlotInfo) => {
     if (a.category !== b.category || a.slot === b.slot) return;
-    const order = buildCategoryOrder(slots, a.category);
-    if (a.slot >= order.length || b.slot >= order.length) return;
+    // The order replaces the entire category. Preserve gaps and all other crops.
+    const length = Math.max(physicalCount - 1, ...unusedIndices(a.category)) + 1;
+    const order = Array.from({ length }, (_, i) => i);
     const tmp = order[a.slot];
     order[a.slot] = order[b.slot];
     order[b.slot] = tmp;
@@ -183,9 +179,12 @@ export function MediaArtSlotsManager({
   };
 
   const handleClear = (slot: MediaArtSlotInfo) => {
-    const order = buildCategoryOrder(slots, slot.category);
-    if (slot.slot >= order.length) return;
+    const order: Array<number | null> = Array.from({ length: physicalCount }, (_, i) => i);
     order[slot.slot] = null;
+    if (slot.category !== "shells") {
+      // Keep the crop available for a later swap, compacting gaps only in the unused tail.
+      order.push(...unusedIndices(slot.category), slot.slot);
+    }
     void applyOrder(slot.category, order, `Cleared ${slot.label}`);
   };
 
@@ -253,7 +252,7 @@ export function MediaArtSlotsManager({
           {swapSource && (
             <div className="flex items-center gap-2 rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/10 px-2.5 py-1">
               <span className="font-mono text-[10px] text-[#e6c38d]">
-                Tap another side to swap with {swapSource.label}
+                Tap another tile to swap with {swapSource.label}
               </span>
               <button
                 type="button"
@@ -295,6 +294,11 @@ export function MediaArtSlotsManager({
         </div>
       </div>
 
+      {unused.length > 0 && (!denseGrid || slotsExpanded) && (
+        <p className="mb-2 text-xs text-[var(--muted)]">
+          Use the arrows or Swap to put unused artwork on the stage.
+        </p>
+      )}
       {(!denseGrid || slotsExpanded) && (
       <div
         className={
@@ -318,10 +322,14 @@ export function MediaArtSlotsManager({
             swapSource !== null && swapSource.category !== slot.category;
 
           const isShell = slot.category === "shells";
+          const canUnassign = isShell ||
+            physicalCount + unusedIndices(slot.category).length < 2 * MAX_PRESSING_DISCS;
           return (
             <div
               key={`${slot.category}-${slot.slot}`}
-              data-testid={`media-art-slot-${slot.slot}`}
+              data-testid={slot.unused
+                ? `media-art-unused-${slot.category}-${slot.slot}`
+                : `media-art-slot-${slot.slot}`}
               onClick={() => {
                 if (isSwapTarget && swapSource && !busy) {
                   handleSwapPair(swapSource, slot);
@@ -395,7 +403,7 @@ export function MediaArtSlotsManager({
                 </button>
                 <button
                   type="button"
-                  title={isSwapSource ? "Cancel swap" : "Swap with another side"}
+                  title={isSwapSource ? "Cancel swap" : "Swap with another tile"}
                   aria-label={`Swap ${slot.label}`}
                   aria-pressed={isSwapSource}
                   disabled={busy}
@@ -416,7 +424,7 @@ export function MediaArtSlotsManager({
                 >
                   <ArrowLeftRight className="h-3.5 w-3.5" />
                 </button>
-                {!isShell && (
+                {!isShell && !slot.unused && (
                   <button
                     type="button"
                     title="Adjust circle crop"
@@ -428,16 +436,20 @@ export function MediaArtSlotsManager({
                     <Crop className="h-3.5 w-3.5" />
                   </button>
                 )}
-                <button
-                  type="button"
-                  title="Clear slot"
-                  aria-label={`Clear ${slot.label}`}
-                  disabled={busy || !slot.url}
-                  onClick={() => handleClear(slot)}
-                  className={`inline-flex ${slotBtnSize} items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.72)] transition hover:border-[#d98276]/60 hover:text-[#d98276] disabled:cursor-not-allowed disabled:opacity-30`}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                {!slot.unused && (
+                  <button
+                    type="button"
+                    title={isShell ? "Clear slot" : canUnassign
+                      ? "Move to unused artwork"
+                      : "No space for unused artwork"}
+                    aria-label={`Clear ${slot.label}`}
+                    disabled={busy || !slot.url || !canUnassign}
+                    onClick={() => handleClear(slot)}
+                    className={`inline-flex ${slotBtnSize} items-center justify-center rounded-[2px] border border-[rgba(246,241,232,0.16)] text-[rgba(246,241,232,0.72)] transition hover:border-[#d98276]/60 hover:text-[#d98276] disabled:cursor-not-allowed disabled:opacity-30`}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             </div>
           );

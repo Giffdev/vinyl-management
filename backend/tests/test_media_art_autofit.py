@@ -471,15 +471,18 @@ def test_ai_autofit_all_parallel_partial_failure_legacy_recovery_and_empty(tmp_p
     # Seed release 400 with 2 slots sharing url_a (tests fetch dedup) + 1 bad box partial failure
     f0 = "rel_400_label_0_11111111.jpg"
     f1 = "rel_400_label_1_22222222.jpg"
+    extra = "rel_400_label_2_33333333.jpg"
     (media_dir / f0).write_bytes(photo_a)
     (media_dir / f1).write_bytes(photo_b)
+    (media_dir / extra).write_bytes(photo_b)
     store.upsert_media_art(
         400,
         source_key="4:hash400",
-        art={"labels": [f0, f1], "discs": [], "shells": []},
+        art={"labels": [f0, f1, extra], "discs": [], "shells": []},
         sources={
             f0: {"url": url_a, "cx": 0.5, "cy": 0.5, "r": 0.4, "kind": "round_label_closeup"},
             f1: {"url": url_a, "cx": 0.5, "cy": 0.5, "r": 0.4, "kind": "round_label_closeup"},
+            extra: {"url": url_b, "cx": 0.5, "cy": 0.5, "r": 0.4, "kind": "round_label_closeup"},
         },
     )
 
@@ -562,6 +565,8 @@ def test_ai_autofit_all_parallel_partial_failure_legacy_recovery_and_empty(tmp_p
         assert d400["skipped"] == 1
         assert d400["manual"] is True
         assert d400["slots"][1]["filename"] == f1
+        assert d400["slots"][2]["filename"] == extra
+        assert url_b not in fetch_counts
         assert (media_dir / f1).is_file()
         assert not (media_dir / f0).exists()
         assert fetch_counts[url_a] == 1

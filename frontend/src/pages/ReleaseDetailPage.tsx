@@ -2267,7 +2267,7 @@ export function ReleaseDetailPage({
           : cur,
       );
       setSlotsRefreshSeq((n) => n + 1);
-      const count = res.slots.filter((s) => Boolean(s.url)).length;
+      const count = res.slots.filter((s) => !s.unused && s.url).length;
       showToast(`CV re-detect found ${count} ${count === 1 ? "side" : "sides"}`);
       onChanged();
     } catch (err) {
