@@ -138,6 +138,7 @@ function Harness({
   gatefoldRightSrc = null,
   withFlipDisc = false,
   flipDiscDisabled = false,
+  innerSleeves,
 }: {
   initialActive?: number;
   initialFace?: DiscFace;
@@ -155,6 +156,7 @@ function Harness({
   gatefoldRightSrc?: string | null;
   withFlipDisc?: boolean;
   flipDiscDisabled?: boolean;
+  innerSleeves?: import("../types").InnerSleeve[];
 }) {
   const [active, setActive] = useState(initialActive);
   const [face, setFace] = useState<DiscFace>(initialFace);
@@ -219,6 +221,7 @@ function Harness({
         backCoverSrc={backCoverSrc}
         gatefoldSrc={gatefoldSrc}
         gatefoldRightSrc={gatefoldRightSrc}
+        innerSleeves={innerSleeves}
         pressing={pressing}
         activeDiscIdx={active}
         activeDiscFace={face}
@@ -1563,6 +1566,42 @@ describe("VinylStage drag pull-out", () => {
     const dialog = openArtwork(screen.getByRole("button", { name: "Zoom disc" }));
     expect(dialog).toHaveTextContent("SIDE A");
     expect(dialog.querySelector('[src="/hidden.jpg"], [href="/hidden.jpg"]')).toBeNull();
+  });
+
+  it("offers Inner sleeve only in the pulled-out LP's Disc controls when it has art", () => {
+    const sleeves = [{ front: null, back: null }, { front: null, back: "second.jpg" }];
+    render(<Harness innerSleeves={sleeves} withFlipDisc backCoverSrc="jacket.jpg" />);
+    expect(screen.queryByText("Inner sleeve")).toBeNull();
+    fireEvent.click(screen.getByTestId("ctrl-d0-front"));
+    expect(screen.queryByText("Inner sleeve")).toBeNull();
+    fireEvent.click(screen.getByTestId("ctrl-d1-front"));
+    const controls = within(screen.getByRole("group", { name: "Disc controls" }));
+    expect(controls.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Flip to Side D", "Inner sleeve", "Zoom", "Put disc back",
+    ]);
+    expect(screen.getAllByText("Inner sleeve")).toHaveLength(1);
+    fireEvent.click(controls.getByRole("button", { name: "Put disc back" }));
+    expect(screen.queryByText("Inner sleeve")).toBeNull();
+  });
+
+  it("opens the active LP's inner sleeve and handles missing discs and one-sided art", () => {
+    const sleeves = [
+      { front: null, back: null },
+      { front: null, back: "second.jpg" },
+      { front: "third.jpg", back: "reverse.jpg" },
+    ];
+    const onSelect = vi.fn();
+    const { rerender } = render(<Harness initialActive={2} innerSleeves={sleeves} onSelectSpy={onSelect} />);
+    openArtwork(screen.getByRole("button", { name: "Inner sleeve" }));
+    expect(screen.getByAltText("LP 3 inner sleeve front")).toHaveAttribute("src", "third.jpg");
+    fireEvent.click(screen.getByText("Flip sleeve"));
+    expect(screen.getByAltText("LP 3 inner sleeve back")).toHaveAttribute("src", "reverse.jpg");
+    fireEvent.change(screen.getByLabelText("View inner sleeve for"), { target: { value: "1" } });
+    expect(screen.getByAltText("LP 2 inner sleeve back")).toHaveAttribute("src", "second.jpg");
+    expect(screen.queryByText("Flip sleeve")).toBeNull();
+    expect(onSelect).not.toHaveBeenCalled();
+    rerender(<Harness releaseId={42} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("opens only a chosen gatefold, leaving the disc in place and resetting on navigation", () => {

@@ -304,6 +304,14 @@ CREATE TABLE IF NOT EXISTS gatefold_interiors (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS inner_sleeve_picks (
+    release_id INTEGER NOT NULL,
+    disc INTEGER NOT NULL,
+    face TEXT NOT NULL,
+    image_url TEXT NOT NULL,
+    PRIMARY KEY (release_id, disc, face)
+);
+
 CREATE TABLE IF NOT EXISTS release_editions (
     release_id INTEGER PRIMARY KEY,
     edition_number TEXT,
@@ -2724,6 +2732,41 @@ class VinylStore:
                 (release_id, image_url, right_image_url, utc_now_iso()),
             )
 
+    def list_inner_sleeve_picks(
+        self, release_id: int | None = None
+    ) -> dict[int, dict[tuple[int, str], str]]:
+        query = "SELECT release_id, disc, face, image_url FROM inner_sleeve_picks"
+        picks: dict[int, dict[tuple[int, str], str]] = {}
+        with self.connect() as conn:
+            rows = (
+                conn.execute(query)
+                if release_id is None
+                else conn.execute(query + " WHERE release_id = ?", (release_id,))
+            )
+            for rid, disc, face, url in rows:
+                picks.setdefault(rid, {})[disc, face] = url
+        return picks
+
+    def set_inner_sleeve_pick(
+        self, release_id: int, disc: int, face: str, image_url: str | None
+    ) -> None:
+        """An empty string hides this face; None restores automatic detection."""
+        with self.connect() as conn:
+            if image_url is None:
+                conn.execute(
+                    "DELETE FROM inner_sleeve_picks WHERE release_id=? AND disc=? AND face=?",
+                    (release_id, disc, face),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO inner_sleeve_picks (release_id, disc, face, image_url)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(release_id, disc, face) DO UPDATE SET image_url=excluded.image_url
+                    """,
+                    (release_id, disc, face, image_url),
+                )
+
     # ── Numbered Release Editions ────────────────────────────────────────────
     @staticmethod
     def _row_to_edition(row: sqlite3.Row) -> dict[str, Any]:
@@ -2918,6 +2961,7 @@ class VinylStore:
             value = raw.get(key)
             art[key] = [n for n in value if isinstance(n, str)] if isinstance(value, list) else []
         back_cover = raw.get("back_cover")
+        inner_sleeves = raw.get("inner_sleeves")
         raw_sources = raw.get("sources")
         sources: dict[str, dict[str, Any]] = {}
         if isinstance(raw_sources, dict):
@@ -2929,6 +2973,7 @@ class VinylStore:
             "source_key": str(row["source_key"]),
             "art": art,
             "back_cover": back_cover if isinstance(back_cover, str) and back_cover else None,
+            "inner_sleeves": inner_sleeves if isinstance(inner_sleeves, list) else [],
             "sources": sources,
             "manual": bool(raw.get("manual", False)),
             "updated_at": str(row["updated_at"]),
@@ -2954,12 +2999,15 @@ class VinylStore:
         source_key: str,
         art: dict[str, list[str]],
         back_cover: str | None = None,
+        inner_sleeves: list[str] | None = None,
         sources: dict[str, dict[str, Any]] | None = None,
         manual: bool = False,
     ) -> None:
         stored: dict[str, Any] = dict(art)
         if back_cover:
             stored["back_cover"] = back_cover
+        if inner_sleeves:
+            stored["inner_sleeves"] = inner_sleeves
         if sources:
             stored["sources"] = sources
         if manual:

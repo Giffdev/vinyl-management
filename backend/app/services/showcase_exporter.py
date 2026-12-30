@@ -27,9 +27,11 @@ from app.services.media import (
 )
 from app.services.media_art import (
     effective_back_cover,
+    effective_inner_sleeves,
     media_art_enabled,
     media_art_files,
     media_art_urls,
+    vinyl_sleeve_count,
 )
 from app.services.palette import (
     TRUE_PALETTES_CACHE_NAME,
@@ -466,6 +468,7 @@ def build_showcase_payload(
     pressing_overrides = store.list_pressing_overrides()
     back_covers = store.list_back_covers()
     gatefold_interiors = store.list_gatefold_interiors()
+    sleeve_picks = store.list_inner_sleeve_picks()
     editions_map = store.list_release_editions()
     series_map = store.list_release_series()
     palettes = store.list_cover_palettes()
@@ -646,6 +649,7 @@ def build_showcase_payload(
             gatefold_right is not None and not discogs_image_url(gatefold_right)
         ):
             gatefold = gatefold_right = None
+        back_cover, _ = effective_back_cover(back_covers.get(rid), media_row)
         media_art = media_art_urls(rid, media_row, "./covers/media/", media_dir=media_dir)
         for names in (media_art_files(rid, media_row, media_dir=media_dir) or {}).values():
             for name in names:
@@ -666,12 +670,23 @@ def build_showcase_payload(
                 "labels": labels,
                 "formats": formats,
                 "cover_image": cover_url,
-                "back_cover_image": effective_back_cover(back_covers.get(rid), media_row)[0],
+                "back_cover_image": back_cover,
                 "thumb": thumb_url,
                 "cover_thumb_512": cover_thumb_512,
                 "cover_thumb_160": cover_thumb_160,
                 "gatefold_image": gatefold,
                 "gatefold_right_image": gatefold_right,
+                "inner_sleeves": [
+                    {"front": sleeve.front, "back": sleeve.back}
+                    for sleeve in effective_inner_sleeves(
+                        vinyl_sleeve_count(rel, pressing_override),
+                        sleeve_picks.get(rid, {}),
+                        media_row,
+                        jacket_back=back_cover,
+                        gatefold=gatefold,
+                        gatefold_right=gatefold_right,
+                    )
+                ],
                 "cover_palette": cover_palette,
                 "series": series_tag,
                 "pressing_override": pressing_override,

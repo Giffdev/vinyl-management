@@ -1766,6 +1766,7 @@ export function ShowcaseReleaseDetail({
               backCoverSrc={release.back_cover_image ?? null}
               gatefoldSrc={release.gatefold_image}
               gatefoldRightSrc={release.gatefold_right_image}
+              innerSleeves={release.inner_sleeves}
               pressing={stagePressing}
               activeDiscIdx={activeDiscIdx}
               activeDiscFace={discFace}

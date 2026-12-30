@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
@@ -15,6 +17,8 @@ from app.models import (
     CoverUploadInput,
     GatefoldInput,
     GatefoldResponse,
+    InnerSleeve,
+    InnerSleeveInput,
     MediaArtAIAssistRequest,
     MediaArtAIReviewResponse,
     MediaArtAIScanRequest,
@@ -27,6 +31,7 @@ from app.models import (
     MediaArtCropInput,
     MediaArtInfo,
     MediaArtOrderInput,
+    MediaArtRescanResponse,
     MediaArtSlotInfo,
     MediaArtSlotsResponse,
     MediaArtStateInput,
@@ -44,7 +49,12 @@ from app.services.cover_service import (
 )
 from app.services.discogs_client import DiscogsError
 from app.services.llm_client import LLMError, LLMNotConfiguredError
-from app.services.media_art import MediaArtFetchError, release_media_art_state
+from app.services.media_art import (
+    MediaArtFetchError,
+    release_inner_sleeves,
+    release_media_art_state,
+    vinyl_sleeve_count,
+)
 
 router = APIRouter(prefix="/covers", tags=["covers"])
 
@@ -124,6 +134,7 @@ async def ai_scan_release_media_art(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return MediaArtAIScanResponse(
         release_id=result["release_id"],
+        inner_sleeves=release_inner_sleeves(request.app.state.store, rel),
         media_art=MediaArtInfo(**result["media_art"]) if result["media_art"] else None,
         media_art_hidden=result["media_art_hidden"],
         back_cover_image=result["back_cover_image"],
@@ -160,11 +171,16 @@ async def set_back_cover(
 ) -> BackCoverResponse:
     """Picks the Discogs photo shown when the cover is flipped over, or clears it."""
     store = request.app.state.store
-    if not store.get_release_by_id(release_id):
+    release = store.get_release_by_id(release_id)
+    if not release:
         raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
     store.set_back_cover(release_id, payload.image_url)
     request.app.state.showcase_exporter.schedule_export()
-    return BackCoverResponse(release_id=release_id, back_cover_image=payload.image_url)
+    return BackCoverResponse(
+        release_id=release_id,
+        back_cover_image=payload.image_url,
+        inner_sleeves=release_inner_sleeves(store, release),
+    )
 
 
 @router.put("/{release_id}/gatefold", response_model=GatefoldResponse)
@@ -172,7 +188,8 @@ async def set_gatefold_interior(
     release_id: int, payload: GatefoldInput, request: Request
 ) -> GatefoldResponse:
     store = request.app.state.store
-    if not store.get_release_by_id(release_id):
+    release = store.get_release_by_id(release_id)
+    if not release:
         raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
     store.set_gatefold_interior(release_id, payload.image_url, payload.right_image_url)
     request.app.state.showcase_exporter.schedule_export()
@@ -180,7 +197,31 @@ async def set_gatefold_interior(
         release_id=release_id,
         gatefold_image=payload.image_url,
         gatefold_right_image=payload.right_image_url,
+        inner_sleeves=release_inner_sleeves(store, release),
     )
+
+
+@router.put("/{release_id}/inner-sleeves/{disc}/{face}")
+async def set_inner_sleeve(
+    release_id: int,
+    disc: int,
+    face: Literal["front", "back"],
+    payload: InnerSleeveInput,
+    request: Request,
+) -> list[InnerSleeve]:
+    store = request.app.state.store
+    release = store.get_release_by_id(release_id)
+    if not release:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    if not 1 <= disc <= vinyl_sleeve_count(release, store.get_pressing_override(release_id)):
+        raise HTTPException(status_code=422, detail="Choose a vinyl disc on this release")
+    if payload.automatic and payload.image_url is not None:
+        raise HTTPException(status_code=422, detail="Choose a photo or use automatic detection")
+    store.set_inner_sleeve_pick(
+        release_id, disc, face, None if payload.automatic else payload.image_url or ""
+    )
+    request.app.state.showcase_exporter.schedule_export()
+    return release_inner_sleeves(store, release)
 
 
 @router.put("/{release_id}/media-art", response_model=MediaArtStateResponse)
@@ -203,10 +244,10 @@ async def set_media_art_state(
     )
 
 
-@router.post("/{release_id}/media-art/rescan", response_model=MediaArtSlotsResponse)
+@router.post("/{release_id}/media-art/rescan", response_model=MediaArtRescanResponse)
 async def rescan_release_media_art(
     release_id: int, request: Request
-) -> MediaArtSlotsResponse:
+) -> MediaArtRescanResponse:
     """Forces a fresh free CV detection pass for one release, bypassing cache and manual lock."""
     rel = request.app.state.store.get_release_by_id(release_id)
     if not rel:
@@ -219,8 +260,9 @@ async def rescan_release_media_art(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (DiscogsError, MediaArtFetchError) as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return MediaArtSlotsResponse(
+    return MediaArtRescanResponse(
         release_id=data["release_id"],
+        inner_sleeves=release_inner_sleeves(request.app.state.store, rel),
         media_art=MediaArtInfo(**data["media_art"]) if data["media_art"] else None,
         media_art_hidden=data["media_art_hidden"],
         manual=data["manual"],

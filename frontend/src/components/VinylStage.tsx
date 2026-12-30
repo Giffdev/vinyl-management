@@ -31,9 +31,11 @@ import {
   type VinylPackaging,
   type VinylPressingSpec,
 } from "../lib/vinylPressing";
+import type { InnerSleeve } from "../types";
 import { ArtworkZoom } from "./ArtworkZoom";
 import { CoverArt } from "./CoverArt";
 import { GatefoldInterior } from "./GatefoldInterior";
+import { InnerSleeveViewer } from "./InnerSleeveViewer";
 import { StageControlButton, StageControlGroup } from "./StageControls";
 import {
   CassetteCase,
@@ -56,6 +58,7 @@ interface VinylStageProps {
   backCoverSrc?: string | null;
   gatefoldSrc?: string | null;
   gatefoldRightSrc?: string | null;
+  innerSleeves?: InnerSleeve[];
   pressing: VinylPressingSpec;
   activeDiscIdx: number;
   activeDiscFace?: DiscFace;
@@ -353,6 +356,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     backCoverSrc = null,
     gatefoldSrc,
     gatefoldRightSrc,
+    innerSleeves,
     pressing,
     activeDiscIdx,
     activeDiscFace = "front",
@@ -2720,6 +2724,14 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                       : `Flip disc to ${flipTargetLabel}`
                   }
                   onClick={onFlipDisc}
+                />
+              )}
+              {pressing.isVinyl && !activeDisc.medium && innerSleeves && (
+                <InnerSleeveViewer
+                  key={`${releaseId}:${activeDiscIdx}`}
+                  title={title}
+                  sleeves={innerSleeves.slice(0, pressing.discCount)}
+                  activeDiscIdx={activeDiscIdx}
                 />
               )}
               <StageControlButton

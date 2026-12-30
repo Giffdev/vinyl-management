@@ -1,10 +1,10 @@
 import { BookOpen, Check, ExternalLink, Link2, RotateCcw, RotateCw, Search, Sparkles, Upload, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
-import type { CoverCandidate, CoverCandidatesResponse, ReleaseSummary } from "../types";
+import type { CoverCandidate, CoverCandidatesResponse, InnerSleeve, ReleaseSummary } from "../types";
 import { CoverArt } from "./CoverArt";
 import { DiscogsArtworkPicker } from "./DiscogsArtworkPicker";
 
@@ -16,6 +16,8 @@ interface GatefoldProps {
 
 export interface CoverPickerBodyProps extends GatefoldProps {
   release: ReleaseSummary;
+  innerSleeveEditor?: ReactNode;
+  onInnerSleevesRefresh?: (sleeves: InnerSleeve[]) => void;
   onUpdated: () => void;
   onClose?: () => void;
   /** With this, the picker also selects the Discogs photo shown when the cover is flipped over. */
@@ -179,6 +181,8 @@ function GatefoldPhotos({ releaseId, image, rightImage, embedded, disabled, onSa
 
 export function CoverPickerBody({
   release,
+  innerSleeveEditor,
+  onInnerSleevesRefresh,
   onUpdated,
   onClose,
   onGatefoldChange,
@@ -190,7 +194,7 @@ export function CoverPickerBody({
   embedded = false,
 }: CoverPickerBodyProps) {
   const showSleeveSubTabs = Boolean(embedded && (onBackCoverChange || onGatefoldChange));
-  const [sleeveTab, setSleeveTab] = useState<"front" | "back" | "gatefold">("front");
+  const [sleeveTab, setSleeveTab] = useState<"front" | "back" | "gatefold" | "inner">("front");
   const [data, setData] = useState<CoverCandidatesResponse | null>(null);
   const [query, setQuery] = useState("");
   const [customUrl, setCustomUrl] = useState("");
@@ -331,9 +335,11 @@ export function CoverPickerBody({
     try {
       if (kind === "gatefold") {
         const res = await api.setGatefold(release.release_id, url, rightUrl);
+        if (res.inner_sleeves) onInnerSleevesRefresh?.(res.inner_sleeves);
         onGatefoldChange?.(res.gatefold_image, res.gatefold_right_image ?? null);
       } else {
         const res = await api.setBackCover(release.release_id, url);
+        if (res.inner_sleeves) onInnerSleevesRefresh?.(res.inner_sleeves);
         onBackCoverChange?.(res.back_cover_image);
       }
       onClose?.();
@@ -348,7 +354,7 @@ export function CoverPickerBody({
   const currentSource = data?.current_source ?? release.cover_source ?? "discogs";
   const currentCoverUrl = data?.current_cover_url ?? release.cover_image;
   const isOverridden = currentSource !== "discogs";
-  const effectiveSleeveTab: "front" | "back" | "gatefold" = !showSleeveSubTabs
+  const effectiveSleeveTab = !showSleeveSubTabs || (sleeveTab === "inner" && !innerSleeveEditor)
     ? "front"
     : sleeveTab === "back" && !onBackCoverChange
       ? "front"
@@ -699,7 +705,7 @@ export function CoverPickerBody({
   );
 
   const subTabColsClass =
-    onBackCoverChange && onGatefoldChange ? "grid-cols-3" : "grid-cols-2";
+    onBackCoverChange && onGatefoldChange && !innerSleeveEditor ? "grid-cols-3" : "grid-cols-2";
 
   return (
     <div className={embedded ? "space-y-5" : "flex-1 space-y-5 overflow-y-auto overscroll-contain p-5"}>
@@ -767,6 +773,17 @@ export function CoverPickerBody({
               )}
             </button>
           )}
+          {innerSleeveEditor && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveSleeveTab === "inner"}
+              onClick={() => setSleeveTab("inner")}
+              className="rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] text-muted hover:text-ink aria-selected:bg-accent aria-selected:font-semibold aria-selected:text-canvas"
+            >
+              Inner sleeves
+            </button>
+          )}
         </div>
       )}
 
@@ -786,7 +803,7 @@ export function CoverPickerBody({
           <div role="tabpanel" aria-label="Back Cover">
             {backCoverSection}
           </div>
-        ) : (
+        ) : effectiveSleeveTab === "inner" ? innerSleeveEditor : (
           <div role="tabpanel" aria-label="Gatefold">
             {gatefoldSection}
           </div>

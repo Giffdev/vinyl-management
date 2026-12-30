@@ -2188,6 +2188,7 @@ export function ReleaseDetailPage({
               media_art: res.media_art,
               media_art_hidden: res.media_art_hidden,
               media_art_ai_model: res.model_used,
+              inner_sleeves: res.inner_sleeves ?? cur.inner_sleeves,
               back_cover_image: res.back_cover_image,
               back_cover_automatic: res.back_cover_automatic,
             }
@@ -2259,6 +2260,7 @@ export function ReleaseDetailPage({
         cur && cur.release_id === targetReleaseId
           ? {
               ...cur,
+              inner_sleeves: res.inner_sleeves ?? cur.inner_sleeves,
               media_art: res.media_art,
               media_art_hidden: res.media_art_hidden,
             }
@@ -3037,6 +3039,7 @@ export function ReleaseDetailPage({
                 backCoverSrc={activeDetail?.back_cover_image ?? null}
                 gatefoldSrc={activeDetail?.gatefold_image}
                 gatefoldRightSrc={activeDetail?.gatefold_right_image}
+                innerSleeves={activeDetail?.inner_sleeves}
                 pressing={stagePressing}
                 activeDiscIdx={activeDiscIdx}
                 activeDiscFace={discFace}
@@ -4973,6 +4976,13 @@ export function ReleaseDetailPage({
             }
             onChanged();
             showToast("Cover updated");
+          }}
+          onInnerSleevesChange={(inner_sleeves) => {
+            if (isSandbox) {
+              persistSandboxPatch({ inner_sleeves });
+            } else {
+              setDetail((cur) => cur && cur.release_id === releaseId ? { ...cur, inner_sleeves } : cur);
+            }
           }}
           onGatefoldChange={(url, rightUrl = null) => {
             const gatefold = { gatefold_image: url, gatefold_right_image: rightUrl };

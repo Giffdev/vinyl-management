@@ -14,6 +14,7 @@ import type {
   DiscogsUpdateInput,
   EditionBackfillResponse,
   InboxItem,
+  InnerSleeve,
   JobType,
   ManualTriageMatchInput,
   MediaArtAIReviewResponse,
@@ -283,15 +284,26 @@ export const api = {
       method: "POST",
     }),
   setBackCover: (releaseId: number, imageUrl: string | null) =>
-    request<{ release_id: number; back_cover_image: string | null }>(
+    request<{ release_id: number; back_cover_image: string | null; inner_sleeves?: InnerSleeve[] }>(
       `/api/covers/${releaseId}/back`,
       { method: "PUT", body: JSON.stringify({ image_url: imageUrl }) },
     ),
   setGatefold: (releaseId: number, imageUrl: string | null, rightImageUrl?: string) =>
-    request<{ release_id: number; gatefold_image: string | null; gatefold_right_image?: string | null }>(
+    request<{
+      release_id: number;
+      gatefold_image: string | null;
+      gatefold_right_image?: string | null;
+      inner_sleeves?: InnerSleeve[];
+    }>(
       `/api/covers/${releaseId}/gatefold`,
       { method: "PUT", body: JSON.stringify({ image_url: imageUrl, right_image_url: rightImageUrl }) },
     ),
+  setInnerSleeve: (
+    releaseId: number, disc: number, face: "front" | "back", imageUrl: string | null, automatic = false,
+  ) =>
+    request<InnerSleeve[]>(`/api/covers/${releaseId}/inner-sleeves/${disc}/${face}`, {
+      method: "PUT", body: JSON.stringify({ image_url: imageUrl, automatic }),
+    }),
   getCoverCandidates: (releaseId: number, query?: string) =>
     request<CoverCandidatesResponse>(
       `/api/covers/${releaseId}/candidates${query ? `?q=${encodeURIComponent(query)}` : ""}`,

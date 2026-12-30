@@ -410,12 +410,23 @@ class MediaArtSlotInfo(BaseModel):
     kind: str | None = None
 
 
+class InnerSleeve(BaseModel):
+    front: str | None = None
+    back: str | None = None
+    front_override: bool = False
+    back_override: bool = False
+
+
 class MediaArtSlotsResponse(BaseModel):
     release_id: int
     media_art: MediaArtInfo | None = None
     media_art_hidden: bool = False
     manual: bool = False
     slots: list[MediaArtSlotInfo] = Field(default_factory=list)
+
+
+class MediaArtRescanResponse(MediaArtSlotsResponse):
+    inner_sleeves: list[InnerSleeve]
 
 
 class MediaArtCropInput(BaseModel):
@@ -503,6 +514,7 @@ class MediaArtAIScanRequest(BaseModel):
 
 class MediaArtAIScanResponse(BaseModel):
     release_id: int
+    inner_sleeves: list[InnerSleeve] = Field(default_factory=list)
     media_art: MediaArtInfo | None = None
     media_art_hidden: bool = False
     back_cover_image: str | None = None
@@ -570,18 +582,25 @@ class GatefoldInput(SleevePhotoInput):
         return self
 
 
+class InnerSleeveInput(SleevePhotoInput):
+    automatic: bool = False
+
+
 class BackCoverResponse(BaseModel):
     release_id: int
     back_cover_image: str | None = None
+    inner_sleeves: list[InnerSleeve]
 
 
 class GatefoldResponse(BaseModel):
     release_id: int
     gatefold_image: str | None = None
     gatefold_right_image: str | None = None
+    inner_sleeves: list[InnerSleeve]
 
 
 class ReleaseDetail(ReleaseSummary):
+    inner_sleeves: list[InnerSleeve] = Field(default_factory=list)
     tracklist: list[TrackItem]
     identifiers: list[IdentifierItem]
     community: CommunityInfo
