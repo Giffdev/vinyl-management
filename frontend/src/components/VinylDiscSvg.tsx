@@ -11,7 +11,7 @@ import {
   renderStaticLiquidFrame,
 } from "../lib/liquidSim";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
-import type { VinylDiscSpec } from "../lib/vinylPressing";
+import { getDiscFaceImage, type VinylDiscSpec } from "../lib/vinylPressing";
 import { OpticalDiscSvg } from "./OpticalDiscSvg";
 import {
   buildDiscTextureKey,
@@ -704,7 +704,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   );
   const seed = patternSeed ?? uid;
   const reducedMotion = prefersReducedMotion();
-  const animateLiquid = !mini && !reducedMotion;
+  const animateLiquid = !mini && !reducedMotion && liveLiquid !== false;
 
   const c = 132;
   const R = 129;
@@ -719,7 +719,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   const activeArtMode = isBackFace ? disc.backArtMode : disc.frontArtMode;
   const isBlankFace = activeArtMode === "blank";
   const [failedArt, setFailedArt] = useState<string | null>(null);
-  const selectedArt = isBlankFace ? undefined : isBackFace ? disc.backImage : disc.frontImage;
+  const selectedArt = getDiscFaceImage(disc, isBackFace ? "back" : "front");
   const sideArt = selectedArt !== failedArt ? selectedArt : undefined;
   const isFullDiscFaceArt = !isPicture && activeArtMode === "full" && Boolean(sideArt);
   const pictureSrc = isBlankFace

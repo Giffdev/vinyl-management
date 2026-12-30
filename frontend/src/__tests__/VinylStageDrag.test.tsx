@@ -132,6 +132,7 @@ function Harness({
   stageHandleRef,
   releaseId = 31049534,
   pressing = PRESSING_3LP,
+  coverSrc = null,
   backCoverSrc = null,
   gatefoldSrc = null,
   gatefoldRightSrc = null,
@@ -148,6 +149,7 @@ function Harness({
   stageHandleRef?: React.RefObject<VinylStageHandle | null>;
   releaseId?: number;
   pressing?: VinylPressingSpec;
+  coverSrc?: string | null;
   backCoverSrc?: string | null;
   gatefoldSrc?: string | null;
   gatefoldRightSrc?: string | null;
@@ -213,7 +215,7 @@ function Harness({
         ref={stageHandleRef as React.RefObject<VinylStageHandle>}
         releaseId={releaseId}
         title="Test 3LP"
-        coverSrc={null}
+        coverSrc={coverSrc}
         backCoverSrc={backCoverSrc}
         gatefoldSrc={gatefoldSrc}
         gatefoldRightSrc={gatefoldRightSrc}
@@ -1467,6 +1469,102 @@ describe("VinylStage drag pull-out", () => {
     ).toBe("416px");
   });
 
+  function openArtwork(button: HTMLElement) {
+    const { showModal } = HTMLDialogElement.prototype;
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    try {
+      fireEvent.click(button);
+    } finally {
+      HTMLDialogElement.prototype.showModal = showModal;
+    }
+    const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+    dialog.close = () => {
+      dialog.open = false;
+      dialog.dispatchEvent(new Event("close"));
+    };
+    return dialog;
+  }
+
+  it("opens a plain cover without a controls block and still tucks a pulled disc away on cover click", () => {
+    const onSelect = vi.fn();
+    render(<Harness coverSrc="/front.jpg" onSelectSpy={onSelect} />);
+    const cover = screen.getByTestId("release-hero-cover");
+    expect(screen.queryByTestId("stage-controls")).toBeNull();
+    const trigger = within(cover).getByRole("button", { name: "Zoom cover" });
+    const dialog = openArtwork(trigger);
+    expect(dialog.querySelector("img")).toHaveAttribute("src", "/front.jpg");
+    fireEvent.click(screen.getByRole("button", { name: "Close artwork" }));
+    fireEvent.click(screen.getByTestId("ctrl-d0-front"));
+    expect(screen.queryByTestId("stage-controls-sleeve")).toBeNull();
+    expect(within(cover).queryByRole("button", { name: "Zoom cover" })).toBeNull();
+    fireEvent.click(cover);
+    expect(onSelect).toHaveBeenCalledWith(-1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("zooms either sleeve face without tucking the disc away, keeps Escape local and resets on close", () => {
+    const onSelect = vi.fn();
+    const { rerender } = render(
+      <Harness initialActive={0} coverSrc="/front.jpg" backCoverSrc="/back.jpg" onSelectSpy={onSelect} />,
+    );
+    const sleeve = within(screen.getByTestId("stage-controls-sleeve"));
+    const front = openArtwork(sleeve.getByRole("button", { name: "Zoom cover" }));
+    expect(front.querySelector("img")).toHaveAttribute("src", "/front.jpg");
+    fireEvent.click(screen.getByRole("button", { name: /Zoom in/ }));
+    expect(screen.getByRole("button", { name: "Fit artwork" })).toBeInTheDocument();
+    const onKey = vi.fn();
+    window.addEventListener("keydown", onKey);
+    fireEvent.keyDown(front, { key: "Escape" });
+    window.removeEventListener("keydown", onKey);
+    expect(onKey).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close artwork" }));
+    expect(front).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show back cover" }));
+    const back = openArtwork(sleeve.getByRole("button", { name: "Zoom cover" }));
+    expect(back.querySelector("img")).toHaveAttribute("src", "/back.jpg");
+    expect(screen.getByRole("button", { name: /Zoom in/ })).toBeInTheDocument();
+    expect(onSelect).not.toHaveBeenCalled();
+    rerender(<Harness releaseId={42} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Zoom cover/ })).toBeNull();
+  });
+
+  it("zooms the pulled disc's current side and falls back to its drawn label for missing photos", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const pressing = {
+      ...PRESSING_3LP,
+      discs: PRESSING_3LP.discs.map((disc, i) =>
+        i === 1 ? { ...disc, frontImage: "/c.jpg", backImage: "/d.jpg" } : disc,
+      ),
+    };
+    render(<Harness pressing={pressing} />);
+    expect(screen.queryByRole("button", { name: /Zoom disc/ })).toBeNull();
+    fireEvent.click(screen.getByTestId("ctrl-d1-back"));
+    const back = openArtwork(screen.getByRole("button", { name: "Zoom disc" }));
+    expect(back).toHaveAccessibleName("Test 3LP (LP 2 · Side D)");
+    const photo = screen.getByAltText("Test 3LP (LP 2 · Side D)");
+    expect(photo).toHaveAttribute("src", "/d.jpg");
+    fireEvent.error(photo);
+    expect(back).toHaveTextContent("SIDE D");
+    expect(back.querySelector('[href="/d.jpg"]')).toBeNull();
+    fireEvent.click(back);
+    fireEvent.click(screen.getByTestId("ctrl-d0-front"));
+    expect(openArtwork(screen.getByRole("button", { name: "Zoom disc" }))).toHaveTextContent("SIDE A");
+  });
+
+  it("keeps suppressed photos out of the enlarged disc", () => {
+    const pressing = {
+      ...PRESSING_3LP,
+      discs: PRESSING_3LP.discs.map((disc) => ({
+        ...disc, frontImage: "/hidden.jpg", frontArtMode: "blank" as const,
+      })),
+    };
+    render(<Harness initialActive={0} pressing={pressing} />);
+    const dialog = openArtwork(screen.getByRole("button", { name: "Zoom disc" }));
+    expect(dialog).toHaveTextContent("SIDE A");
+    expect(dialog.querySelector('[src="/hidden.jpg"], [href="/hidden.jpg"]')).toBeNull();
+  });
+
   it("opens only a chosen gatefold, leaving the disc in place and resetting on navigation", () => {
     const onSelect = vi.fn();
     const interior = "https://i.discogs.com/demo/spread.jpg";
@@ -1497,11 +1595,12 @@ describe("VinylStage drag pull-out", () => {
     expect(screen.queryByTestId("stage-controls")).toBeNull();
 
     rerender(
-      <Harness onSelectSpy={onSelect} withFlipDisc backCoverSrc={back} gatefoldSrc={interior} />,
+      <Harness onSelectSpy={onSelect} withFlipDisc coverSrc="/front.jpg" backCoverSrc={back} gatefoldSrc={interior} />,
     );
     const sleeve = screen.getByTestId("stage-controls-sleeve");
     expect(within(sleeve).getByRole("button", { name: "Show back cover" })).toBeInTheDocument();
     expect(within(sleeve).getByRole("button", { name: "Open gatefold" })).toBeInTheDocument();
+    expect(within(sleeve).getByRole("button", { name: "Zoom cover" })).toBeInTheDocument();
     expect(screen.queryByTestId("stage-controls-disc")).toBeNull();
 
     // Pulling a disc out adds the disc group to the same block, right after the sleeve group.
@@ -1510,6 +1609,7 @@ describe("VinylStage drag pull-out", () => {
     expect(screen.getByTestId("stage-controls")).toContainElement(discGroup);
     expect(sleeve.nextElementSibling).toBe(discGroup);
     expect(discGroup).toHaveAccessibleName("Disc controls");
+    expect(within(discGroup).getByRole("button", { name: "Zoom disc" })).toBeInTheDocument();
     expect(sleeve).toHaveAccessibleName("Sleeve controls");
 
     fireEvent.click(within(discGroup).getByRole("button", { name: "Flip to Side B" }));
@@ -1533,10 +1633,11 @@ describe("VinylStage drag pull-out", () => {
     expect(flip).toBeDisabled();
     expect(flip).toHaveAttribute("title", "Pause preview before flipping disc");
 
-    // Without a flip handler (no flip action offered) only "Put disc back" remains.
+    // Without a flip handler, inspecting and putting away the disc still work.
     rerender(<Harness initialActive={0} />);
     const discGroup = within(screen.getByTestId("stage-controls-disc"));
     expect(discGroup.queryByRole("button", { name: /Flip to/ })).toBeNull();
+    expect(discGroup.getByRole("button", { name: "Zoom disc" })).toBeInTheDocument();
     expect(discGroup.getByRole("button", { name: "Put disc back" })).toBeInTheDocument();
   });
 

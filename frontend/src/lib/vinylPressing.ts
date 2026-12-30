@@ -1556,6 +1556,14 @@ export function partitionOtherMediaTracks(
   return Array.from(groups.entries()).map(([side, tracks]) => ({ side, tracks }));
 }
 
+/** Only the printed face of an optical disc has artwork. Never reveal a suppressed side photo. */
+export function getDiscFaceImage(disc: VinylDiscSpec, face: DiscFace): string | undefined {
+  if (face === "back") {
+    return disc.optical || disc.backArtMode === "blank" ? undefined : disc.backImage;
+  }
+  return disc.frontArtMode === "blank" ? undefined : disc.frontImage;
+}
+
 /** A CD's two faces: the printed label on top and the rainbow play side underneath. */
 export const OPTICAL_FACE_LABELS = { front: "Label Side", back: "Play Side" } as const;
 
@@ -1574,7 +1582,7 @@ export function getDiscSideLabels(
   if (disc?.singleSided) {
     return {
       front,
-      back: disc.backImage && disc.backArtMode !== "blank" ? "Back Art" : "Blank Side",
+      back: getDiscFaceImage(disc, "back") ? "Back Art" : "Blank Side",
     };
   }
   const back = groups?.[1]?.side?.trim() || fallbackBack;
