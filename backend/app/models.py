@@ -432,6 +432,42 @@ class MediaArtOrderInput(BaseModel):
     order: list[int | None] = Field(max_length=128)
 
 
+class MediaArtAutofitInput(BaseModel):
+    source_url: str = Field(max_length=2048)
+    target: str = "label"
+    model: str | None = Field(default=None, max_length=200)
+
+
+class MediaArtCircleCoords(BaseModel):
+    cx: float
+    cy: float
+    r: float
+
+
+class MediaArtAutofitResponse(BaseModel):
+    source_url: str
+    target: Literal["label", "disc"]
+    model_used: str
+    model_short_label: str
+    raw: MediaArtCircleCoords
+    snapped: MediaArtCircleCoords | None = None
+    recommended: Literal["snapped", "raw"]
+    edge_coverage: float = 0.0
+    confidence: float = 0.0
+    note: str = ""
+
+
+class MediaArtAutofitAllInput(BaseModel):
+    model: str | None = Field(default=None, max_length=200)
+
+
+class MediaArtAutofitAllResponse(MediaArtSlotsResponse):
+    recalibrated: int = 0
+    skipped: int = 0
+    model_used: str
+    model_short_label: str
+
+
 class MediaArtAIModelOption(BaseModel):
     id: str
     label: str

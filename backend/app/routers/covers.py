@@ -18,6 +18,11 @@ from app.models import (
     MediaArtAIReviewResponse,
     MediaArtAIScanRequest,
     MediaArtAIScanResponse,
+    MediaArtAutofitAllInput,
+    MediaArtAutofitAllResponse,
+    MediaArtAutofitInput,
+    MediaArtAutofitResponse,
+    MediaArtCircleCoords,
     MediaArtCropInput,
     MediaArtInfo,
     MediaArtOrderInput,
@@ -190,6 +195,104 @@ async def set_media_art_state(
         release_id=release_id,
         media_art=MediaArtInfo(**urls) if urls else None,
         media_art_hidden=hidden,
+    )
+
+
+@router.post("/{release_id}/media-art/rescan", response_model=MediaArtSlotsResponse)
+async def rescan_release_media_art(
+    release_id: int, request: Request
+) -> MediaArtSlotsResponse:
+    """Forces a fresh free CV detection pass for one release, bypassing cache and manual lock."""
+    rel = request.app.state.store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    if not request.app.state.discogs_client.is_configured:
+        raise HTTPException(status_code=503, detail="Discogs is not configured")
+    try:
+        data = await request.app.state.media_art_service.rescan_release(rel)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (DiscogsError, MediaArtFetchError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return MediaArtSlotsResponse(
+        release_id=data["release_id"],
+        media_art=MediaArtInfo(**data["media_art"]) if data["media_art"] else None,
+        media_art_hidden=data["media_art_hidden"],
+        manual=data["manual"],
+        slots=[MediaArtSlotInfo(**s) for s in data["slots"]],
+    )
+
+
+@router.post(
+    "/{release_id}/media-art/ai-autofit-all", response_model=MediaArtAutofitAllResponse
+)
+async def ai_autofit_all_media_art_circles(
+    release_id: int,
+    request: Request,
+    payload: MediaArtAutofitAllInput | None = None,
+) -> MediaArtAutofitAllResponse:
+    """Recalibrates all circular side art slots for a release in one AI Auto-Crop pass."""
+    rel = request.app.state.store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    service = request.app.state.media_art_service
+    try:
+        data = await service.ai_autofit_release(
+            rel,
+            model=payload.model if payload else None,
+        )
+    except LLMNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (LLMError, DiscogsError, MediaArtFetchError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return MediaArtAutofitAllResponse(
+        release_id=data["release_id"],
+        media_art=MediaArtInfo(**data["media_art"]) if data["media_art"] else None,
+        media_art_hidden=data["media_art_hidden"],
+        manual=data["manual"],
+        slots=[MediaArtSlotInfo(**s) for s in data["slots"]],
+        recalibrated=data["recalibrated"],
+        skipped=data["skipped"],
+        model_used=data["model_used"],
+        model_short_label=data["model_short_label"],
+    )
+
+
+@router.post("/{release_id}/media-art/ai-autofit", response_model=MediaArtAutofitResponse)
+async def ai_autofit_media_art_circle(
+    release_id: int, payload: MediaArtAutofitInput, request: Request
+) -> MediaArtAutofitResponse:
+    """Runs a non-destructive 1-pass Vision LLM circle fit plus constrained edge snap."""
+    rel = request.app.state.store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    service = request.app.state.media_art_service
+    try:
+        result = await service.ai_autofit_circle(
+            rel,
+            source_url=payload.source_url,
+            target=payload.target,
+            model=payload.model,
+        )
+    except LLMNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (LLMError, MediaArtFetchError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return MediaArtAutofitResponse(
+        source_url=result["source_url"],
+        target=result["target"],
+        model_used=result["model_used"],
+        model_short_label=result["model_short_label"],
+        raw=MediaArtCircleCoords(**result["raw"]),
+        snapped=MediaArtCircleCoords(**result["snapped"]) if result["snapped"] else None,
+        recommended=result["recommended"],
+        edge_coverage=result["edge_coverage"],
+        confidence=result["confidence"],
+        note=result["note"],
     )
 
 

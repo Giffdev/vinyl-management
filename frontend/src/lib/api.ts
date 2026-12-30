@@ -18,6 +18,9 @@ import type {
   ManualTriageMatchInput,
   MediaArtAIReviewResponse,
   MediaArtAIScanResponse,
+  MediaArtAutofitAllResponse,
+  MediaArtAutofitInput,
+  MediaArtAutofitResponse,
   MediaArtCropInput,
   MediaArtOrderInput,
   MediaArtSlotsResponse,
@@ -264,6 +267,20 @@ export const api = {
     request<MediaArtSlotsResponse>(`/api/covers/${releaseId}/media-art/order`, {
       method: "PUT",
       body: JSON.stringify(payload),
+    }),
+  aiAutofitMediaArt: (releaseId: number, payload: MediaArtAutofitInput) =>
+    request<MediaArtAutofitResponse>(`/api/covers/${releaseId}/media-art/ai-autofit`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  aiAutofitAllMediaArt: (releaseId: number, payload: { model?: string } = {}) =>
+    request<MediaArtAutofitAllResponse>(`/api/covers/${releaseId}/media-art/ai-autofit-all`, {
+      method: "POST",
+      body: JSON.stringify(payload.model ? { model: payload.model } : {}),
+    }),
+  rescanMediaArt: (releaseId: number) =>
+    request<MediaArtSlotsResponse>(`/api/covers/${releaseId}/media-art/rescan`, {
+      method: "POST",
     }),
   setBackCover: (releaseId: number, imageUrl: string | null) =>
     request<{ release_id: number; back_cover_image: string | null }>(

@@ -1,9 +1,11 @@
+import { StrictMode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MediaArtSlotsManager } from "../components/MediaArtSlotsManager";
 import { api } from "../lib/api";
-import type { MediaArtSlotsResponse } from "../types";
+import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
+import type { MediaArtSlotsResponse, MediaArtStatusResponse, ReleaseDetail } from "../types";
 
 const BASE_SLOTS: MediaArtSlotsResponse = {
   release_id: 700,
@@ -203,28 +205,392 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
 
   it("opens photo picker automatically when a slot has no provenance", async () => {
     vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(BASE_SLOTS);
-    vi.spyOn(api, "getReleaseImages").mockResolvedValue([
+    const getImagesSpy = vi.spyOn(api, "getReleaseImages").mockResolvedValue([
       { url: "https://i.discogs.com/picked.jpg", thumbnail: "https://i.discogs.com/picked_t.jpg" },
     ]);
 
     render(
-      <MediaArtSlotsManager
-        releaseId={700}
-        refreshKey="initial"
-        onUpdated={vi.fn()}
-      />,
+      <StrictMode>
+        <MediaArtSlotsManager
+          releaseId={700}
+          refreshKey="initial"
+          onUpdated={vi.fn()}
+        />
+      </StrictMode>,
     );
 
     await userEvent.click(await screen.findByLabelText("Adjust circle for LP 2 · Side C"));
     expect(screen.getByRole("button", { name: "Apply Crop" })).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: "Browse this pressing's Discogs photos" }),
-    ).toBeInTheDocument();
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Browse this pressing's Discogs photos" }),
+    // defaultOpen fetches and displays photos automatically with no extra click
+    await waitFor(() => expect(getImagesSpy).toHaveBeenCalledWith(700));
+    expect(await screen.findByAltText("Discogs photo 1")).toBeInTheDocument();
+    // Legacy crop with url but no source_url renders current crop preview + hint
+    expect(screen.getByAltText("Current crop for LP 2 · Side C")).toBeInTheDocument();
+    expect(screen.getByTestId("crop-legacy-hint")).toHaveTextContent(
+      "Current crop · pick original photo below to re-crop",
     );
-    await userEvent.click(await screen.findByAltText("Discogs photo 1"));
+
+    await userEvent.click(screen.getByAltText("Discogs photo 1"));
     expect(screen.getByRole("button", { name: "Apply Crop" })).toBeEnabled();
+  });
+
+  it("hides preview spindle dot when a slot has neither source_url nor existing crop", async () => {
+    const emptySlotResponse: MediaArtSlotsResponse = {
+      ...BASE_SLOTS,
+      slots: [
+        {
+          slot: 0,
+          label: "LP 1 · Side A",
+          category: "labels",
+          filename: null,
+          url: null,
+          source_url: null,
+          cx: null,
+          cy: null,
+          r: null,
+          kind: null,
+        },
+      ],
+    };
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(emptySlotResponse);
+    vi.spyOn(api, "getReleaseImages").mockResolvedValue([]);
+
+    render(
+      <MediaArtSlotsManager
+        releaseId={700}
+        refreshKey="empty-slot"
+        onUpdated={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(await screen.findByLabelText("Adjust circle for LP 1 · Side A"));
+    expect(screen.getByText("No photo")).toBeInTheDocument();
+    expect(screen.queryByTestId("crop-preview-spindle")).not.toBeInTheDocument();
+  });
+
+  it("runs free CV re-detect from header button and updates live state", async () => {
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue({ ...BASE_SLOTS, manual: true });
+    const rescanSpy = vi.spyOn(api, "rescanMediaArt").mockResolvedValue({
+      ...BASE_SLOTS,
+      manual: false,
+    });
+    const onUpdated = vi.fn();
+    const onToast = vi.fn();
+
+    render(
+      <MediaArtSlotsManager
+        releaseId={700}
+        refreshKey="rescan"
+        onUpdated={onUpdated}
+        onToast={onToast}
+      />,
+    );
+
+    await userEvent.click(await screen.findByTestId("media-art-rescan-cv"));
+    await waitFor(() => expect(rescanSpy).toHaveBeenCalledWith(700));
+    expect(onUpdated).toHaveBeenCalledTimes(1);
+    expect(onToast).toHaveBeenCalledWith("CV re-detect found 4 sides");
+    expect(screen.queryByTestId("media-art-manual-badge")).not.toBeInTheDocument();
+  });
+
+  it("hides AI Auto-Fit when llmConfigured is false", async () => {
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(BASE_SLOTS);
+    render(
+      <MediaArtSlotsManager
+        releaseId={700}
+        refreshKey="no-llm"
+        llmConfigured={false}
+        onUpdated={vi.fn()}
+      />,
+    );
+    await userEvent.click(await screen.findByLabelText("Adjust circle for LP 1 · Side A"));
+    expect(screen.queryByTestId("crop-ai-autofit-panel")).not.toBeInTheDocument();
+  });
+
+  it("runs AI Auto-Fit, defaults target from slot category, toggles Edge Snap vs Raw AI, and applies", async () => {
+    const discSlots: MediaArtSlotsResponse = {
+      ...BASE_SLOTS,
+      slots: [
+        {
+          ...BASE_SLOTS.slots[0],
+          category: "discs",
+        },
+        BASE_SLOTS.slots[1],
+      ],
+    };
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(discSlots);
+    const autofitSpy = vi.spyOn(api, "aiAutofitMediaArt").mockResolvedValueOnce({
+      source_url: "https://i.discogs.com/side_a.jpg",
+      target: "disc",
+      model_used: "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+      raw: { cx: 0.51, cy: 0.49, r: 0.46 },
+      snapped: { cx: 0.52, cy: 0.48, r: 0.45 },
+      recommended: "snapped",
+      edge_coverage: 0.86,
+      confidence: 0.94,
+      note: "Full disc rim detected",
+    });
+    const cropSpy = vi.spyOn(api, "cropMediaArtSlot").mockResolvedValue({
+      ...discSlots,
+      manual: true,
+    });
+
+    render(
+      <MediaArtSlotsManager
+        releaseId={700}
+        refreshKey="llm-disc"
+        llmConfigured
+        aiModel="google/gemini-3.5-flash-lite"
+        onUpdated={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(await screen.findByLabelText("Adjust circle for LP 1 · Side A"));
+    // Disc slot defaults target to Full Disc
+    expect(screen.getByRole("button", { name: "Full Disc" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await userEvent.click(screen.getByTestId("crop-ai-autofit-button"));
+    await waitFor(() =>
+      expect(autofitSpy).toHaveBeenCalledWith(700, {
+        source_url: "https://i.discogs.com/side_a.jpg",
+        target: "disc",
+        model: "google/gemini-3.5-flash-lite",
+      }),
+    );
+
+    // Recommended snapped circle applied immediately
+    expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
+      "cx 0.520 · cy 0.480 · r 0.450",
+    );
+    expect(screen.getByTestId("crop-autofit-mode-snapped")).toHaveTextContent("Edge Snap · 86%");
+    expect(screen.getByTestId("crop-autofit-model-badge")).toHaveTextContent("3.5 Flash-Lite");
+
+    // Toggle to Raw AI -> instant switch with zero extra API calls
+    await userEvent.click(screen.getByTestId("crop-autofit-mode-raw"));
+    expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
+      "cx 0.510 · cy 0.490 · r 0.460",
+    );
+    expect(autofitSpy).toHaveBeenCalledTimes(1);
+
+    // Manual slider adjustment clears active AI pill while keeping toggle clickable
+    fireEvent.change(screen.getByLabelText("Circle Size"), { target: { value: "0.44" } });
+    expect(screen.getByTestId("crop-autofit-mode-raw")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("crop-autofit-mode-snapped")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+
+    // Click Edge Snap pill to jump right back and Apply Crop
+    await userEvent.click(screen.getByTestId("crop-autofit-mode-snapped"));
+    await userEvent.click(screen.getByRole("button", { name: "Apply Crop" }));
+    await waitFor(() =>
+      expect(cropSpy).toHaveBeenCalledWith(700, {
+        category: "discs",
+        slot: 0,
+        source_url: "https://i.discogs.com/side_a.jpg",
+        cx: 0.52,
+        cy: 0.48,
+        r: 0.45,
+      }),
+    );
+  });
+
+  it("handles snapped: null low-contrast AI Auto-Fit results gracefully", async () => {
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(BASE_SLOTS);
+    const autofitSpy = vi.spyOn(api, "aiAutofitMediaArt").mockResolvedValue({
+      source_url: "https://i.discogs.com/side_a.jpg",
+      target: "label",
+      model_used: "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+      raw: { cx: 0.49, cy: 0.51, r: 0.22 },
+      snapped: null,
+      recommended: "raw",
+      edge_coverage: 0.34,
+      confidence: 0.72,
+      note: "Dark label on dark vinyl",
+    });
+
+    render(
+      <MediaArtSlotsManager
+        releaseId={700}
+        refreshKey="llm-low"
+        llmConfigured
+        onUpdated={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(await screen.findByLabelText("Adjust circle for LP 1 · Side A"));
+    expect(screen.getByRole("button", { name: "Center Label" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await userEvent.click(screen.getByTestId("crop-ai-autofit-button"));
+    await waitFor(() =>
+      expect(autofitSpy).toHaveBeenCalledWith(700, {
+        source_url: "https://i.discogs.com/side_a.jpg",
+        target: "label",
+      }),
+    );
+    expect(await screen.findByTestId("crop-autofit-low-contrast")).toHaveTextContent(
+      "Raw AI (low edge contrast)",
+    );
+    expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
+      "cx 0.490 · cy 0.510 · r 0.220",
+    );
+  });
+
+  it("runs AI Auto-Crop All from MediaArtSlotsManager header and updates toast & live state", async () => {
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(BASE_SLOTS);
+    const autofitAllSpy = vi.spyOn(api, "aiAutofitAllMediaArt").mockResolvedValue({
+      ...BASE_SLOTS,
+      manual: true,
+      recalibrated: 3,
+      skipped: 1,
+      model_used: "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+    });
+    const onUpdated = vi.fn();
+    const onToast = vi.fn();
+
+    render(
+      <MediaArtSlotsManager
+        releaseId={700}
+        refreshKey="autofit-all"
+        llmConfigured
+        aiModel="google/gemini-3.5-flash-lite"
+        onUpdated={onUpdated}
+        onToast={onToast}
+      />,
+    );
+
+    await userEvent.click(await screen.findByTestId("media-art-autofit-all"));
+    await waitFor(() =>
+      expect(autofitAllSpy).toHaveBeenCalledWith(700, {
+        model: "google/gemini-3.5-flash-lite",
+      }),
+    );
+    expect(onUpdated).toHaveBeenCalledTimes(1);
+    expect(onToast).toHaveBeenCalledWith("AI auto-cropped 3 sides (1 skipped)");
+    expect(await screen.findByTestId("media-art-manual-badge")).toBeInTheDocument();
+  });
+
+  it("renders record-level AI Auto-Crop button on ReleaseDetailPage beside AI Scan Photos", async () => {
+    const detail: ReleaseDetail = {
+      instance_id: 1,
+      release_id: 700,
+      folder_id: 1,
+      date_added: "2026-10-01T00:00:00Z",
+      rating: 4,
+      title: "Prism Quartet",
+      artists: ["Geometric Ensemble"],
+      year: 2026,
+      genres: ["Electronic"],
+      styles: ["Ambient"],
+      labels: [{ name: "Demo", catno: "D-1" }],
+      formats: [{ name: "Vinyl", qty: "2", text: "Black", descriptions: ["LP"] }],
+      cover_image: "https://example.com/cover.jpg",
+      thumb: "https://example.com/cover.jpg",
+      master_id: null,
+      media_condition: null,
+      sleeve_condition: null,
+      notes_text: null,
+      lowest_price: null,
+      num_for_sale: null,
+      price_updated_at: null,
+      track_titles: ["Track A"],
+      purchase: null,
+      valuation: {
+        fallback_value: 0,
+        value_source: "raw",
+        traded_market_value: null,
+        last_known_price: null,
+        gain_usd: null,
+        gain_pct: null,
+      },
+      tracklist: [{ position: "A1", title: "Track A", duration: "4:00", type: "track" }],
+      identifiers: [],
+      community: { have: 5, want: 2, rating: 4.0 },
+      videos: [],
+      details_fetched_at: "2026-10-01T00:00:00Z",
+      synced_at: "2026-10-01T00:00:00Z",
+      price_history: [],
+      cover_palette: null,
+      media_art: BASE_SLOTS.media_art,
+      media_art_hidden: false,
+    };
+    const status: MediaArtStatusResponse = {
+      enabled: true,
+      llm_configured: true,
+      ai_fallback_enabled: false,
+      ai_model: "google/gemini-3.5-flash-lite",
+      available_models: [
+        {
+          id: "google/gemini-3.5-flash-lite",
+          label: "Gemini 3.5 Flash-Lite",
+          short_label: "3.5 Flash-Lite",
+          tier: "recommended",
+          hint: "Best accuracy",
+        },
+      ],
+      total_releases: 1,
+      with_art: 1,
+      ai_scanned: 0,
+      missing_or_incomplete: 0,
+      ai_running: false,
+      ai_current: 0,
+      ai_total: 0,
+      ai_updated: 0,
+      ai_skipped: 0,
+      ai_current_title: null,
+      ai_model_used: null,
+      ai_last_error: null,
+      ai_message: "",
+    };
+
+    vi.spyOn(api, "getRelease").mockResolvedValue(detail);
+    vi.spyOn(api, "getCoverPalette").mockResolvedValue({ release_id: 700, palette: null });
+    vi.spyOn(api, "getMediaArtStatus").mockResolvedValue(status);
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(BASE_SLOTS);
+    const autofitAllSpy = vi.spyOn(api, "aiAutofitAllMediaArt").mockResolvedValue({
+      ...BASE_SLOTS,
+      manual: true,
+      recalibrated: 4,
+      skipped: 0,
+      model_used: "google/gemini-3.5-flash-lite",
+      model_short_label: "3.5 Flash-Lite",
+    });
+    const onChanged = vi.fn();
+
+    render(
+      <ReleaseDetailPage
+        releaseId={700}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "All", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={onChanged}
+      />,
+    );
+
+    const btn = await screen.findByTestId("stage-ai-autocrop-button");
+    expect(btn).toHaveTextContent("AI Auto-Crop");
+    await userEvent.click(btn);
+    await waitFor(() =>
+      expect(autofitAllSpy).toHaveBeenCalledWith(700, {
+        model: "google/gemini-3.5-flash-lite",
+      }),
+    );
+    expect(
+      await screen.findByText(/AI auto-cropped 4 sides \(3\.5 Flash-Lite\)/i),
+    ).toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalledTimes(1);
   });
 });
