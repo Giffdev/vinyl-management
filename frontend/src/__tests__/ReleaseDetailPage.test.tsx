@@ -1991,7 +1991,7 @@ describe("ReleaseDetailPage", () => {
       external_listen_url: "https://open.spotify.com/album/demo123",
       external_listen_label: "Spotify",
       plex_url: "https://app.plex.tv/desktop/#!/server/abc/details?key=%2Flibrary%2Fmetadata%2F7",
-      plex_app_url: "plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F7&server=abc",
+      plex_app_url: "plex://libraries/abc/album/7",
     };
     vi.stubGlobal(
       "fetch",
@@ -2043,7 +2043,7 @@ describe("ReleaseDetailPage", () => {
     const appLink = await screen.findByRole("link", { name: /Play on Plex/i });
     expect(appLink).toHaveAttribute(
       "href",
-      "plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F7&server=abc",
+      "plex://libraries/abc/album/7",
     );
     expect(appLink).not.toHaveAttribute("target");
   });
@@ -2067,7 +2067,7 @@ describe("ReleaseDetailPage", () => {
       external_listen_url: "https://open.spotify.com/album/demo123",
       external_listen_label: "Spotify",
       plex_url: "https://app.plex.tv/desktop/#!/server/abc/details?key=%2Flibrary%2Fmetadata%2F7",
-      plex_app_url: "plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F7&server=abc",
+      plex_app_url: "plex://libraries/abc/album/7",
     };
     vi.stubGlobal(
       "fetch",

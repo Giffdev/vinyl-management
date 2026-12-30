@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from pathlib import Path
@@ -218,9 +219,7 @@ def test_plex_links_are_read_only_owner_only_and_never_leak_tokens(tmp_path: Pat
             f"https://app.plex.tv/desktop/#!/server/{SERVER_ID}/details"
             "?key=%2Flibrary%2Fmetadata%2F1001"
         )
-        assert detail["plex_app_url"] == (
-            f"plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F1001&server={SERVER_ID}"
-        )
+        assert detail["plex_app_url"] == f"plex://libraries/{SERVER_ID}/album/1001"
         assert client.get("/api/collection/3").json()["plex_url"] is None
 
         # Nothing but GETs ever reach the Plex server, and Plex albums never join the collection
@@ -333,3 +332,59 @@ def test_owner_streams_full_tracks_from_plex_through_the_server(tmp_path: Path):
 
         client.delete("/api/plex")
         assert client.get("/api/plex/tracks/1/1/stream").status_code == 404
+
+
+def test_simultaneous_track_requests_open_one_at_a_time(tmp_path: Path, monkeypatch):
+    # iPad browsers open several range requests at once for every track, and Plex fails
+    # some requests that open at the same instant.
+    app, store, fake = _plex_app(tmp_path)
+    opening = 0
+    stall_next = False
+
+    async def plex(request: httpx.Request) -> httpx.Response:
+        nonlocal opening, stall_next
+        if request.url.path != MP3_PART:
+            return fake(request)
+        if stall_next:
+            stall_next = False
+            await asyncio.sleep(30)
+        opening += 1
+        try:
+            await asyncio.sleep(0.01)
+            if opening > 1:
+                return httpx.Response(503)
+            headers = {"Content-Type": "audio/mpeg", "Content-Range": "bytes 0-1/10"}
+            return httpx.Response(206, content=AUDIO[:2], headers=headers)
+        finally:
+            opening -= 1
+
+    async def burst(count: int) -> list[bytes]:
+        async def one() -> bytes:
+            upstream, http = await plex_service.open_track_stream(1, 1, "bytes=0-1")
+            try:
+                return await upstream.aread()
+            finally:
+                await upstream.aclose()
+                await http.aclose()
+
+        return await asyncio.wait_for(asyncio.gather(*(one() for _ in range(count))), 5)
+
+    async def bursts() -> tuple[list[bytes], list[bytes]]:
+        nonlocal stall_next
+        together = await burst(6)
+        # A request Plex never answers gives up its turn instead of blocking every other one.
+        stall_next = True
+        return together, await burst(3)
+
+    monkeypatch.setattr("app.services.plex_service.STREAM_OPEN_TIMEOUT", 0.2)
+    with TestClient(app) as client:
+        client.post("/api/plex/pin")
+        client.post("/api/plex/pin/42/check")
+        client.put("/api/plex/server", json={"server_id": SERVER_ID})
+        _wait_for_match(client)
+        plex_service = app.state.plex_service
+        plex_service._transport = httpx.MockTransport(plex)
+
+        together, after_stall = asyncio.run(bursts())
+        assert together == [AUDIO[:2]] * 6
+        assert after_stall == [AUDIO[:2]] * 3

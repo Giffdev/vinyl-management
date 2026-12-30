@@ -47,6 +47,7 @@ _SERVER_ID_RE = re.compile(r"^[A-Za-z0-9-]{1,128}$")
 _RATING_KEY_RE = re.compile(r"^\d{1,12}$")
 _PART_KEY_RE = re.compile(r"^/library/parts/\d{1,12}(?:/\d{1,12})?/file\.[A-Za-z0-9]{1,8}$")
 STREAM_HEADERS = ("content-type", "content-length", "content-range", "accept-ranges")
+STREAM_OPEN_TIMEOUT = 15.0
 
 
 class PlexError(RuntimeError):
@@ -66,7 +67,8 @@ def plex_release_urls(server_id: str | None, rating_key: str | None) -> dict[str
     key = _metadata_key(rating_key)
     return {
         "plex_url": f"https://app.plex.tv/desktop/#!/server/{server_id}/details?key={key}",
-        "plex_app_url": f"plex://preplay/?metadataKey={key}&server={server_id}",
+        # The Plex app's own album route; it opens older plex://preplay links on Home.
+        "plex_app_url": f"plex://libraries/{server_id}/album/{rating_key}",
     }
 
 
@@ -183,6 +185,7 @@ class PlexService:
         self._last_error: str | None = None
         self._album_count: int | None = None
         self._server: tuple[str, str] | None = None
+        self._stream_open = asyncio.Lock()
 
     def _client(self, timeout: float = 15.0) -> httpx.AsyncClient:
         return httpx.AsyncClient(timeout=timeout, transport=self._transport)
@@ -435,8 +438,15 @@ class PlexService:
                     headers["Range"] = range_header
                 request = client.build_request("GET", f"{base}{part_key}", headers=headers)
                 try:
-                    resp = await client.send(request, stream=True)
-                except httpx.TransportError:
+                    # Requests to Plex that open at the same instant can fail (a 502, or a
+                    # connection dropped right after the headers), and iPad browsers open a
+                    # burst of range requests for every track. So each request waits for the
+                    # previous one's headers; the audio itself still streams in parallel.
+                    async with self._stream_open:
+                        resp = await asyncio.wait_for(
+                            client.send(request, stream=True), STREAM_OPEN_TIMEOUT
+                        )
+                except (httpx.TransportError, asyncio.TimeoutError):
                     # The remembered address can go stale; look the server up once more.
                     if attempt:
                         raise
