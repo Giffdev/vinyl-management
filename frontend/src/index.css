@@ -1077,7 +1077,8 @@
 }
 .hero-cover-thickness > .pkg-edge-right,
 .hero-cover-thickness > .pkg-spine,
-.hero-cover-thickness > .pkg-top-lid {
+.hero-cover-thickness > .pkg-top-lid,
+.hero-cover-thickness > .cd-jewel-case {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
@@ -1173,6 +1174,66 @@
 }
 .sleeve-stage.pkg-boxset .hero-cover-clip {
   border-radius: 0 1.5px 1.5px 0;
+}
+
+/*
+ * A CD in a jewel case wears the same case on the stage as on the shelf: black tray, clear lid
+ * and a hinge on the left. The case is drawn around the square cover, so the shelf-to-stage
+ * flight still lands art on art, and the stage widens on the left to make room for the hinge.
+ */
+.sleeve-stage[data-cd-case="jewel"] {
+  box-sizing: content-box;
+  padding-left: var(--jewel-hinge);
+}
+.sleeve-stage[data-cd-case="jewel"] .vinyl-disc {
+  margin-left: var(--jewel-hinge);
+}
+.sleeve-stage[data-cd-case="jewel"] .hero-cover {
+  --hero-cover-bg: transparent;
+  --hero-cover-shadow: none;
+  box-shadow: none !important;
+}
+.cd-jewel-case {
+  position: absolute;
+  top: -2.1%;
+  bottom: -2.1%;
+  left: calc(var(--jewel-hinge) * -1);
+  right: -3.3%;
+  z-index: 1;
+  border-radius: 2px;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      90deg,
+      rgba(236, 240, 245, 0.1) 0 7%,
+      rgba(236, 240, 245, 0.3) 7% 7.6%,
+      transparent 7.6%
+    ),
+    linear-gradient(
+      125deg,
+      rgba(236, 240, 245, 0.14),
+      rgba(236, 240, 245, 0.03) 45%,
+      rgba(236, 240, 245, 0.09)
+    ),
+    #111113;
+  box-shadow:
+    inset 0 0 0 1px rgba(236, 240, 245, 0.24),
+    0 26px 50px rgba(0, 0, 0, 0.74),
+    0 3px 6px rgba(0, 0, 0, 0.56);
+}
+.sleeve-stage[data-cd-case="jewel"] .hero-cover-clip::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  background: linear-gradient(
+    118deg,
+    rgba(255, 255, 255, 0) 30%,
+    rgba(255, 255, 255, 0.07) 41%,
+    rgba(255, 255, 255, 0) 52%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
 }
 
 /*
