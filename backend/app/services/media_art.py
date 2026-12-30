@@ -61,6 +61,10 @@ MEDIA_ART_FILENAME_RE = re.compile(r"^rel_(\d+)_(?:face|label|shell)_\d+_[0-9a-f
 DETECTOR_VERSION = "5"
 # AI scans don't use the local detector, so bumping DETECTOR_VERSION leaves them current.
 LLM_VERSION = "4"
+# Bump when the barcode check starts finding backs it used to miss: releases scanned without
+# finding one look again once, keeping their label, disc and shell art (and any AI scan) as is.
+BACK_COVER_RECHECK = "1"
+BACK_COVER_RECHECK_SETTING = "media_art_back_cover_recheck"
 REFRESH_AFTER = timedelta(days=30)
 # Multi-LP box sets regularly carry 30-60+ Discogs gallery photos.
 MAX_PHOTOS = 72
@@ -848,6 +852,20 @@ class MediaArtService:
             except (OSError, ValueError, Image.DecompressionBombError) as exc:
                 logger.info("Skipping unreadable Discogs photo %s: %s", photo.url, exc)
         return None
+
+    async def _is_media_photo(self, client: httpx.AsyncClient, photo: _Photo, kind: str) -> bool:
+        """Whether a scan takes the photo for a disc, label or tape shell rather than a sleeve."""
+        if kind == "cassette":
+            lo, hi = SHELL_ASPECT
+            return photo.aspect is not None and lo <= photo.aspect <= hi
+        lo, hi = ROUND_PHOTO_ASPECT
+        if photo.aspect is not None and not lo <= photo.aspect <= hi:
+            return False
+        thumb = await self._fetch(client, photo.thumbnail)
+        disc = await asyncio.to_thread(find_disc, thumb) if thumb else None
+        return disc is not None and (
+            disc.face is not None or (kind == "vinyl" and disc.label is not None)
+        )
 
     async def _detect_photo(
         self,
@@ -1649,6 +1667,48 @@ class MediaArtService:
         self._notify()
         return self.get_media_art_slots(release)
 
+    async def _find_missed_back_cover(self, release: dict[str, Any]) -> bool:
+        """Looks for the back cover again, leaving the cached art as it is; True when found."""
+        release_id = int(release["release_id"])
+        kind = release_media_kind(release.get("formats"))
+        if kind is None:
+            return False
+        async with self._lock:
+            photos = _release_photos(await self.discogs_client.get_release(release_id))
+            client = self._http_client or httpx.AsyncClient(
+                timeout=15.0,
+                headers={"User-Agent": self._user_agent},
+                follow_redirects=False,
+            )
+            try:
+                sleeves: list[_Photo] = []
+                for photo in photos:
+                    if len(sleeves) >= MAX_BACK_COVER_CHECKS:
+                        break
+                    if not _back_cover_shaped(photo, kind):
+                        continue
+                    try:
+                        if not await self._is_media_photo(client, photo, kind):
+                            sleeves.append(photo)
+                    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                        logger.info("Skipping unreadable Discogs photo %s: %s", photo.url, exc)
+                back_cover = await self._find_back_cover(client, sleeves, kind)
+            finally:
+                if self._http_client is None:
+                    await client.aclose()
+            row = self.store.get_media_art(release_id)
+            if back_cover is None or row is None or row["back_cover"]:
+                return False
+            self.store.upsert_media_art(
+                release_id,
+                source_key=row["source_key"],
+                art=row["art"],
+                back_cover=back_cover,
+                sources=row["sources"],
+                manual=row["manual"],
+            )
+        return True
+
     async def ai_autofit_circle(
         self,
         release: dict[str, Any],
@@ -1942,7 +2002,9 @@ class MediaArtService:
                 self.store.delete_media_art(release_id)
                 self._remove_files(release_id)
             seen: set[int] = set()
+            scanned: set[int] = set()
             pending = 0
+            finished = False
             for rel in releases:
                 release_id = int(rel["release_id"])
                 if release_id in seen or release_media_kind(rel.get("formats")) is None:
@@ -1957,6 +2019,7 @@ class MediaArtService:
                     continue
                 if not media_art_enabled(self.store):
                     break
+                scanned.add(release_id)
                 try:
                     if await self.refresh(rel):
                         changed += 1
@@ -1975,10 +2038,54 @@ class MediaArtService:
                     self._notify()
                     pending = 0
                 await self._sleep(self._release_pause)
+            else:
+                finished = True
             if pending:
                 self._notify()
+            if finished and not self._rerun:
+                changed += await self._recheck_back_covers(releases, scanned)
             if not self._rerun:
                 return changed
+
+    async def _recheck_back_covers(self, releases: list[dict[str, Any]], scanned: set[int]) -> int:
+        """Gives releases scanned without finding a back cover one more look; how many it found.
+
+        Runs once per BACK_COVER_RECHECK. Owner picks and AI scans are left alone, as are the
+        releases this backfill has just scanned.
+        """
+        if self.store.get_raw_setting(BACK_COVER_RECHECK_SETTING) == BACK_COVER_RECHECK:
+            return 0
+        cached = self.store.list_media_art()
+        picked = self.store.list_back_covers()
+        seen = set(scanned)
+        found = 0
+        try:
+            for rel in releases:
+                release_id = int(rel["release_id"])
+                row = cached.get(release_id)
+                if release_id in seen or not row or row["back_cover"] or release_id in picked:
+                    continue
+                seen.add(release_id)
+                if not row["source_key"] or parse_source_key(row["source_key"])[1] is not None:
+                    continue
+                if not media_art_enabled(self.store):
+                    return found
+                try:
+                    if await self._find_missed_back_cover(rel):
+                        found += 1
+                except MediaArtFetchError as exc:
+                    logger.warning("Back cover recheck paused: %s", exc)
+                    return found
+                except DiscogsError as exc:
+                    if exc.status_code != 404:
+                        logger.warning("Back cover recheck paused: %s", exc)
+                        return found
+                await self._sleep(self._release_pause)
+            self.store.set_raw_setting(BACK_COVER_RECHECK_SETTING, BACK_COVER_RECHECK)
+            return found
+        finally:
+            if found:
+                self._notify()
 
     async def _run_backfill(self) -> None:
         try:

@@ -16,6 +16,7 @@ from app.main import create_app
 from app.services.barcode import find_barcode
 from app.services.media_art import (
     DETECTOR_VERSION,
+    LLM_VERSION,
     MAX_PHOTOS,
     MediaArtFetchError,
     MediaArtService,
@@ -155,6 +156,35 @@ def test_find_barcode_spots_the_bars_on_a_back_cover():
     assert not find_barcode(_cover())
     assert not find_barcode(_busy_page())
     assert not find_barcode(_record(label=True))
+
+
+def _pinstriped_back(barcode: bool, x: int = 8, y: int = 562) -> bytes:
+    """A square LP back of fine horizontal lines with a small barcode sticker in a corner."""
+    im = Image.new("RGB", (600, 600), "#d9c7a0")
+    draw = ImageDraw.Draw(im)
+    for line in range(0, 600, 3):
+        draw.line((0, line, 599, line), "#5a3d2b")
+    if barcode:
+        rng = random.Random(5)
+        widths = [rng.choice((1, 1, 2, 3, 4)) for _ in range(31)]
+        draw.rectangle((x, y, x + sum(widths) + 7, y + 31), "#f4f4f4")
+        left = x + 4
+        for n, width in enumerate(widths):
+            if n % 2 == 0:
+                draw.rectangle((left, y + 3, left + width - 1, y + 26), "#111111")
+            left += width
+        draw.text((x + 6, y + 20), "0 12345 67890", "#111111")
+    return _jpeg(im)
+
+
+def test_find_barcode_spots_a_small_barcode_among_busy_artwork():
+    # The lines run right up to the sticker, so the box around its bars takes some of them in.
+    for x, y in ((8, 562), (500, 560)):
+        back = _pinstriped_back(barcode=True, x=x, y=y)
+        assert find_barcode(back)
+        with Image.open(io.BytesIO(back)) as im:
+            assert find_barcode(_jpeg(im.rotate(90, expand=True)))
+    assert not find_barcode(_pinstriped_back(barcode=False))
 
 
 def _shaded_table(size: int = 300) -> tuple[Image.Image, ImageDraw.ImageDraw]:
@@ -729,6 +759,47 @@ async def test_vinyl_back_cover_must_be_a_square_photo(tmp_path: Path):
         store.upsert_media_art(1, source_key=row["source_key"], art=row["art"], back_cover=close_up)
         await service.rescan_release(store.get_release_by_id(1))
         assert store.get_media_art(1)["back_cover"] is None
+
+
+async def test_backfill_looks_again_for_back_covers_once(tmp_path: Path):
+    store = _store_with(tmp_path, {1: "Vinyl", 2: "Vinyl", 3: "Vinyl", 4: "Vinyl"})
+    gallery = _Gallery(
+        {
+            rid: [_photo("lp-front", kind="primary"), _photo("plain" if rid == 4 else "lp-back")]
+            for rid in (1, 2, 3, 4)
+        }
+    )
+    files = {"lp-back": _pinstriped_back(barcode=True), "plain": _pinstriped_back(barcode=False)}
+    art = {
+        "labels": ["rel_1_label_0_0000abcd.jpg", "rel_1_label_1_0000abcd.jpg"],
+        "discs": [],
+        "shells": [],
+    }
+    # Scanned by the current detector, which missed the small barcode; 2 was scanned by the AI
+    # and 3's owner removed the back cover.
+    store.upsert_media_art(1, source_key=f"{DETECTOR_VERSION}:cv", art=art)
+    store.upsert_media_art(2, source_key=f"{LLM_VERSION}:llm:model:hash", art=art)
+    store.upsert_media_art(3, source_key=f"{DETECTOR_VERSION}:cv", art=art)
+    store.upsert_media_art(4, source_key=f"{DETECTOR_VERSION}:cv", art=art)
+    store.set_back_cover(3, None)
+
+    async def no_sleep(_s: float) -> None:
+        return None
+
+    async with httpx.AsyncClient(transport=_transport(files, [])) as client:
+        service = MediaArtService(
+            store, gallery, media_dir=tmp_path / "media", http_client=client, sleep_fn=no_sleep
+        )
+        assert await service.backfill() == 1
+        assert sorted(gallery.calls) == [1, 4]
+        row = store.get_media_art(1)
+        assert row["back_cover"] == "https://i.discogs.com/lp-back.jpg"
+        assert row["art"] == art and row["source_key"] == f"{DETECTOR_VERSION}:cv"
+        assert all(store.get_media_art(rid)["back_cover"] is None for rid in (2, 3, 4))
+
+        gallery.calls.clear()
+        assert await service.backfill() == 0
+        assert gallery.calls == []
 
 
 def _app_for(tmp_path: Path, store: VinylStore) -> TestClient:
