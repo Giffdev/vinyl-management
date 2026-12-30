@@ -22,10 +22,14 @@ _MAX_SHIFT = 2
 _MIN_TRANSITIONS = 20
 # Bars come in several widths; the strokes of a typeface are far more even.
 _MIN_WIDTH_SPREAD = 0.45
+# On a whole sleeve, tray card or J-card the barcode is a small block; one filling this much of
+# the photo means a close-up of the barcode alone.
+_MAX_BOX_WIDTH = 0.4
+_MAX_BOX_HEIGHT = 0.3
 
 
 def find_barcode(data: bytes) -> bool:
-    """Whether the photo shows a barcode, upright or turned sideways."""
+    """Whether the photo shows a barcode sized like one on a whole sleeve, upright or sideways."""
     with Image.open(io.BytesIO(data)) as raw:
         raw.draft("L", (SCAN_PX, SCAN_PX))
         gray = raw.convert("L")
@@ -49,7 +53,9 @@ def _has_upright_bars(gray: Image.Image) -> bool:
     mask = mask.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.MinFilter(5))
     for x0, y0, x1, y1, cells in _regions(mask.reduce(_CELL)):
         box_w, box_h = (x1 - x0) * _CELL, (y1 - y0) * _CELL
-        if not (0.04 * w <= box_w <= 0.7 * w and 0.03 * h <= box_h <= 0.6 * h):
+        if not (
+            0.04 * w <= box_w <= _MAX_BOX_WIDTH * w and 0.03 * h <= box_h <= _MAX_BOX_HEIGHT * h
+        ):
             continue
         if cells < 0.5 * (x1 - x0) * (y1 - y0) or not 0.5 <= box_w / box_h <= 6:
             continue

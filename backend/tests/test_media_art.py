@@ -104,6 +104,12 @@ def _tray_card(barcode: bool) -> bytes:
     return _jpeg(im)
 
 
+def _barcode_close_up() -> bytes:
+    """A photo of just the tray card's barcode corner, the bars spanning half its width."""
+    with Image.open(io.BytesIO(_tray_card(barcode=True))) as im:
+        return _jpeg(im.crop((200, 250, 600, 470)).resize((600, 330)))
+
+
 def _stripes() -> bytes:
     """Sleeve art made of a few broad vertical stripes."""
     im = Image.new("RGB", (600, 600), "#e9d8b4")
@@ -143,6 +149,7 @@ def test_find_barcode_spots_the_bars_on_a_back_cover():
         assert find_barcode(_jpeg(im.rotate(90, expand=True)))
 
     assert not find_barcode(_tray_card(barcode=False))
+    assert not find_barcode(_barcode_close_up())
     assert not find_barcode(_stripes())
     assert not find_barcode(_title_lettering())
     assert not find_barcode(_cover())
@@ -696,6 +703,32 @@ async def test_media_art_remembers_the_photo_with_a_barcode_as_the_back_cover(tm
         assert await service.refresh(store.get_release_by_id(1)) is False
         assert hits == []
         assert store.get_media_art(1)["back_cover"] == "https://i.discogs.com/tray.jpg"
+
+
+async def test_vinyl_back_cover_must_be_a_square_photo(tmp_path: Path):
+    store = _store_with(tmp_path, {1: "Vinyl"})
+    close_up, back = "https://i.discogs.com/close-up.jpg", "https://i.discogs.com/lp-back.jpg"
+    gallery = _Gallery(
+        {1: [_photo("lp-front", kind="primary"), _photo("close-up", 600, 458), _photo("lp-back")]}
+    )
+    files = {"close-up": _tray_card(barcode=True), "lp-back": _tray_card(barcode=True)}
+
+    async def no_sleep(_s: float) -> None:
+        return None
+
+    async with httpx.AsyncClient(transport=_transport(files, [])) as client:
+        service = MediaArtService(
+            store, gallery, media_dir=tmp_path / "media", http_client=client, sleep_fn=no_sleep
+        )
+        await service.backfill()
+        assert store.get_media_art(1)["back_cover"] == back
+
+        # A rescan that finds no barcode doesn't hold on to an earlier non-square pick.
+        files["lp-back"] = _cover()
+        row = store.get_media_art(1)
+        store.upsert_media_art(1, source_key=row["source_key"], art=row["art"], back_cover=close_up)
+        await service.rescan_release(store.get_release_by_id(1))
+        assert store.get_media_art(1)["back_cover"] is None
 
 
 def _app_for(tmp_path: Path, store: VinylStore) -> TestClient:
