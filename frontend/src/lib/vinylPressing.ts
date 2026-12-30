@@ -247,6 +247,8 @@ export interface VinylPressingSpec {
   unit: string;
   /** Photos of the tape shells, side by side per tape, for cassettes. */
   shellImages?: string[];
+  /** The case a CD release (not a box set) comes in, drawn around its cover. */
+  cdCase?: CdCase;
 }
 
 export interface PackagingPhysics {
@@ -1133,7 +1135,9 @@ export function resolveVinylPressing(
   override?: PressingOverrideRecord | null,
   mediaArt?: MediaArt | null,
 ): VinylPressingSpec {
-  return withMediaArt(resolveOverride(formats, override), mediaArt);
+  const spec = withMediaArt(resolveOverride(formats, override), mediaArt);
+  if (spec.isBoxSet || inferShelfSize(formats) !== "cd") return spec;
+  return { ...spec, cdCase: inferCdCase(formats) };
 }
 
 /**

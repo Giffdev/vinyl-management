@@ -197,6 +197,7 @@ function canAnimate(el: HTMLElement | null): boolean {
 }
 
 const CASSETTE_SINK_MS = 230;
+const JEWEL_HINGE_PX = 40;
 
 /** Slides the stage's standing tape shells straight back down into their case before it flies off. */
 function sinkCassetteShells(stageEl: HTMLElement | null, g: CassetteStageGeometry): Promise<void> {
@@ -377,6 +378,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     [isCassette, pressing.discCount, pressing.isBoxSet],
   );
   const cassetteWidth = cassette?.width;
+  // A jewel case's hinge stands out left of the cover, so the stage makes room for it.
+  const jewelHinge = pressing.cdCase === "jewel" ? JEWEL_HINGE_PX : 0;
+  const swingWidth = cassetteWidth ?? (jewelHinge ? phys.maxSwing + jewelHinge : undefined);
   const totalDiscs = pressing.discs.length;
   const totalPages = Math.max(1, Math.ceil(totalDiscs / MAX_STAGE_DISCS));
   const [manualPageState, setManualPageState] = useState<{
@@ -428,7 +432,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     [pressing.packaging, visibleDiscs.length],
   );
   const [stageScale, setStageScale] = useState<number>(() =>
-    getStageScale(pressing.packaging, cassetteWidth),
+    getStageScale(pressing.packaging, swingWidth),
   );
   const [dragPortal, setDragPortal] = useState<DragPortalState | null>(null);
   const [displayedFaces, setDisplayedFaces] = useState<Record<number, DiscFace>>({});
@@ -661,11 +665,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   useEffect(() => () => onPortalFlightChange?.(false), [onPortalFlightChange]);
 
   useEffect(() => {
-    const update = () => setStageScale(getStageScale(pressing.packaging, cassetteWidth));
+    const update = () => setStageScale(getStageScale(pressing.packaging, swingWidth));
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
-  }, [pressing.packaging, cassetteWidth]);
+  }, [pressing.packaging, swingWidth]);
 
   useEffect(() => {
     for (let slotIdx = 0; slotIdx < visibleDiscs.length; slotIdx++) {
@@ -2414,10 +2418,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   useImperativeHandle(ref, () => ({ retractDiscs }), [retractDiscs]);
 
   const isCompact = visibleDiscs.length >= 4 || totalPages > 1;
-  const thickness =
-    pressing.hasDisc || pressing.isBoxSet ? (
-      <PackagingThickness packaging={pressing.packaging} />
-    ) : null;
+  const thickness = jewelHinge ? (
+    <span className="cd-jewel-case" aria-hidden="true" />
+  ) : pressing.hasDisc || pressing.isBoxSet ? (
+    <PackagingThickness packaging={pressing.packaging} />
+  ) : null;
   const readout =
     activeDiscIdx === -1
       ? totalPages > 1
@@ -2447,7 +2452,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         className="sleeve-stage-sizer"
         style={
           {
-            "--base-w": `${cassette ? cassette.width : phys.baseW}px`,
+            "--base-w": `${cassette ? cassette.width : phys.baseW + jewelHinge}px`,
             "--base-h": `${cassette ? cassette.height : phys.baseH}px`,
             "--s": String(stageScale),
           } as CSSProperties
@@ -2457,10 +2462,15 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           ref={stageRef}
           data-sleeve-size={pressing.size}
           data-has-small-vinyl={hasSmallVinyl ? "true" : undefined}
+          data-cd-case={jewelHinge ? "jewel" : undefined}
           className={`sleeve-stage pkg-${pressing.packaging}${
             pressing.discs.length === 0 ? " no-discs" : ""
           }${isCassette ? " has-cassette" : ""}`}
-          style={{ isolation: "isolate", ...(cassette ? cassetteStageVars(cassette) : null) }}
+          style={{
+            isolation: "isolate",
+            ...(cassette ? cassetteStageVars(cassette) : null),
+            ...(jewelHinge ? { "--jewel-hinge": `${jewelHinge}px` } : null),
+          }}
         >
           {Array.from({ length: visibleDiscs.length }, (_, k) => {
             const slotIdx = visibleDiscs.length - 1 - k;

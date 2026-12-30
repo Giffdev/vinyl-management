@@ -6,6 +6,7 @@ import { resetStageHintSeenForTest, VinylStage, type VinylStageHandle } from "..
 import * as liquidSim from "../lib/liquidSim";
 import {
   parseVinylPressing,
+  resolveVinylPressing,
   type DiscFace,
   type DiscSideGroup,
   type VinylPressingSpec,
@@ -1427,6 +1428,32 @@ describe("VinylStage drag pull-out", () => {
     expect(tapeView.container.querySelector(".pkg-edge-right")).toBeNull();
     expect(tapeView.container.querySelector(".pkg-spine")).toBeNull();
     expect(tapeView.container.querySelector(".pkg-top-lid")).toBeNull();
+  });
+
+  it("puts a jewel-case CD in its case, making room for the hinge and turning the case with the cover", () => {
+    const back = "https://i.discogs.com/demo/back.jpg";
+    const cd = (extra: string[] = []) =>
+      resolveVinylPressing([{ name: "CD", qty: "1", text: "", descriptions: ["Album", ...extra] }]);
+    const jewel = render(<Harness releaseId={7201} pressing={cd()} backCoverSrc={null} />);
+    const stage = jewel.container.querySelector<HTMLElement>(".sleeve-stage")!;
+    expect(stage).toHaveAttribute("data-cd-case", "jewel");
+    expect(stage.style.getPropertyValue("--jewel-hinge")).toBe("40px");
+    const sizer = jewel.container.querySelector<HTMLElement>(".sleeve-stage-sizer")!;
+    expect(sizer.style.getPropertyValue("--base-w")).toBe("456px");
+    expect(jewel.container.querySelectorAll(".hero-cover .cd-jewel-case")).toHaveLength(1);
+    jewel.unmount();
+
+    const turning = render(<Harness releaseId={7202} pressing={cd()} backCoverSrc={back} />);
+    expect(screen.getByTestId("hero-cover-thickness-front").querySelector(".cd-jewel-case")).not.toBeNull();
+    expect(screen.getByTestId("hero-cover-thickness-back").querySelector(".cd-jewel-case")).not.toBeNull();
+    turning.unmount();
+
+    const digipak = render(<Harness releaseId={7203} pressing={cd(["Digipak"])} backCoverSrc={null} />);
+    expect(digipak.container.querySelector(".sleeve-stage")).not.toHaveAttribute("data-cd-case");
+    expect(digipak.container.querySelector(".cd-jewel-case")).toBeNull();
+    expect(
+      digipak.container.querySelector<HTMLElement>(".sleeve-stage-sizer")!.style.getPropertyValue("--base-w"),
+    ).toBe("416px");
   });
 
   it("opens only a chosen gatefold, leaving the disc in place and resetting on navigation", () => {

@@ -951,6 +951,20 @@ describe("vinylPressing", () => {
     expect(inferShelfSize([{ name: "DVD", qty: "1", text: null, descriptions: [] }])).toBe("12in");
   });
 
+  it("gives a CD release's pressing the case it comes in, except box sets and vinyl", () => {
+    const cd: FormatInfo = { name: "CD", qty: "1", text: "", descriptions: ["Album"] };
+    const lp: FormatInfo = { name: "Vinyl", qty: "1", text: null, descriptions: ["LP"] };
+    expect(resolveVinylPressing([cd]).cdCase).toBe("jewel");
+    expect(resolveVinylPressing([{ ...cd, qty: "2" }]).cdCase).toBe("jewel");
+    expect(resolveVinylPressing([{ ...cd, text: "Digipak" }]).cdCase).toBe("digipak");
+    expect(
+      resolveVinylPressing([{ name: "Box Set", qty: "1", text: "", descriptions: [] }, { ...cd, qty: "5" }])
+        .cdCase,
+    ).toBeUndefined();
+    expect(resolveVinylPressing([lp, cd]).cdCase).toBeUndefined();
+    expect(resolveVinylPressing([{ name: "DVD", qty: "1", text: null, descriptions: [] }]).cdCase).toBeUndefined();
+  });
+
   it("scales WalnutShelfGrid to cd-only only when every item on the shelf is a CD or SACD", () => {
     const mkItem = (releaseId: number, formats: FormatInfo[]): WalnutShelfItem => ({
       release_id: releaseId,
