@@ -170,6 +170,46 @@ describe("CollectionPage", () => {
     expect(order()).toEqual(["5", "6", "1", "2", "3", "4"]);
   });
 
+  it("returns to the top of the list when the sort or grouping changes", async () => {
+    const user = userEvent.setup();
+    const page = (items: ReleaseSummary[]) => (
+      <div className="app-scroll">
+        <CollectionPage
+          items={items}
+          facets={FACETS}
+          stats={null}
+          inboxCount={0}
+          loading={false}
+          onSelectRelease={vi.fn()}
+          onOpenInbox={vi.fn()}
+        />
+      </div>
+    );
+    const { container, rerender } = render(page(SAMPLE_ITEMS));
+    const scrollEl = container.querySelector<HTMLElement>(".app-scroll")!;
+    const scrollDown = () => {
+      scrollEl.scrollTop = 600;
+    };
+
+    // Re-renders such as coming back from a release keep the reading position.
+    scrollDown();
+    rerender(page([...SAMPLE_ITEMS]));
+    await user.click(screen.getByRole("button", { name: "All" }));
+    expect(scrollEl.scrollTop).toBe(600);
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Sort by" }), "title");
+    expect(scrollEl.scrollTop).toBe(0);
+    scrollDown();
+    await user.click(screen.getByRole("button", { name: /Sort by Title: A–Z/ }));
+    expect(scrollEl.scrollTop).toBe(0);
+    scrollDown();
+    await user.click(screen.getByRole("button", { name: "By Artist" }));
+    expect(scrollEl.scrollTop).toBe(0);
+    scrollDown();
+    await user.selectOptions(screen.getByLabelText("Sort artists by"), "artist");
+    expect(scrollEl.scrollTop).toBe(0);
+  });
+
   it("filters by search, switches to table view, and selects a release", async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();

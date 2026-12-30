@@ -327,6 +327,7 @@ export const CollectionPage = memo(function CollectionPage({
   const transitionSeqRef = useRef(0);
   const isShelfTransitioningRef = useRef(false);
   const recentRandomIdsRef = useRef<number[]>([]);
+  const scrollResetPendingRef = useRef(false);
 
   const cancelActiveShelfTransition = useCallback((unlock = true) => {
     transitionSeqRef.current += 1;
@@ -362,6 +363,7 @@ export const CollectionPage = memo(function CollectionPage({
     saveViewPref(GROUP_BY_KEY, nextGroup);
     if (nextGroup === groupBy) return;
     cancelPendingReleaseReveal();
+    scrollResetPendingRef.current = true;
     const dir = getGroupDirection(groupBy, nextGroup);
     if (viewMode === "grid" && !loading && !prefersReducedMotion() && shelfStageRef.current) {
       const snap = captureShelfSnapshot(shelfStageRef.current, dir);
@@ -887,6 +889,15 @@ export const CollectionPage = memo(function CollectionPage({
     onVisibleOrderChange(ids);
   }, [filtered, onVisibleOrderChange]);
 
+  // A new sort or pivot starts from the top. Runs before the shelf transition below
+  // so the sweep measures the reset viewport.
+  useLayoutEffect(() => {
+    if (!scrollResetPendingRef.current) return;
+    scrollResetPendingRef.current = false;
+    const scrollEl = searchRef.current?.closest<HTMLElement>(".app-scroll");
+    if (scrollEl) scrollEl.scrollTop = 0;
+  });
+
   useLayoutEffect(() => {
     if (pendingShelfTransitionRef.current && shelfStageRef.current) {
       const snap = pendingShelfTransitionRef.current;
@@ -929,7 +940,10 @@ export const CollectionPage = memo(function CollectionPage({
       storageKey={SORT_STORAGE_KEY}
       sortBy={sortBy}
       sortDir={sortDir}
-      onChange={(sort) => updateViewState((s) => ({ ...s, ...sort }))}
+      onChange={(sort) => {
+        scrollResetPendingRef.current = true;
+        updateViewState((s) => ({ ...s, ...sort }));
+      }}
     />
   );
 
@@ -1225,7 +1239,10 @@ export const CollectionPage = memo(function CollectionPage({
               fields={ARTIST_SORT_FIELDS}
               storageKey={ARTIST_SORT_KEY}
               {...artistSort}
-              onChange={setArtistSort}
+              onChange={(sort) => {
+                scrollResetPendingRef.current = true;
+                setArtistSort(sort);
+              }}
             />
           ) : recordSortControls}
 

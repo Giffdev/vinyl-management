@@ -1335,6 +1335,43 @@ describe("ShowcaseApp", () => {
     expect(container.querySelector("[data-release-card]")).toHaveAttribute("data-release-card", "301");
   });
 
+  it("returns to the top of the shelf when the sort or grouping changes", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    await screen.findByText("Nier Automata");
+    const scrollEl = container.querySelector<HTMLElement>(".app-scroll:not([data-testid])")!;
+    const scrollDown = () => {
+      scrollEl.scrollTop = 600;
+    };
+
+    // Coming back from a release keeps the shelf where it was.
+    scrollDown();
+    await user.click(screen.getByRole("button", { name: "Nier Automata" }));
+    expect(await screen.findByRole("heading", { name: "Nier Automata" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("layout-overlay-scroll")).not.toBeInTheDocument(),
+    );
+    await user.click(screen.getByRole("button", { name: "All" }));
+    expect(scrollEl.scrollTop).toBe(600);
+
+    await user.selectOptions(screen.getByLabelText("Sort by"), "title");
+    expect(scrollEl.scrollTop).toBe(0);
+    scrollDown();
+    await user.click(screen.getByRole("button", { name: /Sort by Title: A–Z/ }));
+    expect(scrollEl.scrollTop).toBe(0);
+    scrollDown();
+    await user.click(screen.getByRole("button", { name: "By Artist" }));
+    expect(scrollEl.scrollTop).toBe(0);
+    scrollDown();
+    await user.selectOptions(screen.getByLabelText("Sort artists by"), "artist");
+    expect(scrollEl.scrollTop).toBe(0);
+  });
+
   it("sorts artist groups by name or count independently of their records", async () => {
     const items = ["Muse", "The Beatles (2)", "Muse", "The Beatles (2)", "Muse"].map(
       (artist, i) => ({
