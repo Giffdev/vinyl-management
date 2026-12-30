@@ -1009,13 +1009,15 @@
 }
 
 .hero-cover {
+  --hero-cover-bg: #231e19;
+  --hero-cover-shadow:
+    0 26px 50px rgba(0, 0, 0, 0.74),
+    0 0 0 1px rgba(242, 236, 225, 0.12);
   position: relative;
   z-index: 20;
   border-radius: 1.5px;
-  background: #231e19;
-  box-shadow:
-    0 26px 50px rgba(0, 0, 0, 0.74),
-    0 0 0 1px rgba(242, 236, 225, 0.12);
+  background: var(--hero-cover-bg);
+  box-shadow: var(--hero-cover-shadow);
   flex-shrink: 0;
   cursor: pointer;
   transform: translateZ(0);
@@ -1031,11 +1033,23 @@
   border-radius: 1.5px;
 }
 
-/* A cover with a back-cover photo turns over like a sleeve picked up off the shelf. */
+/*
+ * A cover with a back-cover photo turns over whole, like a sleeve picked up off the shelf: its
+ * board, shadow and spine edge turn with the artwork, so nothing is left standing behind it.
+ * The shadow moves off the stationary .hero-cover; !important also keeps the lifted shadow the
+ * flight animations set inline from doubling the sleeve's own.
+ */
+.hero-cover[data-turns] {
+  background: transparent;
+  box-shadow: none !important;
+}
 .hero-cover-flipper {
   position: relative;
   width: 100%;
   height: 100%;
+  border-radius: inherit;
+  background: var(--hero-cover-bg);
+  box-shadow: var(--hero-cover-shadow);
   transform: perspective(1100px) rotateY(0deg);
   transform-style: preserve-3d;
   transition: transform 620ms var(--ease-fluid, cubic-bezier(0.22, 1, 0.36, 1));
@@ -1043,15 +1057,16 @@
 .hero-cover-flipper[data-cover-face="back"] {
   transform: perspective(1100px) rotateY(180deg);
 }
-.hero-cover-face {
+.hero-cover-flipper > .hero-cover-face {
   position: absolute;
   inset: 0;
+  transform: translateZ(0.5px);
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
-.hero-cover-back {
-  transform: rotateY(180deg);
-  background: #231e19;
+.hero-cover-flipper > .hero-cover-back {
+  transform: rotateY(180deg) translateZ(0.5px);
+  background: var(--hero-cover-bg);
 }
 .hero-cover-flip {
   position: absolute;
@@ -1132,7 +1147,7 @@
   height: 234px;
   margin-left: 16px;
   border-radius: 0 2px 2px 0;
-  box-shadow:
+  --hero-cover-shadow:
     0 30px 58px rgba(0, 0, 0, 0.86),
     0 6px 14px rgba(0, 0, 0, 0.72),
     inset 0 0 0 1px rgba(242, 236, 225, 0.16);
@@ -1151,8 +1166,8 @@
   height: var(--cas-art);
   margin: 0 0 var(--cas-art-y) var(--cas-art-x);
   border-radius: 1px;
-  background: transparent;
-  box-shadow: none;
+  --hero-cover-bg: transparent;
+  --hero-cover-shadow: none;
 }
 .sleeve-stage.has-cassette .hero-cover-clip {
   border-radius: 1px;
@@ -1253,7 +1268,8 @@
     inset -1px 0 0 var(--pkg-rim),
     inset 1px 0 0 rgba(255, 255, 255, 0.12);
 }
-.cassette-box ~ .hero-cover-clip {
+.cassette-box ~ .hero-cover-clip,
+.cassette-box ~ .hero-cover-flipper > .hero-cover-clip {
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.32);
 }
 @media (prefers-reduced-motion: reduce) {

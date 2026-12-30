@@ -2397,6 +2397,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   useImperativeHandle(ref, () => ({ retractDiscs }), [retractDiscs]);
 
   const isCompact = visibleDiscs.length >= 4 || totalPages > 1;
+  const thickness =
+    pressing.hasDisc || pressing.isBoxSet ? (
+      <PackagingThickness packaging={pressing.packaging} />
+    ) : null;
   const readout =
     activeDiscIdx === -1
       ? totalPages > 1
@@ -2512,6 +2516,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             ref={heroCoverRef}
             data-testid="release-hero-cover"
             className="hero-cover"
+            data-turns={backCoverSrc ? "true" : undefined}
             onClick={() => {
               if (isClosing || activeDiscIdx === -1) return;
               onSelectDisc(-1);
@@ -2524,31 +2529,34 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                 isClosing={isClosing}
               />
             ) : (
-              (pressing.hasDisc || pressing.isBoxSet) && (
-                <PackagingThickness packaging={pressing.packaging} />
-              )
+              !backCoverSrc && thickness
             )}
-            <div className="hero-cover-clip">
-              {backCoverSrc ? (
-                <div
-                  data-testid="hero-cover-flipper"
-                  data-cover-face={showingBackCover ? "back" : "front"}
-                  className="hero-cover-flipper"
-                >
-                  <CoverArt eager src={coverSrc} title={title} className="hero-cover-face h-full w-full" />
+            {backCoverSrc ? (
+              <div
+                data-testid="hero-cover-flipper"
+                data-cover-face={showingBackCover ? "back" : "front"}
+                className="hero-cover-flipper"
+              >
+                {!cassette && thickness}
+                <div className="hero-cover-clip hero-cover-face">
+                  <CoverArt eager src={coverSrc} title={title} className="h-full w-full" />
+                </div>
+                <div className="hero-cover-clip hero-cover-face hero-cover-back">
                   <img
                     src={backCoverSrc}
                     alt={`${title} (back cover)`}
                     draggable={false}
                     loading="lazy"
                     referrerPolicy="no-referrer"
-                    className="hero-cover-face hero-cover-back h-full w-full object-contain"
+                    className="h-full w-full object-contain"
                   />
                 </div>
-              ) : (
+              </div>
+            ) : (
+              <div className="hero-cover-clip">
                 <CoverArt eager src={coverSrc} title={title} className="h-full w-full" />
-              )}
-            </div>
+              </div>
+            )}
             {gatefoldSrc && !holdForFlight && !isClosing && (
               <GatefoldInterior
                 key={`${releaseId}:${gatefoldSrc}`}
