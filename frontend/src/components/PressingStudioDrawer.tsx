@@ -995,7 +995,7 @@ export function PressingStudioDrawer({
   const [activeTab, setActiveTab] = useState<PressingStudioTab>(() =>
     normalizePressingStudioTab(initialTab),
   );
-  const [sheetExpanded, setSheetExpanded] = useState(false);
+  const [sheetExpanded, setSheetExpanded] = useState(true);
   const [pendingNav, setPendingNav] = useState<PendingStudioNav | null>(null);
   const [savingDraftForNav, setSavingDraftForNav] = useState(false);
   const drawerRef = useRef<HTMLElement | null>(null);
@@ -1006,7 +1006,7 @@ export function PressingStudioDrawer({
   useEffect(() => {
     if (open) {
       setActiveTab(normalizePressingStudioTab(initialTab));
-      setSheetExpanded(false);
+      setSheetExpanded(true);
       setPendingNav(null);
     }
   }, [open, initialTab]);
