@@ -90,8 +90,16 @@ export interface MediaArtSlotInfo {
   kind: string | null;
 }
 
+export interface InnerSleeve {
+  front: string | null;
+  back: string | null;
+  front_override?: boolean;
+  back_override?: boolean;
+}
+
 export interface MediaArtSlotsResponse {
   release_id: number;
+  inner_sleeves?: InnerSleeve[];
   media_art: MediaArt | null;
   media_art_hidden: boolean;
   manual: boolean;
@@ -177,6 +185,7 @@ export interface MediaArtStatusResponse {
 
 export interface MediaArtAIScanResponse {
   release_id: number;
+  inner_sleeves?: InnerSleeve[];
   media_art: MediaArt | null;
   media_art_hidden: boolean;
   back_cover_image: string | null;
@@ -493,6 +502,7 @@ export interface ReleaseDetail extends ReleaseSummary {
   cover_palette?: CoverPaletteInfo | null;
   gatefold_image?: string | null;
   gatefold_right_image?: string | null;
+  inner_sleeves?: InnerSleeve[];
   external_listen_url?: string | null;
   external_listen_label?: string | null;
   plex_url?: string | null;

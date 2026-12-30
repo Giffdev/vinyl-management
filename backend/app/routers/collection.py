@@ -40,9 +40,11 @@ from app.services.llm_client import LLMError, LLMNotConfiguredError
 from app.services.media import shelf_releases
 from app.services.media_art import (
     effective_back_cover,
+    effective_inner_sleeves,
     media_art_enabled,
     parse_source_key,
     release_media_art_state,
+    vinyl_sleeve_count,
 )
 from app.services.note_parser import extract_edition_hint
 from app.services.plex_service import plex_release_urls, plex_stream_path
@@ -651,6 +653,14 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
         **summary.model_dump(),
         gatefold_image=gatefold,
         gatefold_right_image=gatefold_right,
+        inner_sleeves=effective_inner_sleeves(
+            vinyl_sleeve_count(rel, pressing_override),
+            store.list_inner_sleeve_picks(release_id).get(release_id, {}),
+            media_row,
+            jacket_back=back_cover,
+            gatefold=gatefold,
+            gatefold_right=gatefold_right,
+        ),
         tracklist=attach_previews_to_tracklist(
             _with_plex_streams(store, release_id, rel.get("tracklist") or []), track_previews
         ),

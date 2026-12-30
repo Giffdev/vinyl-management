@@ -1,6 +1,7 @@
 import type {
   CoverPaletteInfo,
   FormatInfo,
+  InnerSleeve,
   LabelInfo,
   MediaArt,
   PressingOverrideRecord,
@@ -39,6 +40,7 @@ export interface ShowcaseRelease {
   cover_image: string | null;
   gatefold_image?: string | null;
   gatefold_right_image?: string | null;
+  inner_sleeves?: InnerSleeve[];
   /** The Discogs photo of the back cover the owner picked, shown when the cover is flipped. */
   back_cover_image?: string | null;
   thumb: string | null;

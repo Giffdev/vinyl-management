@@ -27,7 +27,7 @@ import httpx
 from PIL import Image, ImageFilter
 
 from app.db import VinylStore
-from app.models import discogs_image_url
+from app.models import InnerSleeve, discogs_image_url
 from app.services.barcode import find_barcode
 from app.services.cover_service import effective_cover_url
 from app.services.discogs_client import DiscogsClient, DiscogsError
@@ -546,6 +546,81 @@ def _release_photos(details: dict[str, Any]) -> list[_Photo]:
 def _back_cover_shaped(photo: _Photo, kind: str) -> bool:
     lo, hi = VINYL_BACK_COVER_ASPECT if kind == "vinyl" else BACK_COVER_ASPECT
     return photo.aspect is None or lo <= photo.aspect <= hi
+
+
+def _inner_sleeve_photos(
+    release: dict[str, Any],
+    details: dict[str, Any],
+    photos: list[_Photo],
+    art: dict[str, list[str]],
+    sources: dict[str, dict[str, Any]],
+    back_cover: str | None,
+) -> list[str]:
+    """Match whole sets only. A lone square page could be an insert or half a gatefold."""
+    count = len(describe_release_discs(release.get("formats"), "vinyl"))
+    sides = count * 2
+    images = details.get("images") or []
+    if not count or len(photos) < 1 + 2 * sides or len(photos) != len(images) - 1:
+        return []
+    urls = [p.url for p in photos]
+    primary = [
+        img.get("uri") for img in images if isinstance(img, dict) and img.get("type") == "primary"
+    ]
+    if len(primary) != 1 or primary[0] in urls or len(set(urls)) != len(urls):
+        return []
+    # Use the same side order as the label crops, not just the number of round photos.
+    labels = art["labels"] or art["discs"]
+    if len(labels) != sides:
+        return []
+    positions = {url: i for i, url in enumerate(urls)}
+    indices = [
+        positions.get(discogs_image_url(sources.get(name, {}).get("url")) or "", -1)
+        for name in labels
+    ]
+    first = indices[0]
+    if first < 1:
+        return []
+    excluded = {discogs_image_url(s.get("url")) for s in sources.values()}
+    excluded.update((back_cover, release.get("cover_image")))
+
+    def square(i: int) -> bool:
+        return 0 <= i < len(photos) and 0.94 <= (photos[i].aspect or 0) <= 1.06
+
+    def pair_set(offsets: list[int]) -> list[str]:
+        if all(square(i) and urls[i] not in excluded for i in offsets):
+            return [urls[i] for i in offsets]
+        return []
+
+    notes = str(details.get("notes") or "")
+    printed = re.search(
+        r"\b(?:printed|illustrated|lyric|artwork) inner(?:s|\s+sleeves?)\b", notes, re.I
+    )
+    if re.search(r"\b(?:plain|generic|unprinted|no) (?:\w+ )?inner", notes, re.I):
+        return []
+    if indices == list(range(first, first + sides)):
+        # A complete block immediately after the labels, or between a verified
+        # jacket back and the labels. Reject competing square extras and partial sets.
+        start = first + sides
+        tail = [i for i in range(start, len(photos)) if square(i)]
+        back = positions.get(back_cover, -1) if back_cover else -1
+        extras = re.search(r"\b(?:inserts?|booklets?|posters?)\b", notes, re.I)
+        # A minimal six-photo gallery can also identify the jacket by elimination:
+        # front, back, two record sides, two artwork scans.
+        compact = first == 1 and square(0) and len(photos) == 5 and urls[0] not in excluded
+        if not printed and ((count == 1 and back < 0 and not compact) or extras):
+            return []
+        if tail == list(range(start, start + sides)) and back < first:
+            return pair_set(tail)
+        if not tail and back >= 0 and first == back + 1 + sides and (count > 1 or printed):
+            return pair_set(list(range(back + 1, first)))
+    elif indices == [first + 4 * (i // 2) + i % 2 for i in range(sides)]:
+        # Alternating pairs: sleeve A/B, labels A/B, sleeve C/D, labels C/D
+        # (or labels first). Never guess which way round when both fit.
+        before = pair_set([i - 2 for i in indices]) if first >= 3 else []
+        after = pair_set([i + 2 for i in indices])
+        if not (before and after):
+            return before or after
+    return []
 
 
 def _gallery_hash(kind: str, photos: list[_Photo]) -> str:
@@ -1213,30 +1288,24 @@ class MediaArtService:
                 if previous_manual:
                     return False
                 row_ver, row_llm_model, row_hash = parse_source_key(row["source_key"])
-                if (
+                if row["source_key"] == source_key or (
                     row_llm_model is not None
                     and row_ver == LLM_VERSION
                     and row_hash == gallery_hash
                 ):
+                    sleeves = _inner_sleeve_photos(
+                        release, details, photos, previous, previous_sources, previous_back
+                    )
                     self.store.upsert_media_art(
                         release_id,
                         source_key=row["source_key"],
                         art=previous,
                         back_cover=previous_back,
+                        inner_sleeves=sleeves,
                         sources=previous_sources,
                         manual=False,
                     )
-                    return False
-                if row["source_key"] == source_key:
-                    self.store.upsert_media_art(
-                        release_id,
-                        source_key=source_key,
-                        art=previous,
-                        back_cover=previous_back,
-                        sources=previous_sources,
-                        manual=False,
-                    )
-                    return False
+                    return sleeves != row["inner_sleeves"]
             final_key = source_key
             try:
                 art, back_cover, sources = await self._detect_with_sources(
@@ -1278,11 +1347,13 @@ class MediaArtService:
             except BaseException:
                 self._remove_files(release_id, keep=previous_names)
                 raise
+            sleeves = _inner_sleeve_photos(release, details, photos, art, sources, back_cover)
             self.store.upsert_media_art(
                 release_id,
                 source_key=final_key,
                 art=art,
                 back_cover=back_cover,
+                inner_sleeves=sleeves,
                 sources=sources,
                 manual=False,
             )
@@ -1291,6 +1362,7 @@ class MediaArtService:
                 art != previous
                 or any(n for v in art.values() for n in v)
                 or back_cover != previous_back
+                or sleeves != (row["inner_sleeves"] if row else [])
             )
 
     async def ai_scan_release(
@@ -1338,6 +1410,9 @@ class MediaArtService:
                 source_key=source_key,
                 art=art,
                 back_cover=back_cover,
+                inner_sleeves=_inner_sleeve_photos(
+                    release, details, photos, art, sources, back_cover
+                ),
                 sources=sources,
                 manual=False,
             )
@@ -1557,6 +1632,7 @@ class MediaArtService:
                 source_key=new_source_key,
                 art=art,
                 back_cover=previous_back,
+                inner_sleeves=(row or {}).get("inner_sleeves"),
                 sources=sources,
                 manual=True,
             )
@@ -1615,6 +1691,7 @@ class MediaArtService:
             source_key=new_source_key,
             art=art,
             back_cover=previous_back,
+            inner_sleeves=(row or {}).get("inner_sleeves"),
             sources=sources,
             manual=True,
         )
@@ -1658,6 +1735,9 @@ class MediaArtService:
                 source_key=source_key,
                 art=art,
                 back_cover=final_back,
+                inner_sleeves=_inner_sleeve_photos(
+                    release, details, photos, art, sources, final_back
+                ),
                 sources=sources,
                 manual=False,
             )
@@ -1704,6 +1784,7 @@ class MediaArtService:
                 source_key=row["source_key"],
                 art=row["art"],
                 back_cover=back_cover,
+                inner_sleeves=row["inner_sleeves"],
                 sources=row["sources"],
                 manual=row["manual"],
             )
@@ -1970,6 +2051,7 @@ class MediaArtService:
                 source_key=new_source_key,
                 art=art,
                 back_cover=previous_back,
+                inner_sleeves=(row or {}).get("inner_sleeves"),
                 sources=sources,
                 manual=True,
             )
@@ -2458,6 +2540,59 @@ def release_media_art_state(
     prefix = f"/api/covers/{release_id}/media-art/"
     urls = media_art_urls(release_id, row, prefix, media_dir=media_dir)
     return urls, bool(row and row.get("hidden"))
+
+
+def vinyl_sleeve_count(
+    release: dict[str, Any], pressing_override: dict[str, Any] | None
+) -> int:
+    discs = describe_release_discs(release.get("formats"), "vinyl")
+    if not discs:
+        return 0
+    return min(MAX_DISCS, len((pressing_override or {}).get("discs") or discs))
+
+
+def effective_inner_sleeves(
+    count: int,
+    picks: dict[tuple[int, str], str],
+    media_row: dict[str, Any] | None,
+    *,
+    jacket_back: str | None,
+    gatefold: str | None,
+    gatefold_right: str | None,
+) -> list[InnerSleeve]:
+    """One entry per LP, including empty slots so later discs never shift up."""
+    found = (media_row or {}).get("inner_sleeves") or []
+    # An owner may identify a jacket photo after the scan. Only suppress automatic
+    # matches: an explicit inner-sleeve pick always wins.
+    found = [None if url in (jacket_back, gatefold, gatefold_right) else url for url in found]
+    sleeves = []
+    for disc in range(1, count + 1):
+        offset = 2 * (disc - 1)
+        front, back = found[offset : offset + 2] if offset + 1 < len(found) else (None, None)
+        sleeves.append(
+            InnerSleeve(
+                front=discogs_image_url(picks.get((disc, "front"), front)),
+                back=discogs_image_url(picks.get((disc, "back"), back)),
+                front_override=(disc, "front") in picks,
+                back_override=(disc, "back") in picks,
+            )
+        )
+    return sleeves
+
+
+def release_inner_sleeves(store: VinylStore, release: dict[str, Any]) -> list[InnerSleeve]:
+    rid = int(release["release_id"])
+    media_row = store.get_media_art(rid) if media_art_enabled(store) else None
+    back_cover, _ = effective_back_cover(store.get_back_cover(rid), media_row)
+    gatefold, gatefold_right = store.get_gatefold_interior(rid) or (None, None)
+    return effective_inner_sleeves(
+        vinyl_sleeve_count(release, store.get_pressing_override(rid)),
+        store.list_inner_sleeve_picks(rid).get(rid, {}),
+        media_row,
+        jacket_back=back_cover,
+        gatefold=gatefold,
+        gatefold_right=gatefold_right,
+    )
 
 
 def effective_back_cover(

@@ -276,6 +276,47 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     window.history.replaceState({}, "", "/#/");
   });
 
+  it("picks, hides and restores the back of LP 2 without reloading the gallery", async () => {
+    stubDetailApis();
+    const url = "https://i.discogs.com/demo/inner.jpg";
+    const empty = { front: null, back: null };
+    vi.mocked(api.getRelease).mockResolvedValue({
+      ...BASE_DETAIL,
+      formats: [{ ...BASE_DETAIL.formats[0], qty: "2" }],
+    });
+    const gallery = vi.spyOn(api, "getReleaseImages").mockResolvedValue([{ url, thumbnail: url }]);
+    const save = vi.spyOn(api, "setInnerSleeve")
+      .mockResolvedValueOnce([empty, { ...empty, back: url, back_override: true }])
+      .mockResolvedValueOnce([empty, { ...empty, back_override: true }])
+      .mockResolvedValueOnce([empty, { ...empty, back: url }]);
+    const user = userEvent.setup();
+    render(
+      <ReleaseDetailPage
+        releaseId={901} backLabel="Collection" folders={[]} fields={[]} retailers={[]}
+        fxRates={{ USD: 1 }} discogsConfigured onBack={vi.fn()} onSelectRelease={vi.fn()} onChanged={vi.fn()}
+      />,
+    );
+    const studio = await screen.findByTestId("open-pressing-studio-button");
+    await waitFor(() => expect(studio).toBeEnabled());
+    await user.click(studio);
+    const drawer = within(await screen.findByTestId("pressing-studio-drawer"));
+    await user.click(drawer.getByRole("tab", { name: "Sleeve" }));
+    await user.click(drawer.getByRole("tab", { name: "Inner sleeves" }));
+    await user.selectOptions(drawer.getByLabelText("Inner sleeve disc"), "2");
+    await user.click(drawer.getByRole("button", { name: "LP 2 inner sleeve back" }));
+    await user.click(await drawer.findByAltText("Discogs photo 1"));
+    expect(save).toHaveBeenCalledWith(901, 2, "back", url, false);
+    const back = drawer.getByRole("button", { name: "LP 2 inner sleeve back" });
+    await waitFor(() => expect(back.querySelector("img")).toHaveAttribute("src", url));
+    await user.click(drawer.getByText("Remove back"));
+    expect(save).toHaveBeenLastCalledWith(901, 2, "back", null, false);
+    expect(back.querySelector("img")).toBeNull();
+    await user.click(drawer.getByText("Use automatic back"));
+    expect(save).toHaveBeenLastCalledWith(901, 2, "back", null, true);
+    expect(drawer.getByText(/back · Auto/)).toBeInTheDocument();
+    expect(gallery).toHaveBeenCalledTimes(1);
+  });
+
   it("opens Sleeve | Discs & Labels | Previews with a real inline preview editor and live refresh", async () => {
     stubDetailApis();
     const rescanSpy = vi.spyOn(api, "rescanMediaArt").mockResolvedValue({
@@ -1668,6 +1709,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(within(subTabs).getByRole("tab", { name: "Front Cover" })).toBeInTheDocument();
     expect(within(subTabs).getByRole("tab", { name: "Back Cover" })).toBeInTheDocument();
     expect(within(subTabs).queryByRole("tab", { name: "Gatefold" })).not.toBeInTheDocument();
+    expect(within(subTabs).queryByRole("tab", { name: "Inner sleeves" })).not.toBeInTheDocument();
 
     // Manage & Ledger callout uses CD-specific copy
     await user.click(within(drawer).getByRole("button", { name: "Close Release Studio" }));

@@ -121,10 +121,8 @@ def test_back_cover_choice_reaches_release_detail_and_showcase(tmp_path: Path):
     assert shown() == (None, False, None)
     store.update_settings({"media_art_enabled": True})
 
-    assert client.put(path, json={"image_url": back}).json() == {
-        "release_id": 9001,
-        "back_cover_image": back,
-    }
+    saved = client.put(path, json={"image_url": back}).json()
+    assert saved["release_id"] == 9001 and saved["back_cover_image"] == back
     assert shown() == (back, False, back)
 
     bad = "https://i.discogs.com/cover/back.jpg?token=private"
@@ -177,6 +175,9 @@ def test_gatefold_pair_round_trip_and_replacement(tmp_path: Path):
         "release_id": 9001,
         "gatefold_image": left,
         "gatefold_right_image": right,
+        "inner_sleeves": [
+            {"front": None, "back": None, "front_override": False, "back_override": False}
+        ],
     }
     invalid = right + "?token=private"
     for bad in (
@@ -212,6 +213,95 @@ def test_gatefold_migration_preserves_existing_spread(tmp_path: Path):
     store.init_db()
     store.init_db()
     assert store.get_gatefold_interior(9001) == (image, None)
+
+
+def test_both_gatefold_panels_exclude_automatic_but_not_chosen_sleeves(tmp_path: Path):
+    client, store = _build_client(tmp_path)
+    left = "https://i.discogs.com/demo/left.jpg"
+    right = "https://i.discogs.com/demo/right.jpg"
+    store.upsert_media_art(9001, source_key="scan", art={}, inner_sleeves=[left, right])
+    path = "/api/covers/9001/gatefold"
+    saved = client.put(path, json={"image_url": left, "right_image_url": right}).json()
+    detail = client.get("/api/collection/9001").json()
+    payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
+    for item in (saved, detail, payload["items"][0]):
+        sleeve = item["inner_sleeves"][0]
+        assert sleeve["front"] is None and sleeve["back"] is None
+
+    pick = "/api/covers/9001/inner-sleeves/1/back"
+    assert client.put(pick, json={"image_url": right}).json()[0]["back"] == right
+    assert client.put(pick, json={"automatic": True}).json()[0]["back"] is None
+    restored = client.put(path, json={"image_url": left}).json()["inner_sleeves"][0]
+    assert restored["front"] is None and restored["back"] == right
+
+
+def test_inner_sleeves_keep_disc_positions_and_owner_choices_across_scans(tmp_path: Path):
+    client, store = _build_client(tmp_path)
+    store.upsert_pressing_override(9001, "2lp", [{"base": "#111111", "secondary": "#555555"}] * 2)
+    path = "/api/covers/9001/inner-sleeves/2"
+    photo = "https://i.discogs.com/demo/inside.jpg"
+    found = [f"https://i.discogs.com/demo/{n}.jpg" for n in range(4)]
+    front = client.put(f"{path}/front", json={"image_url": photo}).json()
+    assert front[0]["front"] is None
+    assert front[1]["front"] == photo and front[1]["front_override"]
+    assert client.put(f"{path}/back", json={"image_url": None}).status_code == 200
+    store.upsert_media_art(9001, source_key="scan", art={}, inner_sleeves=found)
+    sleeves = client.get("/api/collection/9001").json()["inner_sleeves"]
+    assert sleeves[0]["front"] == found[0] and not sleeves[0]["front_override"]
+    assert sleeves[1]["front"] == photo and sleeves[1]["back"] is None
+    payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
+    assert payload["items"][0]["inner_sleeves"] == [
+        {"front": found[0], "back": found[1]},
+        {"front": photo, "back": None},
+    ]
+    restored = client.put(f"{path}/back", json={"automatic": True}).json()
+    assert restored[1]["back"] == found[3] and not restored[1]["back_override"]
+    gatefold = client.put("/api/covers/9001/gatefold", json={"image_url": found[0]}).json()
+    assert gatefold["inner_sleeves"][0]["front"] is None
+    jacket = client.put("/api/covers/9001/back", json={"image_url": found[1]}).json()
+    assert jacket["inner_sleeves"][0]["back"] is None
+    assert client.get("/api/collection/9001").json()["inner_sleeves"][0]["front"] is None
+    payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
+    assert payload["items"][0]["inner_sleeves"][0] == {"front": None, "back": None}
+    store.update_settings({"media_art_enabled": False})
+    hidden = client.get("/api/collection/9001").json()["inner_sleeves"]
+    assert hidden[1]["back"] is None and hidden[1]["front"] == photo
+
+
+def test_automatic_jacket_back_is_not_an_inner_sleeve_in_updates_detail_or_showcase(tmp_path: Path):
+    client, store = _build_client(tmp_path)
+    back = "https://i.discogs.com/demo/jacket.jpg"
+    front = "https://i.discogs.com/demo/front.jpg"
+    store.upsert_media_art(
+        9001, source_key="scan", art={}, back_cover=back, inner_sleeves=[front, back]
+    )
+    path = "/api/covers/9001/inner-sleeves/1/back"
+    assert client.put(path, json={"automatic": True}).json()[0]["back"] is None
+    detail = client.get("/api/collection/9001").json()
+    assert detail["back_cover_image"] == back and detail["back_cover_automatic"]
+    assert detail["inner_sleeves"][0]["back"] is None
+    payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
+    item = payload["items"][0]
+    assert item["back_cover_image"] == back
+    assert item["inner_sleeves"] == [{"front": front, "back": None}]
+    assert client.put(path, json={"image_url": back}).json()[0]["back"] == back
+
+
+def test_inner_sleeve_validates_vinyl_disc_face_and_public_url(tmp_path: Path):
+    client, store = _build_client(tmp_path)
+    path = "/api/covers/9001/inner-sleeves"
+    bad = "https://i.discogs.com/demo/inside.jpg?token=private"
+    assert client.put(f"{path}/1/front", json={"image_url": bad}).status_code == 422
+    for slot in ("0/front", "2/back", "1/spine"):
+        assert client.put(f"{path}/{slot}", json={"image_url": None}).status_code == 422
+    assert client.put("/api/covers/999/inner-sleeves/1/back", json={}).status_code == 404
+    store.set_inner_sleeve_pick(9001, 1, "back", bad)
+    payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
+    assert payload["items"][0]["inner_sleeves"][0]["back"] is None
+    release = store.get_release_by_id(9001)
+    store.upsert_release({**release, "formats": [{"name": "CD", "qty": "1"}]})
+    assert client.put(f"{path}/1/front", json={"image_url": None}).status_code == 422
+    assert client.get("/api/collection/9001").json()["inner_sleeves"] == []
 
 
 def test_glow_override_round_trip(tmp_path: Path):

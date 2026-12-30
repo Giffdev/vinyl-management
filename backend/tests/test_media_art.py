@@ -735,6 +735,87 @@ async def test_media_art_remembers_the_photo_with_a_barcode_as_the_back_cover(tm
         assert store.get_media_art(1)["back_cover"] == "https://i.discogs.com/tray.jpg"
 
 
+async def test_inner_sleeve_pairs_survive_ai_refresh_and_manual_reorder(tmp_path: Path):
+    from app.services.media_art import _gallery_hash, _llm_source_key, _release_photos
+
+    store = _store_with(tmp_path, {1: "Vinyl"})
+    release = store.get_release_by_id(1)
+    release["formats"][0]["qty"] = "2"
+    names = ["back", "front1", "back1", "a", "b", "front2", "back2", "c", "d"]
+    photos = [_photo("front", kind="primary"), *map(_photo, names)]
+    gallery = _Gallery({1: photos})
+    files = {name: _record(label=True) if len(name) == 1 else _cover() for name in names}
+    hits: list[str] = []
+    expected = [photos[i]["uri"] for i in (2, 3, 6, 7)]
+    async with httpx.AsyncClient(transport=_transport(files, hits)) as client:
+        service = MediaArtService(
+            store, gallery, media_dir=tmp_path / "media", http_client=client, photo_pause_seconds=0
+        )
+        await service.rescan_release(release)
+        row = store.get_media_art(1)
+        assert row["inner_sleeves"] == expected
+        assert len(row["art"]["labels"]) == 4
+
+        # Simulate a pre-sleeve AI cache on its normal monthly refresh.
+        key = _llm_source_key("demo", _gallery_hash("vinyl", _release_photos({"images": photos})))
+        store.upsert_media_art(1, source_key=key, art=row["art"], sources=row["sources"])
+        hits.clear()
+        assert await service.refresh(release)
+        assert not await service.refresh(release)
+        assert not hits
+        assert store.get_media_art(1)["source_key"] == key
+        assert store.get_media_art(1)["inner_sleeves"] == expected
+        service.reorder_media_art(release, category="labels", order=[1, 0, 2, 3])
+        assert store.get_media_art(1)["inner_sleeves"] == expected
+        assert not await service.refresh(release)
+        assert store.get_media_art(1)["manual"]
+        # A forced rescan of an incomplete gallery drops the stale automatic set.
+        photos.pop()
+        await service.rescan_release(release)
+        assert store.get_media_art(1)["inner_sleeves"] == []
+
+
+def test_inner_sleeves_require_complete_unambiguous_square_pairs():
+    from app.services.media_art import _inner_sleeve_photos, _release_photos
+
+    release = {"formats": [{"name": "Vinyl", "qty": "1"}]}
+    images = [
+        _photo("front", kind="primary"),
+        _photo("back"),
+        _photo("spread", 600, 300),
+        _photo("a"),
+        _photo("b"),
+        _photo("lyrics"),
+        _photo("credits"),
+    ]
+    details = {"images": images}
+    sources = {"a": {"url": images[3]["uri"]}, "b": {"url": images[4]["uri"]}}
+    art = {"labels": ["a", "b"], "discs": []}
+
+    def match(back=images[1]["uri"]):
+        return _inner_sleeve_photos(release, details, _release_photos(details), art, sources, back)
+
+    pair = [images[5]["uri"], images[6]["uri"]]
+    assert match() == pair
+    assert not match(None)
+    details["notes"] = "Includes a printed inner sleeve."
+    assert match(None) == pair
+    details["notes"] = "Includes a poster and generic paper inner sleeve."
+    assert not match()
+    details["notes"] = ""
+    images.pop(2)
+    assert match(None) == pair
+    images.append(_photo("insert"))
+    assert not match()
+    images.pop()
+    images[-1] = _photo("obi", 120, 600)
+    assert not match()
+    images[-1] = _photo("front")
+    assert not match()
+    images.pop()
+    assert not match()
+
+
 async def test_vinyl_back_cover_must_be_a_square_photo(tmp_path: Path):
     store = _store_with(tmp_path, {1: "Vinyl"})
     close_up, back = "https://i.discogs.com/close-up.jpg", "https://i.discogs.com/lp-back.jpg"
@@ -777,7 +858,8 @@ async def test_backfill_looks_again_for_back_covers_once(tmp_path: Path):
     }
     # Scanned by the current detector, which missed the small barcode; 2 was scanned by the AI
     # and 3's owner removed the back cover.
-    store.upsert_media_art(1, source_key=f"{DETECTOR_VERSION}:cv", art=art)
+    sleeves = ["https://i.discogs.com/inner-front.jpg", "https://i.discogs.com/inner-back.jpg"]
+    store.upsert_media_art(1, source_key=f"{DETECTOR_VERSION}:cv", art=art, inner_sleeves=sleeves)
     store.upsert_media_art(2, source_key=f"{LLM_VERSION}:llm:model:hash", art=art)
     store.upsert_media_art(3, source_key=f"{DETECTOR_VERSION}:cv", art=art)
     store.upsert_media_art(4, source_key=f"{DETECTOR_VERSION}:cv", art=art)
@@ -795,6 +877,7 @@ async def test_backfill_looks_again_for_back_covers_once(tmp_path: Path):
         row = store.get_media_art(1)
         assert row["back_cover"] == "https://i.discogs.com/lp-back.jpg"
         assert row["art"] == art and row["source_key"] == f"{DETECTOR_VERSION}:cv"
+        assert row["inner_sleeves"] == sleeves
         assert all(store.get_media_art(rid)["back_cover"] is None for rid in (2, 3, 4))
 
         gallery.calls.clear()

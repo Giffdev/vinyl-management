@@ -18,12 +18,13 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAnimatedMount } from "../lib/useAnimatedMount";
 import { useDialogFocus } from "../lib/useDialogFocus";
 import type { VinylPressingSpec } from "../lib/vinylPressing";
 import type {
+  InnerSleeve,
   MediaArt,
   MediaArtCategory,
   MediaArtSlotsResponse,
@@ -36,6 +37,7 @@ import type {
 } from "../types";
 import { CoverArt } from "./CoverArt";
 import { CoverPickerBody } from "./CoverPickerModal";
+import { InnerSleeveEditor } from "./InnerSleeveEditor";
 import { MediaArtSlotsManager } from "./MediaArtSlotsManager";
 import { PressingOverrideEditor } from "./PressingOverrideEditor";
 import { ReleasePreviewEditor } from "./ReleasePreviewEditor";
@@ -81,6 +83,7 @@ export interface PressingStudioDrawerProps {
   onCoverUpdated: () => void;
   onBackCoverChange: (url: string | null) => void;
   onGatefoldChange: (url: string | null, rightUrl?: string | null) => void;
+  onInnerSleevesChange: (sleeves: InnerSleeve[]) => void;
   onPreviewsChanged?: () => void;
   queueReleaseIds?: number[];
   onSelectQueueRelease?: (releaseId: number, tab: PressingStudioTab) => void;
@@ -226,6 +229,7 @@ function buildLocalArtSlots(
 
 function SandboxCoverEditor({
   release,
+  innerSleeveEditor,
   detail,
   showBack,
   showGatefold,
@@ -239,6 +243,7 @@ function SandboxCoverEditor({
   detail: ReleaseDetail | null;
   showBack: boolean;
   showGatefold: boolean;
+  innerSleeveEditor?: ReactNode;
   onFrontCoverChange?: (url: string | null, source?: "custom_url" | "custom_upload") => void;
   onBackCoverChange?: (url: string | null) => void;
   onGatefoldChange?: (url: string | null) => void;
@@ -246,7 +251,7 @@ function SandboxCoverEditor({
   onError: (msg: string | null) => void;
 }) {
   const showSleeveSubTabs = showBack || showGatefold;
-  const [sleeveTab, setSleeveTab] = useState<"front" | "back" | "gatefold">("front");
+  const [sleeveTab, setSleeveTab] = useState<"front" | "back" | "gatefold" | "inner">("front");
   const [frontUrl, setFrontUrl] = useState("");
   const [backUrl, setBackUrl] = useState("");
   const [gatefoldUrl, setGatefoldUrl] = useState("");
@@ -268,7 +273,7 @@ function SandboxCoverEditor({
     }
   }, [sleeveTab, showBack, showGatefold]);
 
-  const effectiveTab: "front" | "back" | "gatefold" = !showSleeveSubTabs
+  const effectiveTab = !showSleeveSubTabs || (sleeveTab === "inner" && !innerSleeveEditor)
     ? "front"
     : sleeveTab === "back" && !showBack
       ? "front"
@@ -330,7 +335,7 @@ function SandboxCoverEditor({
     }
   };
 
-  const subTabColsClass = showBack && showGatefold ? "grid-cols-3" : "grid-cols-2";
+  const subTabColsClass = showBack && showGatefold && !innerSleeveEditor ? "grid-cols-3" : "grid-cols-2";
   const inputCls =
     "min-w-0 flex-1 rounded-[2px] border border-ink/[0.16] bg-[#15120f] px-3 py-1.5 text-xs text-[#f2ece1] placeholder:text-[#796d5e] focus:border-[#d6a054] focus:outline-none";
 
@@ -400,9 +405,21 @@ function SandboxCoverEditor({
               )}
             </button>
           )}
+          {innerSleeveEditor && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveTab === "inner"}
+              onClick={() => setSleeveTab("inner")}
+              className="rounded-[1.5px] px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.05em] text-muted hover:text-ink aria-selected:bg-accent aria-selected:font-semibold aria-selected:text-canvas"
+            >
+              Inner sleeves
+            </button>
+          )}
         </div>
       )}
 
+      {effectiveTab === "inner" && innerSleeveEditor}
       {effectiveTab === "front" && (
         <div role="tabpanel" aria-label="Front Cover" className="space-y-4">
           <div className="flex items-center gap-3.5 border-b border-ink/[0.1] pb-4">
@@ -958,6 +975,7 @@ export function PressingStudioDrawer({
   onCoverUpdated,
   onBackCoverChange,
   onGatefoldChange,
+  onInnerSleevesChange,
   onPreviewsChanged,
   queueReleaseIds,
   onSelectQueueRelease,
@@ -1066,6 +1084,20 @@ export function PressingStudioDrawer({
 
   if (!mounted) return null;
 
+  const innerSleeveEditor = isVinyl && detail && (
+    <InnerSleeveEditor
+      key={`${detail.release_id}:${pressing.discCount}`}
+      releaseId={detail.release_id}
+      count={pressing.discCount}
+      sleeves={detail.inner_sleeves ?? []}
+      onChange={(sleeves) => {
+        onInnerSleevesChange(sleeves);
+        onToast("Inner sleeve updated");
+      }}
+      sandbox={sandboxMode}
+      onUploadFile={onSandboxUploadFile}
+    />
+  );
   const hasMediaArtState = Boolean(
     detail && supportsMediaPhotos && (detail.media_art || detail.media_art_hidden),
   );
@@ -1489,6 +1521,7 @@ export function PressingStudioDrawer({
               {sandboxMode ? (
                 <SandboxCoverEditor
                   release={release}
+                  innerSleeveEditor={innerSleeveEditor}
                   detail={detail}
                   showBack={supportsMediaPhotos || Boolean(detail?.back_cover_image)}
                   showGatefold={isVinyl || Boolean(detail?.gatefold_image)}
@@ -1501,6 +1534,8 @@ export function PressingStudioDrawer({
               ) : (
                 <CoverPickerBody
                   embedded
+                  innerSleeveEditor={innerSleeveEditor}
+                  onInnerSleevesRefresh={onInnerSleevesChange}
                   release={detail ?? release}
                   backCoverImage={detail?.back_cover_image ?? null}
                   backCoverAutomatic={detail?.back_cover_automatic ?? false}
