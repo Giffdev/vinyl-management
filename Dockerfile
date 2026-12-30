@@ -12,6 +12,10 @@ RUN npm run typecheck && npm test && npm run build && npm run build:showcase
 FROM python:3.12-slim AS backend-test
 WORKDIR /backend
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY backend/pyproject.toml ./
 RUN pip install --no-cache-dir ".[dev]"
 
@@ -27,6 +31,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     DATA_DIR=/data \
     STATIC_DIR=/app/static \
     SHOWCASE_DIST_DIR=/app/showcase-dist
+
+# Reads "SIDE A" / "SIDE B" off Discogs label photos to put them in the right side's slot.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY backend/pyproject.toml ./pyproject.toml
 RUN pip install --no-cache-dir .

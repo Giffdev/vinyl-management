@@ -349,7 +349,7 @@ def _rectangular_barcode_sticker(size: int = 300) -> bytes:
 
 
 def test_find_disc_v4_handles_real_gallery_patterns_and_rejects_decoys():
-    assert DETECTOR_VERSION == "4"
+    assert DETECTOR_VERSION == "5"
     assert MAX_PHOTOS == 72
 
     # 1. Framed label close-up crops tightly to r ~ 0.38 instead of the vinyl frame at 0.50.
@@ -1284,7 +1284,7 @@ async def test_media_art_llm_cache_protection_and_auto_fallback(tmp_path: Path):
             conn.execute("UPDATE media_art SET source_key = '3:old' WHERE release_id = 1")
         await service.refresh(store.get_release_by_id(1))
         assert len(llm.calls) == 1
-        assert store.get_media_art(1)["source_key"].startswith("4:")
+        assert store.get_media_art(1)["source_key"].startswith(f"{DETECTOR_VERSION}:")
         assert ":llm:" not in store.get_media_art(1)["source_key"]
 
         # Explicit AI scan succeeds and saves 4:llm:<model>:<hash>
