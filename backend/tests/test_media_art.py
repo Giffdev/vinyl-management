@@ -4,11 +4,13 @@ import io
 import math
 import random
 import re
+import shutil
 from pathlib import Path
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from app.config import Settings
 from app.db import VinylStore
@@ -185,6 +187,37 @@ def test_find_barcode_spots_a_small_barcode_among_busy_artwork():
         with Image.open(io.BytesIO(back)) as im:
             assert find_barcode(_jpeg(im.rotate(90, expand=True)))
     assert not find_barcode(_pinstriped_back(barcode=False))
+
+
+def _round_art_back() -> bytes:
+    """An LP back printed with a big record, and the barcode in a corner."""
+    im = Image.new("RGB", (600, 600), "#d8d4cc")
+    draw = ImageDraw.Draw(im)
+    draw.ellipse((70, 40, 530, 500), "#111111")
+    draw.ellipse((220, 190, 380, 350), "#c0392b")
+    with Image.open(io.BytesIO(_tray_card(barcode=True))) as tray:
+        im.paste(tray.crop((392, 322, 560, 432)), (424, 486))
+    return _jpeg(im)
+
+
+_TRACKS = (
+    "Paper Lanterns",
+    "Midnight Harbor",
+    "Glass Orchard",
+    "Copper Weather",
+    "Slow Satellite",
+    "Northern Static",
+)
+
+
+def _tracklist_sleeve(width: int = 600, height: int = 600) -> bytes:
+    """A sleeve printing the tracklist and no barcode."""
+    im = Image.new("RGB", (width, height), "#f2efe8")
+    draw = ImageDraw.Draw(im)
+    font = ImageFont.load_default(size=26)
+    for n, title in enumerate(_TRACKS):
+        draw.text((60, 60 + n * 44), f"{n + 1}. {title}", fill="#222222", font=font)
+    return _jpeg(im)
 
 
 def _shaded_table(size: int = 300) -> tuple[Image.Image, ImageDraw.ImageDraw]:
@@ -475,13 +508,14 @@ async def test_media_art_v4_label_only_fallback_and_pool_precedence(tmp_path: Pa
 class _Gallery:
     is_configured = True
 
-    def __init__(self, images: dict[int, list[dict]]) -> None:
+    def __init__(self, images: dict[int, list[dict]], details: dict | None = None) -> None:
         self.images = images
+        self.details = details or {}
         self.calls: list[int] = []
 
     async def get_release(self, release_id: int) -> dict:
         self.calls.append(release_id)
-        return {"images": self.images[release_id]}
+        return {**self.details, "images": self.images[release_id]}
 
 
 def _photo(name: str, w: int = 600, h: int = 600, kind: str = "secondary") -> dict:
@@ -875,27 +909,104 @@ async def test_vinyl_back_cover_must_be_a_square_photo(tmp_path: Path):
         assert store.get_media_art(1)["back_cover"] is None
 
 
-async def test_backfill_looks_again_for_back_covers_once(tmp_path: Path):
-    store = _store_with(tmp_path, {1: "Vinyl", 2: "Vinyl", 3: "Vinyl", 4: "Vinyl"})
+async def test_round_artwork_with_a_barcode_is_the_back_cover_not_a_label(tmp_path: Path):
+    back = _round_art_back()
+    assert find_disc(back) is not None
+    store = _store_with(tmp_path, {1: "Vinyl"})
     gallery = _Gallery(
         {
-            rid: [_photo("lp-front", kind="primary"), _photo("plain" if rid == 4 else "lp-back")]
-            for rid in (1, 2, 3, 4)
+            1: [
+                _photo("lp-front", kind="primary"),
+                _photo("lp-back"),
+                _photo("side-a"),
+                _photo("side-b"),
+            ]
         }
     )
-    files = {"lp-back": _pinstriped_back(barcode=True), "plain": _pinstriped_back(barcode=False)}
+    files = {"lp-back": back, "side-a": _record(label=False), "side-b": _record(label=False)}
+
+    async def no_sleep(_s: float) -> None:
+        return None
+
+    async with httpx.AsyncClient(transport=_transport(files, [])) as client:
+        service = MediaArtService(
+            store, gallery, media_dir=tmp_path / "media", http_client=client, sleep_fn=no_sleep
+        )
+        await service.backfill()
+        row = store.get_media_art(1)
+        assert row["back_cover"] == "https://i.discogs.com/lp-back.jpg"
+        assert _untagged(row["art"]["labels"]) == ["rel_1_face_1.jpg", "rel_1_face_2.jpg"]
+
+
+@pytest.mark.skipif(shutil.which("tesseract") is None, reason="tesseract isn't installed")
+async def test_back_cover_without_a_barcode_is_found_by_its_tracklist(tmp_path: Path):
+    store = _store_with(tmp_path, {1: "Vinyl", 2: "Vinyl", 3: "CD", 4: "CD"})
+    front = _photo("front", kind="primary")
+    gallery = _Gallery(
+        {
+            1: [front, _photo("lp-back")],
+            # Further into the gallery a tracklist is as likely an insert or inner sleeve.
+            2: [front, _photo("plain"), _photo("lp-back")],
+            # A square CD photo is a booklet page, not the tray card.
+            3: [front, _photo("booklet")],
+            4: [front, _photo("tray", 600, 470)],
+        },
+        details={
+            "title": "Demo Album",
+            "tracklist": [{"position": str(n), "title": t} for n, t in enumerate(_TRACKS, 1)],
+        },
+    )
+    files = {
+        "lp-back": _tracklist_sleeve(),
+        "plain": _cover(),
+        "booklet": _tracklist_sleeve(),
+        "tray": _tracklist_sleeve(600, 470),
+    }
+
+    async def no_sleep(_s: float) -> None:
+        return None
+
+    async with httpx.AsyncClient(transport=_transport(files, [])) as client:
+        service = MediaArtService(
+            store, gallery, media_dir=tmp_path / "media", http_client=client, sleep_fn=no_sleep
+        )
+        await service.backfill()
+        backs = {rid: store.get_media_art(rid)["back_cover"] for rid in (1, 2, 3, 4)}
+        assert backs == {
+            1: "https://i.discogs.com/lp-back.jpg",
+            2: None,
+            3: None,
+            4: "https://i.discogs.com/tray.jpg",
+        }
+
+
+async def test_backfill_looks_again_for_back_covers_once(tmp_path: Path):
+    store = _store_with(tmp_path, {rid: "Vinyl" for rid in (1, 2, 3, 4, 5)})
+    backs = {4: "plain", 5: "round-back"}
+    gallery = _Gallery(
+        {
+            rid: [_photo("lp-front", kind="primary"), _photo(backs.get(rid, "lp-back"))]
+            for rid in (1, 2, 3, 4, 5)
+        }
+    )
+    files = {
+        "lp-back": _pinstriped_back(barcode=True),
+        "plain": _pinstriped_back(barcode=False),
+        "round-back": _round_art_back(),
+    }
     art = {
         "labels": ["rel_1_label_0_0000abcd.jpg", "rel_1_label_1_0000abcd.jpg"],
         "discs": [],
         "shells": [],
     }
-    # Scanned by the current detector, which missed the small barcode; 2 was scanned by the AI
-    # and 3's owner removed the back cover.
+    # Scanned by the current detector, which missed the small barcode and took 5's back for a
+    # label; 2 was scanned by the AI and 3's owner removed the back cover.
     sleeves = ["https://i.discogs.com/inner-front.jpg", "https://i.discogs.com/inner-back.jpg"]
     store.upsert_media_art(1, source_key=f"{DETECTOR_VERSION}:cv", art=art, inner_sleeves=sleeves)
     store.upsert_media_art(2, source_key=f"{LLM_VERSION}:llm:model:hash", art=art)
     store.upsert_media_art(3, source_key=f"{DETECTOR_VERSION}:cv", art=art)
     store.upsert_media_art(4, source_key=f"{DETECTOR_VERSION}:cv", art=art)
+    store.upsert_media_art(5, source_key=f"{DETECTOR_VERSION}:cv", art=art)
     store.set_back_cover(3, None)
 
     async def no_sleep(_s: float) -> None:
@@ -905,12 +1016,13 @@ async def test_backfill_looks_again_for_back_covers_once(tmp_path: Path):
         service = MediaArtService(
             store, gallery, media_dir=tmp_path / "media", http_client=client, sleep_fn=no_sleep
         )
-        assert await service.backfill() == 1
-        assert sorted(gallery.calls) == [1, 4]
+        assert await service.backfill() == 2
+        assert sorted(gallery.calls) == [1, 4, 5]
         row = store.get_media_art(1)
         assert row["back_cover"] == "https://i.discogs.com/lp-back.jpg"
         assert row["art"] == art and row["source_key"] == f"{DETECTOR_VERSION}:cv"
         assert row["inner_sleeves"] == sleeves
+        assert store.get_media_art(5)["back_cover"] == "https://i.discogs.com/round-back.jpg"
         assert all(store.get_media_art(rid)["back_cover"] is None for rid in (2, 3, 4))
 
         gallery.calls.clear()

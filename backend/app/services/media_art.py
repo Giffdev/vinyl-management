@@ -4,7 +4,9 @@ Discogs galleries often hold close-ups of each side's label, the printed face of
 the tape shell next to the sleeve scans. A ring test on a small thumbnail picks out the round
 photos; the full-size photo is then cropped square to the disc (or the label at its centre) and
 cached on disk, so the detail stage and the static showcase can draw the real artwork. The first
-other sleeve-shaped photo that shows a retail barcode is remembered as the back cover.
+other sleeve-shaped photo that shows a retail barcode is remembered as the back cover; a round
+photo with a barcode is a sleeve with round artwork, not a disc. Without a barcode, the photo
+straight after the front is taken for the back when it prints most of the tracklist.
 """
 
 from __future__ import annotations
@@ -50,6 +52,7 @@ from app.services.media_art_llm import (
     validate_llm_assignments,
 )
 from app.services.side_text import order_by_side, read_side
+from app.services.tracklist_text import shows_tracklist, tracklist_titles
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +82,8 @@ BACK_COVER_ASPECT = (0.6, 1.8)
 # Record sleeves are square, so a photo of a whole one is too.
 VINYL_BACK_COVER_ASPECT = (0.85, 1.18)
 MAX_BACK_COVER_CHECKS = 6
+# A CD tray card is wider than tall; the square booklet pages often list the tracks too.
+CD_TRAY_CARD_MIN_ASPECT = 1.08
 
 _DETECT_PX = 128
 _ANGLES = 64
@@ -633,6 +638,15 @@ def _inner_sleeve_photos(
     return []
 
 
+def _tracklist_back_shaped(photo: _Photo, kind: str) -> bool:
+    """Whether a photo without a barcode may be taken for the back by its printed tracklist."""
+    if not _back_cover_shaped(photo, kind):
+        return False
+    if kind == "optical":
+        return photo.aspect is not None and photo.aspect >= CD_TRAY_CARD_MIN_ASPECT
+    return kind == "vinyl"
+
+
 def _gallery_hash(kind: str, photos: list[_Photo]) -> str:
     raw = "\n".join([kind, *(p.url for p in photos)])
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -857,12 +871,19 @@ class MediaArtService:
         return art, back_cover
 
     async def _detect_with_sources(
-        self, release_id: int, kind: str, photos: list[_Photo], tag: str, sides: int = 0
+        self,
+        release_id: int,
+        kind: str,
+        photos: list[_Photo],
+        tag: str,
+        sides: int = 0,
+        titles: list[str] | None = None,
     ) -> tuple[dict[str, list[str]], str | None, dict[str, dict[str, Any]]]:
         """The release's media art, back-cover URL, and per-file crop provenance.
 
         `sides` is the release's vinyl side count; when known, label photos that name their
-        side ("SIDE B") are put in that side's slot.
+        side ("SIDE B") are put in that side's slot. `titles` (from tracklist_titles) let a
+        back cover without a visible barcode be found by its tracklist.
         """
         found: dict[str, list[str]] = {
             "close_ups": [],
@@ -886,7 +907,7 @@ class MediaArtService:
                         sleeves.append(photo)
                 except (OSError, ValueError, Image.DecompressionBombError) as exc:
                     logger.info("Skipping unreadable Discogs photo %s: %s", photo.url, exc)
-            back_cover = await self._find_back_cover(client, sleeves, kind)
+            back_cover = await self._find_back_cover(client, photos, sleeves, kind, titles or [])
         finally:
             if self._http_client is None:
                 await client.aclose()
@@ -940,19 +961,39 @@ class MediaArtService:
         return order_by_side(labels, reads, sides)
 
     async def _find_back_cover(
-        self, client: httpx.AsyncClient, photos: list[_Photo], kind: str
+        self,
+        client: httpx.AsyncClient,
+        photos: list[_Photo],
+        sleeves: list[_Photo],
+        kind: str,
+        titles: list[str],
     ) -> str | None:
-        """The first sleeve-shaped photo showing a barcode, which is nearly always the back."""
-        sleeves = [p for p in photos if _back_cover_shaped(p, kind)]
-        for photo in sleeves[:MAX_BACK_COVER_CHECKS]:
+        """The first sleeve-shaped photo showing a barcode, which is nearly always the back.
+
+        Failing that, the gallery's first photo after the front, where Discogs contributors
+        put the back, when it's a sleeve that prints most of the tracklist. Later photos aren't
+        read: booklet pages, inserts and inner sleeves list the tracks too.
+        """
+        first = photos[0] if photos and sleeves and sleeves[0] == photos[0] else None
+        first_data: bytes | None = None
+        for photo in [p for p in sleeves if _back_cover_shaped(p, kind)][:MAX_BACK_COVER_CHECKS]:
             data = await self._fetch(client, photo.url)
             if not data:
                 continue
+            if photo == first:
+                first_data = data
             try:
                 if await asyncio.to_thread(find_barcode, data):
                     return photo.url
             except (OSError, ValueError, Image.DecompressionBombError) as exc:
                 logger.info("Skipping unreadable Discogs photo %s: %s", photo.url, exc)
+        if first is None or first_data is None or not _tracklist_back_shaped(first, kind):
+            return None
+        try:
+            if await asyncio.to_thread(shows_tracklist, first_data, titles):
+                return first.url
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            logger.info("Skipping unreadable Discogs photo %s: %s", first.url, exc)
         return None
 
     async def _is_media_photo(self, client: httpx.AsyncClient, photo: _Photo, kind: str) -> bool:
@@ -965,9 +1006,10 @@ class MediaArtService:
             return False
         thumb = await self._fetch(client, photo.thumbnail)
         disc = await asyncio.to_thread(find_disc, thumb) if thumb else None
-        return disc is not None and (
-            disc.face is not None or (kind == "vinyl" and disc.label is not None)
-        )
+        if disc is None or (disc.face is None and (kind != "vinyl" or disc.label is None)):
+            return False
+        data = await self._fetch(client, photo.url)
+        return data is not None and not await asyncio.to_thread(find_barcode, data)
 
     async def _detect_photo(
         self,
@@ -1003,6 +1045,9 @@ class MediaArtService:
         disc = await asyncio.to_thread(find_disc, thumb) if thumb else None
         data = await self._fetch(client, photo.url) if disc else None
         if disc is None or data is None:
+            return False
+        # Round sleeve artwork can pass for a disc, but a disc never carries a retail barcode.
+        if await asyncio.to_thread(find_barcode, data):
             return False
         if disc.face is None:
             if kind != "vinyl" or disc.label is None:
@@ -1336,7 +1381,12 @@ class MediaArtService:
             final_key = source_key
             try:
                 art, back_cover, sources = await self._detect_with_sources(
-                    release_id, kind, photos, gallery_hash[-8:], _vinyl_sides(release, kind)
+                    release_id,
+                    kind,
+                    photos,
+                    gallery_hash[-8:],
+                    _vinyl_sides(release, kind),
+                    tracklist_titles(details),
                 )
                 fallback_enabled = bool(
                     self.store.get_settings().get("media_art_ai_fallback", False)
@@ -1760,7 +1810,12 @@ class MediaArtService:
             back_urls = {p.url for p in photos if _back_cover_shaped(p, kind)}
             try:
                 art, back_cover, sources = await self._detect_with_sources(
-                    release_id, kind, photos, tag, _vinyl_sides(release, kind)
+                    release_id,
+                    kind,
+                    photos,
+                    tag,
+                    _vinyl_sides(release, kind),
+                    tracklist_titles(details),
                 )
             except BaseException:
                 self._remove_files(release_id, keep=previous_names)
@@ -1794,7 +1849,8 @@ class MediaArtService:
         if kind is None:
             return False
         async with self._lock:
-            photos = _release_photos(await self.discogs_client.get_release(release_id))
+            details = await self.discogs_client.get_release(release_id)
+            photos = _release_photos(details)
             client = self._http_client or httpx.AsyncClient(
                 timeout=15.0,
                 headers={"User-Agent": self._user_agent},
@@ -1812,7 +1868,9 @@ class MediaArtService:
                             sleeves.append(photo)
                     except (OSError, ValueError, Image.DecompressionBombError) as exc:
                         logger.info("Skipping unreadable Discogs photo %s: %s", photo.url, exc)
-                back_cover = await self._find_back_cover(client, sleeves, kind)
+                back_cover = await self._find_back_cover(
+                    client, photos, sleeves, kind, tracklist_titles(details)
+                )
             finally:
                 if self._http_client is None:
                     await client.aclose()
