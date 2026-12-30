@@ -48,7 +48,8 @@ def _has_upright_bars(gray: Image.Image) -> bool:
     across = _abs_gradient(gray, _SOBEL_X)
     along = _abs_gradient(gray, _SOBEL_Y)
     weighted = along.point([min(255, v * _ALONG_WEIGHT) for v in range(256)])
-    spots = ImageChops.subtract(across, weighted).filter(ImageFilter.BoxBlur(max(2, w // 150)))
+    bars = ImageChops.subtract(across, weighted)
+    spots = bars.filter(ImageFilter.BoxBlur(max(2, w // 150)))
     mask = spots.point([255 if v >= _EDGE_THRESHOLD else 0 for v in range(256)])
     mask = mask.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.MinFilter(5))
     for x0, y0, x1, y1, cells in _regions(mask.reduce(_CELL)):
@@ -68,6 +69,13 @@ def _has_upright_bars(gray: Image.Image) -> bool:
             (left, top + 2 * third, right, bottom),
         ]
         if _looks_like_bars(gray, across, along, bands):
+            return True
+        # The blur spreads a spot a few pixels past its outer bars. Around a small barcode that
+        # margin of background can outweigh the bars, so look again from the first bar to the last.
+        first, last = _bar_span(bars, bands[1])
+        if last - first >= 0.04 * w and _looks_like_bars(
+            gray, across, along, [(first, t, last, b) for _, t, _, b in bands]
+        ):
             return True
     return False
 
@@ -98,6 +106,14 @@ def _profile(gray: Image.Image, box: tuple[int, int, int, int]) -> list[float]:
     """The band's brightness from left to right, averaged over its height."""
     width = box[2] - box[0]
     return list(gray.crop(box).resize((width, 1), Image.Resampling.BOX).tobytes())
+
+
+def _bar_span(bars: Image.Image, band: tuple[int, int, int, int]) -> tuple[int, int]:
+    """The columns from the band's first strong upright edge to its last."""
+    strong = [x for x, v in enumerate(_profile(bars, band)) if v >= _EDGE_THRESHOLD]
+    if not strong:
+        return band[0], band[0]
+    return band[0] + strong[0], band[0] + strong[-1] + 1
 
 
 def _regions(mask: Image.Image) -> list[tuple[int, int, int, int, int]]:
