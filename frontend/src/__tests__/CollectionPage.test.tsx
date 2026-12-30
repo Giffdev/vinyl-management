@@ -312,6 +312,50 @@ describe("CollectionPage", () => {
     expect(screen.getByText("Nier Automata Vinyl")).toBeInTheDocument();
   });
 
+  it("lists filters as Media, Format, Artist, Genre, Style, Franchise, Retailer, Edition, Rating, Purchase status", () => {
+    const props = {
+      facets: FACETS,
+      stats: null,
+      inboxCount: 0,
+      loading: false,
+      onSelectRelease: vi.fn(),
+      onOpenInbox: vi.fn(),
+    };
+    const filterOrder = () =>
+      within(screen.getByRole("dialog", { name: "Filter collection" }))
+        .getAllByLabelText(/^Filter by /)
+        .map((el) => el.getAttribute("aria-label"));
+    const expected = [
+      "media",
+      "format",
+      "artist",
+      "genre",
+      "style",
+      "franchise",
+      "retailer",
+      "edition",
+      "rating",
+      "purchase status",
+    ].map((name) => `Filter by ${name}`);
+
+    const { unmount } = render(<CollectionPage items={SAMPLE_ITEMS} {...props} />);
+    expect(filterOrder()).toEqual(expected.slice(1));
+    unmount();
+
+    const mixed: ReleaseSummary[] = [
+      ...SAMPLE_ITEMS,
+      {
+        ...SAMPLE_ITEMS[0],
+        instance_id: 3,
+        release_id: 303,
+        title: "Demo Compact Disc",
+        formats: [{ name: "CD", qty: "1", text: "", descriptions: ["Album"] }],
+      },
+    ];
+    render(<CollectionPage items={mixed} {...props} />);
+    expect(filterOrder()).toEqual(expected);
+  });
+
   it("toggles data-shelf-scale=cd-only only when every shelf on the page holds CDs", async () => {
     const user = userEvent.setup();
     const cdFmt = [{ name: "CD", qty: "1", text: "", descriptions: ["Album"] }];

@@ -1147,6 +1147,32 @@ describe("ShowcaseApp", () => {
     expect(container.querySelector('.shelf-row[data-shelf-scale="cd-only"]')).not.toBeNull();
   });
 
+  it("lists filters as Media, Format, Artist, Genre, Style, Franchise, Edition", async () => {
+    const items = [
+      MOCK_DATA.items[0],
+      {
+        ...MOCK_DATA.items[1],
+        title: "Demo Compact Disc",
+        formats: [{ name: "CD", qty: "1", text: null, descriptions: ["Album"] }],
+      },
+    ];
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...MOCK_DATA, items }),
+    } as Response);
+    render(<ShowcaseApp />);
+    await screen.findByText("Friends Vinyl Shelf");
+
+    const order = within(screen.getByRole("dialog", { name: "Filter collection" }))
+      .getAllByLabelText(/^Filter by /)
+      .map((el) => el.getAttribute("aria-label"));
+    expect(order).toEqual(
+      ["media", "format", "artist", "genre", "style", "franchise", "edition"].map(
+        (name) => `Filter by ${name}`,
+      ),
+    );
+  });
+
   it("keeps a CD-only artist shelf at CD scale while LPs share the grouped page", async () => {
     const cd = [{ name: "CD", qty: "1", text: null, descriptions: ["Album"] }];
     const items = [

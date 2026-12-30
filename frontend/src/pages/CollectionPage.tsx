@@ -976,16 +976,23 @@ export const CollectionPage = memo(function CollectionPage({
 
       <div className="filter-popover-body">
         <div className="flex flex-col gap-2.5">
+          {(mediumCounts.length > 1 || mediumFilter.length > 0) && (
+            <MultiSelectFilter
+              label="Media"
+              ariaLabel="Filter by media"
+              allLabel="All Media"
+              options={mediumCounts.map(([name, count]) => ({ value: name, label: name, count }))}
+              selected={mediumFilter}
+              onChange={setMediumFilter}
+            />
+          )}
           <MultiSelectFilter
-            label="Franchise"
-            ariaLabel="Filter by franchise"
-            allLabel="All Franchises"
-            options={[
-              { value: "__UNTAGGED__", label: "Standalone / Untagged" },
-              ...seriesCounts.map(([name, count]) => ({ value: name, label: name, count })),
-            ]}
-            selected={seriesFilter}
-            onChange={setSeriesFilter}
+            label="Format"
+            ariaLabel="Filter by format"
+            allLabel="All Formats"
+            options={facets.formats.map((f) => ({ value: f, label: f }))}
+            selected={formatFilter}
+            onChange={setFormatFilter}
           />
           <MultiSelectFilter
             label="Artist"
@@ -1015,23 +1022,16 @@ export const CollectionPage = memo(function CollectionPage({
             selected={styleFilter}
             onChange={setStyleFilter}
           />
-          {(mediumCounts.length > 1 || mediumFilter.length > 0) && (
-            <MultiSelectFilter
-              label="Media"
-              ariaLabel="Filter by media"
-              allLabel="All Media"
-              options={mediumCounts.map(([name, count]) => ({ value: name, label: name, count }))}
-              selected={mediumFilter}
-              onChange={setMediumFilter}
-            />
-          )}
           <MultiSelectFilter
-            label="Format"
-            ariaLabel="Filter by format"
-            allLabel="All Formats"
-            options={facets.formats.map((f) => ({ value: f, label: f }))}
-            selected={formatFilter}
-            onChange={setFormatFilter}
+            label="Franchise"
+            ariaLabel="Filter by franchise"
+            allLabel="All Franchises"
+            options={[
+              { value: "__UNTAGGED__", label: "Standalone / Untagged" },
+              ...seriesCounts.map(([name, count]) => ({ value: name, label: name, count })),
+            ]}
+            selected={seriesFilter}
+            onChange={setSeriesFilter}
           />
           <MultiSelectFilter
             label="Retailer"
@@ -1041,6 +1041,24 @@ export const CollectionPage = memo(function CollectionPage({
             selected={retailerFilter}
             onChange={setRetailerFilter}
           />
+          <div className="min-w-0">
+            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
+              Edition
+            </div>
+            <select
+              aria-label="Filter by edition"
+              value={editionFilter}
+              onChange={(e) =>
+                setEditionFilter(e.target.value as CollectionEditionFilter)
+              }
+              className={selectCls}
+            >
+              <option value="ALL">All Editions</option>
+              <option value="NUMBERED">Numbered Editions</option>
+              <option value="TRACKED">Tracked Copy #</option>
+              <option value="NEEDS_NUMBER">Numbered (Missing #)</option>
+            </select>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-2.5">
@@ -1079,24 +1097,6 @@ export const CollectionPage = memo(function CollectionPage({
               <option value="HAS_RECEIPT">Has Archived Receipt</option>
               <option value="NO_RECEIPT">No Receipt (In-Person)</option>
               <option value="MISSING_DATE">Missing Purchase Date</option>
-            </select>
-          </div>
-          <div className="min-w-0">
-            <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
-              Edition
-            </div>
-            <select
-              aria-label="Filter by edition"
-              value={editionFilter}
-              onChange={(e) =>
-                setEditionFilter(e.target.value as CollectionEditionFilter)
-              }
-              className={selectCls}
-            >
-              <option value="ALL">All Editions</option>
-              <option value="NUMBERED">Numbered Editions</option>
-              <option value="TRACKED">Tracked Copy #</option>
-              <option value="NEEDS_NUMBER">Numbered (Missing #)</option>
             </select>
           </div>
         </div>

@@ -1122,16 +1122,23 @@ export function ShowcaseApp() {
 
       <div className="filter-popover-body">
         <div className="flex flex-col gap-2.5">
+          {(mediumCounts.length > 1 || mediumFilter.length > 0) && (
+            <MultiSelectFilter
+              label="Media"
+              ariaLabel="Filter by media"
+              allLabel="All Media"
+              options={mediumCounts.map(([name, count]) => ({ value: name, label: name, count }))}
+              selected={mediumFilter}
+              onChange={setMediumFilter}
+            />
+          )}
           <MultiSelectFilter
-            label="Franchise"
-            ariaLabel="Filter by franchise"
-            allLabel="All Franchises"
-            options={[
-              { value: "__UNTAGGED__", label: "Standalone / Untagged" },
-              ...seriesCounts.map(([name, count]) => ({ value: name, label: name, count })),
-            ]}
-            selected={seriesFilter}
-            onChange={setSeriesFilter}
+            label="Format"
+            ariaLabel="Filter by format"
+            allLabel="All Formats"
+            options={(data?.facets.formats ?? []).map((f) => ({ value: f, label: f }))}
+            selected={formatFilter}
+            onChange={setFormatFilter}
           />
           <MultiSelectFilter
             label="Artist"
@@ -1161,23 +1168,16 @@ export function ShowcaseApp() {
             selected={styleFilter}
             onChange={setStyleFilter}
           />
-          {(mediumCounts.length > 1 || mediumFilter.length > 0) && (
-            <MultiSelectFilter
-              label="Media"
-              ariaLabel="Filter by media"
-              allLabel="All Media"
-              options={mediumCounts.map(([name, count]) => ({ value: name, label: name, count }))}
-              selected={mediumFilter}
-              onChange={setMediumFilter}
-            />
-          )}
           <MultiSelectFilter
-            label="Format"
-            ariaLabel="Filter by format"
-            allLabel="All Formats"
-            options={(data?.facets.formats ?? []).map((f) => ({ value: f, label: f }))}
-            selected={formatFilter}
-            onChange={setFormatFilter}
+            label="Franchise"
+            ariaLabel="Filter by franchise"
+            allLabel="All Franchises"
+            options={[
+              { value: "__UNTAGGED__", label: "Standalone / Untagged" },
+              ...seriesCounts.map(([name, count]) => ({ value: name, label: name, count })),
+            ]}
+            selected={seriesFilter}
+            onChange={setSeriesFilter}
           />
           <div className="min-w-0">
             <div className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#796d5e]">
