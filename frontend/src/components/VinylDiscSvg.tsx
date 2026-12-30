@@ -2302,6 +2302,14 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
         {/* Archival center paper label (omitted on full-bleed picture discs) */}
         {sideArt && !isPicture ? (
           <g className={mini ? undefined : "disc-rotor"} style={{ animationDelay: rotorDelay }}>
+            {/* Plain paper label under the photo, so the center is never see-through while it loads. */}
+            <circle
+              cx={c}
+              cy={c}
+              r={labelR}
+              fill={`url(#${safeId}-lbl-paper)`}
+              data-label-underlay="true"
+            />
             <clipPath id={`${safeId}-label-art`}>
               <circle cx={c} cy={c} r={labelR} />
             </clipPath>
