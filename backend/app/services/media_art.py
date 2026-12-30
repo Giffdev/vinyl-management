@@ -58,7 +58,7 @@ MEDIA_ART_KEYS = ("labels", "discs", "shells")
 # the files the cache still points to.
 MEDIA_ART_FILENAME_RE = re.compile(r"^rel_(\d+)_(?:face|label|shell)_\d+_[0-9a-f]{8}\.jpg$")
 # Bump when detection changes; releases scanned by an older detector are scanned again.
-DETECTOR_VERSION = "5"
+DETECTOR_VERSION = "6"
 # AI scans don't use the local detector, so bumping DETECTOR_VERSION leaves them current.
 LLM_VERSION = "4"
 # Bump when the barcode check starts finding backs it used to miss: releases scanned without
@@ -185,6 +185,16 @@ def _ring_edge_density(
             if (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2 > _EDGE_DIST2:
                 hits += 1
     return hits / total if total else 1.0
+
+
+def _has_label_spindle(path: Path) -> bool:
+    """A 7 mm spindle hole spans about 7% of a paper label, but only 2% of an LP."""
+    with Image.open(path) as raw:
+        im = raw.convert("RGB").resize((256, 256), Image.Resampling.BILINEAR)
+    coverage, _, x, y = _best_ring(im, (128, 128), (7, 11), span=4, step=1)
+    # On busy artwork, edges are common both inside and outside the apparent hole.
+    noise = _ring_edge_density(im.load(), im.size, x, y, (4, 14, 16))
+    return coverage >= 0.70 and coverage - noise >= 0.55
 
 
 def _ring_std(px: Any, size: tuple[int, int], cx: float, cy: float, r: float) -> float:
@@ -818,11 +828,28 @@ class MediaArtService:
                 labels = found["record_labels"]
             else:
                 labels = []
-            labels = await self._order_labels_by_side(labels, sides)
             discs = found["discs"] if len(found["discs"]) >= 2 else []
+            if labels and len(labels) != sides and 2 <= sides <= len(discs):
+                # Only replace the gallery fallback with a complete, unambiguous set.
+                # Don't promote whole records when enough close-ups were already found.
+                confirmed = await asyncio.to_thread(self._spindle_labels, discs)
+                if len(confirmed) == sides and (
+                    len(found["close_ups"]) < sides or set(confirmed) <= set(found["close_ups"])
+                ):
+                    labels = confirmed
+                    for name in labels:
+                        sources[name]["kind"] = "round_label_closeup"
+            labels = await self._order_labels_by_side(labels, sides)
             art = {"labels": labels, "discs": discs, "shells": []}
         keep = {name for names in art.values() for name in names if name}
         return art, back_cover, {k: v for k, v in sources.items() if k in keep}
+
+    def _spindle_labels(self, discs: list[str]) -> list[str]:
+        try:
+            return [name for name in discs if _has_label_spindle(self.media_dir / name)]
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            logger.info("Couldn't check label spindle holes: %s", exc)
+            return []
 
     async def _order_labels_by_side(self, labels: list[str], sides: int) -> list[str]:
         if not labels or sides <= 0:

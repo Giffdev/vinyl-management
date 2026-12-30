@@ -379,7 +379,7 @@ def _rectangular_barcode_sticker(size: int = 300) -> bytes:
 
 
 def test_find_disc_v4_handles_real_gallery_patterns_and_rejects_decoys():
-    assert DETECTOR_VERSION == "5"
+    assert DETECTOR_VERSION == "6"
     assert MAX_PHOTOS == 72
 
     # 1. Framed label close-up crops tightly to r ~ 0.38 instead of the vinyl frame at 0.50.
@@ -496,6 +496,39 @@ def _transport(files: dict[str, bytes], hits: list[str]) -> httpx.MockTransport:
         return httpx.Response(200, content=files[name])
 
     return httpx.MockTransport(handler)
+
+
+async def test_complete_label_set_beats_a_stray_round_photo(tmp_path: Path, monkeypatch):
+    from app.services import media_art
+
+    def label(hole: int) -> bytes:
+        im = Image.new("RGB", (400, 400), "black")
+        draw = ImageDraw.Draw(im)
+        draw.ellipse((10, 10, 390, 390), "orange")
+        draw.ellipse((200 - hole, 200 - hole, 200 + hole, 200 + hole), "black")
+        return _jpeg(im)
+
+    # A whole record can pass the outer circle test but has a much smaller spindle hole.
+    files = {"record": label(5), **{s: label(14) for s in "abcd"}}
+    photos = media_art._release_photos({"images": [_photo(s) for s in files]})
+    monkeypatch.setattr(media_art, "read_side", lambda data, sides: None)
+    async with httpx.AsyncClient(transport=_transport(files, [])) as client:
+        service = MediaArtService(
+            VinylStore(tmp_path / "vinyl.db"),
+            _Gallery({}),
+            media_dir=tmp_path / "media",
+            http_client=client,
+            photo_pause_seconds=0,
+        )
+        art, _ = await service._detect(1, "vinyl", photos, "abcd1234", 4)
+        assert art["labels"] == art["discs"][1:]
+        assert len(art["labels"]) == 4
+
+        # Neither too few nor too many clear holes justify discarding candidates.
+        partial, _ = await service._detect(1, "vinyl", photos[:4], "abcd1234", 4)
+        assert partial["labels"] == art["discs"][:4]
+        ambiguous, _ = await service._detect(1, "vinyl", photos, "abcd1234", 2)
+        assert ambiguous["labels"] == art["discs"]
 
 
 def _store_with(tmp_path: Path, releases: dict[int, str]) -> VinylStore:

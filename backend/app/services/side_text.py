@@ -23,8 +23,9 @@ _ANGLES = (0, 90, 270, 180)
 _WORDS = {"ONE": 1, "TWO": 2, "THREE": 3, "FOUR": 4, "FIVE": 5, "SIX": 6}
 _TOKEN = r"([A-H]|[1-8]|ONE|TWO|THREE|FOUR|FIVE|SIX)"
 _SIDE_PATTERNS = (
-    re.compile(r"\bSIDE\s*[:.\-]?\s*" + _TOKEN + r"\b"),
-    re.compile(r"\b([A-H]|ONE|TWO)\s*-?\s*SIDE\b"),
+    re.compile(r"\bSIDE[ \t]*[:.\-]?[ \t]*" + _TOKEN + r"\b"),
+    re.compile(r"\bSIDE[ \t]*\([ \t]*" + _TOKEN + r"[ \t]*\)"),
+    re.compile(r"\b([A-H]|ONE|TWO)[ \t]*-?[ \t]*SIDE\b"),
 )
 _DISC_PATTERN = re.compile(
     r"\b(?:DISC|DISK|LP|RECORD)\s*[:.#\-]?\s*(ONE|TWO|THREE|FOUR|FIVE|SIX|[1-6])\b"
