@@ -1337,6 +1337,9 @@ describe("VinylStage drag pull-out", () => {
     const flipper = screen.getByTestId("hero-cover-flipper");
     expect(flipper).toHaveAttribute("data-cover-face", "front");
     expect(screen.getByAltText("Test 3LP (back cover)")).toHaveAttribute("src", back);
+    // The whole sleeve turns, spine edge included, so no bare board is left standing behind it.
+    expect(flipper.closest(".hero-cover")).toHaveAttribute("data-turns", "true");
+    expect(flipper.querySelector(".pkg-edge-right")).not.toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Show back cover" }));
     expect(flipper).toHaveAttribute("data-cover-face", "back");
