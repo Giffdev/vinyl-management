@@ -859,6 +859,16 @@ export function inferShelfSize(formats: FormatInfo[]): ShelfSize {
   return inferVinylSize(formats);
 }
 
+export type ShelfScale = "cd-only" | "cassette-only";
+
+/** CDs or cassettes stand enlarged only when every release on the shelf shares that small case. */
+export function inferShelfScale(items: ReadonlyArray<{ formats: FormatInfo[] }>): ShelfScale | null {
+  const sizes = items.map((item) => inferShelfSize(item.formats));
+  if (sizes.length > 0 && sizes.every((s) => s === "cd")) return "cd-only";
+  if (sizes.length > 0 && sizes.every((s) => s === "cassette")) return "cassette-only";
+  return null;
+}
+
 /** A CD comes in a jewel case unless Discogs notes a card digipak or sleeve. */
 export function inferCdCase(formats: FormatInfo[]): CdCase {
   const isCard = formats.some((f) => DIGIPAK_RE.test([f.text, ...(f.descriptions ?? [])].join(" ")));

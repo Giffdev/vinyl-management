@@ -1147,6 +1147,36 @@ describe("ShowcaseApp", () => {
     expect(container.querySelector('.shelf-row[data-shelf-scale="cd-only"]')).not.toBeNull();
   });
 
+  it("keeps a CD-only artist shelf at CD scale while LPs share the grouped page", async () => {
+    const cd = [{ name: "CD", qty: "1", text: null, descriptions: ["Album"] }];
+    const items = [
+      { ...MOCK_DATA.items[0], release_id: 1, title: "Tidal LP", artists: ["Harbor Lights"] },
+      { ...MOCK_DATA.items[0], release_id: 2, title: "Tidal CD", artists: ["Harbor Lights"], formats: cd },
+      { ...MOCK_DATA.items[0], release_id: 3, title: "Ebb CD", artists: ["Harbor Lights"], formats: cd },
+      { ...MOCK_DATA.items[1], release_id: 4, title: "Kite CD", artists: ["Paper Comets"], formats: cd },
+      { ...MOCK_DATA.items[1], release_id: 5, title: "Glide CD", artists: ["Paper Comets"], formats: cd },
+    ];
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...MOCK_DATA, items, total_records: items.length }),
+    } as Response);
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    await screen.findByText("Friends Vinyl Shelf");
+    await user.click(screen.getByRole("button", { name: "By Artist" }));
+    expect(screen.getByRole("heading", { name: "Paper Comets" })).toBeInTheDocument();
+    expect(container.querySelector("[data-shelf-scale]")).toBeNull();
+
+    act(() => {
+      window.location.hash = "#/?group=artist&media=CD";
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    await waitFor(() => expect(container.querySelector('[data-release-card="1"]')).toBeNull());
+    const rows = Array.from(container.querySelectorAll(".shelf-row"));
+    expect(rows.length).toBeGreaterThan(1);
+    expect(rows.every((r) => r.getAttribute("data-shelf-scale") === "cd-only")).toBe(true);
+  });
+
   it("names the CD or DVD packed with the vinyl on the shelf card and in the hero caption", async () => {
     const bundle = {
       ...MOCK_DATA.items[1],

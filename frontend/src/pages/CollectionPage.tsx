@@ -70,6 +70,7 @@ import { api } from "../lib/api";
 import type { ShowcaseStatusResponse } from "../showcaseTypes";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
 import { useSlidingPill } from "../lib/useSlidingPill";
+import { inferShelfScale } from "../lib/vinylPressing";
 import type {
   CollectionEditionFilter,
   CollectionFacets,
@@ -800,6 +801,9 @@ export const CollectionPage = memo(function CollectionPage({
     artistSort,
     artistSortNames,
   ]);
+
+  // Every group shares one scale so a CD-only group doesn't outgrow CDs beside LPs elsewhere on the page.
+  const pageShelfScale = useMemo(() => inferShelfScale(filtered), [filtered]);
 
   const totalSingletonGroups = useMemo(() => {
     if (groupBy !== "artist") return 0;
@@ -1832,6 +1836,7 @@ export const CollectionPage = memo(function CollectionPage({
                       onPrepareTransition={onPrepareTransition ? guardedPrepareTransition : undefined}
                       interactionLocked={isShelfTransitioning}
                       formatCoverSrc={formatShelfCoverSrc}
+                      shelfScale={pageShelfScale}
                     />
                   ) : (
                     <ReleaseTable
@@ -1895,6 +1900,7 @@ export const CollectionPage = memo(function CollectionPage({
                         onPrepareTransition={onPrepareTransition ? guardedPrepareTransition : undefined}
                         interactionLocked={isShelfTransitioning}
                         formatCoverSrc={formatShelfCoverSrc}
+                        shelfScale={pageShelfScale}
                       />
                     ) : (
                       <ReleaseTable

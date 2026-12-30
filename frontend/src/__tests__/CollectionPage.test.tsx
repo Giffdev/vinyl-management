@@ -272,7 +272,7 @@ describe("CollectionPage", () => {
     expect(screen.getByText("Nier Automata Vinyl")).toBeInTheDocument();
   });
 
-  it("toggles data-shelf-scale=cd-only for CD-filtered shelves and CD-only groups", async () => {
+  it("toggles data-shelf-scale=cd-only only when every shelf on the page holds CDs", async () => {
     const user = userEvent.setup();
     const cdFmt = [{ name: "CD", qty: "1", text: "", descriptions: ["Album"] }];
     const mixedItems: ReleaseSummary[] = [
@@ -341,19 +341,28 @@ describe("CollectionPage", () => {
     // Reset media filter to All Media and inspect grouped shelves
     await user.click(options.getByRole("checkbox", { name: "All Media" }));
 
-    // By Franchise: CD Franchise gets cd-only, Mixed Franchise omits it
-    await user.click(screen.getByRole("button", { name: "By Franchise" }));
-    const cdFranchiseSection = screen.getByRole("heading", { name: "CD Franchise" }).closest("section")!;
-    const mixedFranchiseSection = screen.getByRole("heading", { name: "Mixed Franchise" }).closest("section")!;
-    expect(cdFranchiseSection.querySelector('.shelf-row[data-shelf-scale="cd-only"]')).not.toBeNull();
-    expect(mixedFranchiseSection.querySelector('[data-shelf-scale="cd-only"]')).toBeNull();
-
-    // By Artist: CD Artist gets cd-only, Mixed Artist omits it
+    // By Artist: CD Artist's shelf doesn't enlarge while Mixed Artist's LP is on the page
     await user.click(screen.getByRole("button", { name: "By Artist" }));
-    const cdArtistSection = screen.getByRole("heading", { name: "CD Artist" }).closest("section")!;
-    const mixedArtistSection = screen.getByRole("heading", { name: "Mixed Artist" }).closest("section")!;
-    expect(cdArtistSection.querySelector('.shelf-row[data-shelf-scale="cd-only"]')).not.toBeNull();
-    expect(mixedArtistSection.querySelector('[data-shelf-scale="cd-only"]')).toBeNull();
+    expect(screen.getByRole("heading", { name: "CD Artist" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Mixed Artist" })).toBeInTheDocument();
+    expect(container.querySelector('[data-shelf-scale="cd-only"]')).toBeNull();
+
+    // By Franchise: same page-wide rule for the CD-only franchise
+    await user.click(screen.getByRole("button", { name: "By Franchise" }));
+    expect(screen.getByRole("heading", { name: "CD Franchise" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Mixed Franchise" })).toBeInTheDocument();
+    expect(container.querySelector('[data-shelf-scale="cd-only"]')).toBeNull();
+
+    // Filtering the grouped page to CDs enlarges every group's shelf
+    await user.click(options.getByRole("checkbox", { name: "CD (3)" }));
+    for (const name of ["CD Franchise", "Mixed Franchise"]) {
+      const rows = screen.getByRole("heading", { name }).closest("section")!.querySelectorAll(".shelf-row");
+      expect(rows.length, name).toBeGreaterThan(0);
+      expect(
+        Array.from(rows).every((r) => r.getAttribute("data-shelf-scale") === "cd-only"),
+        name,
+      ).toBe(true);
+    }
   });
 
   it("filters by archived receipt and missing receipt status", async () => {
