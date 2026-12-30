@@ -1156,7 +1156,21 @@
   opacity: 0.4;
 }
 @media (max-width: 639px) {
+  .stage-control-btn:not(.stage-control-zoom) {
+    padding-inline: 6px;
+    letter-spacing: 0.04em;
+  }
   .stage-control-zoom > span {
+    display: none;
+  }
+}
+@media (max-width: 440px) {
+  /* Keep four actions on one line by dropping only the icons that have text labels. */
+  .stage-control-actions:has(> button:nth-of-type(4)) .stage-control-btn:not(.stage-control-zoom) {
+    padding-inline: 4px;
+    letter-spacing: normal;
+  }
+  .stage-control-actions:has(> button:nth-of-type(4)) .stage-control-btn:not(.stage-control-zoom) > svg {
     display: none;
   }
 }
