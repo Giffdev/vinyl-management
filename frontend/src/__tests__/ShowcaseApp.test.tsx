@@ -53,7 +53,7 @@ const MOCK_DATA: ShowcaseCollectionData = {
       external_listen_url: "https://open.spotify.com/album/demo123",
       external_listen_label: "Spotify",
       plex_url: "https://app.plex.tv/desktop/#!/server/abc/details?key=%2Flibrary%2Fmetadata%2F7",
-      plex_app_url: "plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F7&server=abc",
+      plex_app_url: "plex://libraries/abc/album/7",
       purchase_date: "2026-02-10",
     },
     {
