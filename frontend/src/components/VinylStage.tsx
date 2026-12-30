@@ -1,4 +1,4 @@
-import { ArrowRight, RotateCw, X } from "lucide-react";
+import { ArrowRight, RotateCw, X, ZoomIn } from "lucide-react";
 import {
   type CSSProperties,
   forwardRef,
@@ -21,6 +21,7 @@ import {
   type DiscFace,
   type DiscSideGroup,
   discName,
+  getDiscFaceImage,
   getDiscSideLabels,
   hasMixedVinylSizes,
   MAX_STAGE_DISCS,
@@ -30,6 +31,7 @@ import {
   type VinylPackaging,
   type VinylPressingSpec,
 } from "../lib/vinylPressing";
+import { ArtworkZoom } from "./ArtworkZoom";
 import { CoverArt } from "./CoverArt";
 import { GatefoldInterior } from "./GatefoldInterior";
 import { StageControlButton, StageControlGroup } from "./StageControls";
@@ -60,7 +62,7 @@ interface VinylStageProps {
   playingDiscFace?: DiscFace;
   discSides?: DiscSideGroup[][];
   onSelectDisc: (nextIdx: number) => void;
-  /** Turns the pulled-out disc over; without it the disc controls only offer "Put disc back". */
+  /** Turns the pulled-out disc over; omit to hide the flip action. */
   onFlipDisc?: () => void;
   /** Greys out the flip button, e.g. while that disc is playing a preview. */
   flipDiscDisabled?: boolean;
@@ -375,6 +377,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   // Keyed by release so the next record opens on its front; closing turns the cover back over.
   const backCoverKey = backCoverSrc ? `${releaseId}:${backCoverSrc}` : null;
   const [flippedCoverKey, setFlippedCoverKey] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<"cover" | "disc" | null>(null);
   const showingBackCover = backCoverKey !== null && flippedCoverKey === backCoverKey && !isClosing;
   const isCassette = !pressing.hasDisc && pressing.unit === "Cassette";
   const cassette = useMemo(
@@ -875,6 +878,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   useEffect(() => {
     const releaseChanged = prevFlipReleaseIdRef.current !== releaseId;
     prevFlipReleaseIdRef.current = releaseId;
+    if (releaseChanged || isClosing || holdForFlight) setZoom(null);
     if (releaseChanged) {
       clearAllFlips();
       prevFlipActiveIdxRef.current = -1;
@@ -2448,11 +2452,13 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         : `${discName(pressing, activeDiscIdx)} · ${pressing.discs[activeDiscIdx]?.label ?? ""} · Drag right to tuck back`;
 
   const activeDisc = activeDiscIdx >= 0 ? pressing.discs[activeDiscIdx] : undefined;
-  const flipTargetLabel = activeDisc
-    ? getDiscSideLabels(discSides, activeDiscIdx, pressing.isVinyl && !activeDisc.medium, activeDisc)[
-        activeDiscFace === "front" ? "back" : "front"
-      ]
-    : "";
+  const activeLabels = activeDisc && getDiscSideLabels(
+    discSides, activeDiscIdx, pressing.isVinyl && !activeDisc.medium, activeDisc,
+  );
+  const flipTargetLabel = activeLabels?.[activeDiscFace === "front" ? "back" : "front"];
+  const activeFace = displayedFaces[activeDiscIdx] ?? "front";
+  const shownCover = showingBackCover ? backCoverSrc : coverSrc;
+  const canZoomCover = shownCover && !holdForFlight && !isClosing;
   const hasSleeveControls = backCoverKey !== null || Boolean(gatefoldSrc);
   return (
     <div
@@ -2572,8 +2578,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             className="hero-cover"
             data-turns={backCoverSrc ? "true" : undefined}
             onClick={() => {
-              if (isClosing || activeDiscIdx === -1) return;
-              onSelectDisc(-1);
+              if (isClosing) return;
+              if (activeDiscIdx !== -1) onSelectDisc(-1);
+              else if (canZoomCover) setZoom("cover");
             }}
           >
             {cassette ? (
@@ -2628,6 +2635,14 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                 <CoverArt eager src={coverSrc} title={title} className="h-full w-full" />
               </div>
             )}
+            {canZoomCover && activeDiscIdx === -1 && (
+              <button
+                type="button"
+                aria-label="Zoom cover"
+                aria-haspopup="dialog"
+                className="absolute inset-0 z-[4] cursor-zoom-in focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              />
+            )}
           </div>
         </div>
         {hintMounted && (
@@ -2676,6 +2691,17 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                   cover={coverSrc}
                 />
               )}
+              {canZoomCover && (
+                <StageControlButton
+                  icon={ZoomIn}
+                  label="Zoom"
+                  className="stage-control-zoom"
+                  title="Zoom cover"
+                  aria-label="Zoom cover"
+                  aria-haspopup="dialog"
+                  onClick={() => setZoom("cover")}
+                />
+              )}
             </StageControlGroup>
           )}
           {activeDisc && (
@@ -2694,6 +2720,15 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                 />
               )}
               <StageControlButton
+                icon={ZoomIn}
+                label="Zoom"
+                className="stage-control-zoom"
+                title="Zoom disc"
+                aria-label="Zoom disc"
+                aria-haspopup="dialog"
+                onClick={() => setZoom("disc")}
+              />
+              <StageControlButton
                 icon={X}
                 label="Put disc back"
                 onClick={() => {
@@ -2705,6 +2740,35 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             </StageControlGroup>
           )}
         </div>
+      )}
+
+      {zoom === "cover" && shownCover && (
+        <ArtworkZoom
+          title={title}
+          label={showingBackCover ? "Back cover" : "Front cover"}
+          onClose={() => setZoom(null)}
+          src={shownCover}
+        />
+      )}
+      {zoom === "disc" && activeDisc && activeLabels && (
+        <ArtworkZoom
+          title={title}
+          label={`${discName(pressing, activeDiscIdx)} · ${activeLabels[activeFace]}`}
+          onClose={() => setZoom(null)}
+          src={getDiscFaceImage(activeDisc, activeFace)}
+        >
+          {/* The fallback must not request a failed or suppressed photo again. */}
+          <VinylDiscSvg
+            disc={{ ...activeDisc, frontImage: undefined, backImage: undefined }}
+            uid={`${releaseId}-${activeDiscIdx}-zoom`}
+            patternSeed={`${releaseId}-${activeDiscIdx}`}
+            discIdx={activeDiscIdx}
+            coverSrc={coverSrc}
+            sideLabel={activeLabels[activeFace]}
+            isBackFace={activeFace === "back"}
+            liveLiquid={false}
+          />
+        </ArtworkZoom>
       )}
 
       {pressing.discs.length > 0 && (
