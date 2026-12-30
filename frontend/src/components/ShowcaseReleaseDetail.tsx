@@ -7,10 +7,8 @@ import {
   ExternalLink,
   Link2,
   Music2,
-  RotateCw,
   Shuffle,
   Video,
-  X,
 } from "lucide-react";
 import {
   type CSSProperties,
@@ -59,7 +57,6 @@ import {
   discName,
   discOfTotal,
   formatDiscCount,
-  getDiscSideLabels,
   MAX_STAGE_DISCS,
   partitionOtherMediaTracks,
   partitionTracksByDisc,
@@ -439,15 +436,6 @@ export function ShowcaseReleaseDetail({
     shownSides.length > 0 && shownSides.some((s) => s.side.startsWith("Side "))
       ? shownSides.map((s) => s.side.replace("Side ", "")).join(" & ")
       : "";
-  const activeDiscSideLabels = getDiscSideLabels(
-    discSides,
-    shownDiscIdx,
-    pressing.isVinyl && !pressing.discs[shownDiscIdx]?.medium,
-    shownDisc,
-  );
-  const otherFace: DiscFace = discFace === "front" ? "back" : "front";
-  const otherSideLabel =
-    otherFace === "back" ? activeDiscSideLabels.back : activeDiscSideLabels.front;
 
   const earlyCoverSrc = release.cover_image || release.thumb;
   const earlyAccentColor = release.cover_palette?.accent || "#d6a054";
@@ -797,6 +785,10 @@ export function ShowcaseReleaseDetail({
       activeNowPlayingMeta,
     ],
   );
+
+  const handleFlipDisc = useCallback(() => {
+    setDiscFace((cur) => (cur === "front" ? "back" : "front"));
+  }, []);
 
   const lastFocusReqSeqRef = useRef(focusPlayingDiscSeq ?? 0);
   useEffect(() => {
@@ -1587,39 +1579,6 @@ export function ShowcaseReleaseDetail({
     );
   };
 
-  const mobileFlipButton = (
-    <button
-      type="button"
-      aria-label={`Flip to ${otherSideLabel}`}
-      disabled={isFocusedDiscPlaying}
-      onClick={() => {
-        if (isFocusedDiscPlaying) return;
-        setDiscFace((cur) => (cur === "front" ? "back" : "front"));
-      }}
-      title={
-        isFocusedDiscPlaying
-          ? "Pause preview before flipping disc"
-          : `Flip disc to ${otherSideLabel}`
-      }
-      className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[rgba(15,12,10,0.3)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.82)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8] disabled:cursor-not-allowed disabled:opacity-40"
-    >
-      <RotateCw className="h-3 w-3" />
-      <span>{otherSideLabel}</span>
-    </button>
-  );
-
-  const mobileCloseButton = (
-    <button
-      type="button"
-      aria-label="Close tracklist sheet"
-      onClick={() => handleSelectDisc(-1)}
-      className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.2)] bg-[rgba(15,12,10,0.35)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.85)] transition hover:border-[var(--detail-accent)] hover:text-[#f6f1e8]"
-    >
-      <X className="h-3 w-3" />
-      Put Back
-    </button>
-  );
-
   const backdropSlot =
     typeof document !== "undefined"
       ? document.querySelector<HTMLElement>('[data-testid="detail-backdrop-slot"]')
@@ -1813,6 +1772,8 @@ export function ShowcaseReleaseDetail({
               playingDiscFace={playingDiscFace}
               discSides={discSides}
               onSelectDisc={handleSelectDisc}
+              onFlipDisc={handleFlipDisc}
+              flipDiscDisabled={isFocusedDiscPlaying}
               heroCoverRef={heroCoverRef}
               enterDelayMs={
                 enterMode === "morph" || enterMode === "slide-next" || enterMode === "slide-prev"
@@ -1875,10 +1836,6 @@ export function ShowcaseReleaseDetail({
                         </div>
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {mobileFlipButton}
-                      {mobileCloseButton}
-                    </div>
                   </div>
                 ) : (
                   <>
@@ -1931,10 +1888,6 @@ export function ShowcaseReleaseDetail({
                           )}
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {mobileFlipButton}
-                        {mobileCloseButton}
-                      </div>
                     </div>
                     <div className="min-w-0">{renderDiscSwitcher("focused", "focused-mobile")}</div>
                   </>
@@ -1967,37 +1920,10 @@ export function ShowcaseReleaseDetail({
                   contentExitClass || siblingExitClass || "disc-focus-enter"
                 }`}
               >
-                <div className="flex items-center justify-between gap-3 border-b border-[rgba(246,241,232,0.10)] pb-2.5">
-                  <span className="truncate font-serif text-sm italic text-[rgba(246,241,232,0.68)]">
+                <div className="border-b border-[rgba(246,241,232,0.10)] pb-2.5">
+                  <span className="block truncate font-serif text-sm italic text-[rgba(246,241,232,0.68)]">
                     {release.title}
                   </span>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={isFocusedDiscPlaying}
-                      onClick={() => {
-                        if (isFocusedDiscPlaying) return;
-                        setDiscFace((cur) => (cur === "front" ? "back" : "front"));
-                      }}
-                      title={
-                        isFocusedDiscPlaying
-                          ? "Pause preview before flipping disc"
-                          : `Flip disc to ${otherSideLabel}`
-                      }
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.18)] bg-[rgba(15,12,10,0.28)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.82)] transition hover:border-[var(--detail-accent)] hover:text-[var(--detail-accent)] disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <RotateCw className="h-3 w-3" />
-                      Flip to {otherSideLabel}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectDisc(-1)}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.34)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.07em] text-[#f6f1e8] transition hover:border-[var(--detail-accent)] hover:text-[var(--detail-accent)]"
-                    >
-                      <X className="h-3 w-3" />
-                      Put Disc Back
-                    </button>
-                  </div>
                 </div>
 
                 <div className="flex items-center gap-3.5">
