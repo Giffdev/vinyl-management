@@ -20,6 +20,7 @@ from app.services.media_art import (
     MediaArtFetchError,
     MediaArtService,
     find_disc,
+    media_art_urls,
 )
 from app.services.showcase_exporter import ShowcaseExporter, build_showcase_payload
 
@@ -747,6 +748,24 @@ def test_release_detail_and_showcase_export_media_art(tmp_path: Path):
     ).export_now()
     assert (export_dir / "covers" / "media" / "rel_9001_face_2_0123abcd.jpg").is_file()
     assert not list((export_dir / "covers" / "thumbs").glob("rel_9001_face*"))
+
+
+def test_media_art_urls_stay_cached_until_a_rescan_replaces_the_files(tmp_path: Path):
+    name = "rel_9001_label_1_0123abcd.jpg"
+    (tmp_path / name).write_bytes(_record(label=True))
+    row = {
+        "art": {"labels": [name], "discs": [], "shells": []},
+        "source_key": "3:aaaa0123abcd",
+        "updated_at": "2026-01-01T00:00:00+00:00",
+    }
+    first = media_art_urls(9001, row, "/m/", media_dir=tmp_path)
+    assert first is not None and first["labels"][0].startswith(f"/m/{name}?v=")
+    # The monthly re-check touches the row but finds the same photos.
+    rechecked = {**row, "updated_at": "2026-02-01T00:00:00+00:00"}
+    assert media_art_urls(9001, rechecked, "/m/", media_dir=tmp_path) == first
+    # A newer detector writes new crops under the same file name.
+    rescanned = {**row, "source_key": "4:aaaa0123abcd"}
+    assert media_art_urls(9001, rescanned, "/m/", media_dir=tmp_path) != first
 
 
 def test_media_art_switches_off_per_release_and_in_settings(tmp_path: Path):

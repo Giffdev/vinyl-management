@@ -784,11 +784,20 @@ def media_art_files(
 def media_art_urls(
     release_id: int, row: dict[str, Any] | None, prefix: str, *, media_dir: Path
 ) -> dict[str, list[str]] | None:
-    """Versioned URLs for one release's cached art files, or None when there are none."""
+    """Versioned URLs for one release's cached art files, or None when there are none.
+
+    The version follows the gallery and detector that made the files, not the monthly re-check,
+    so browsers keep the immutable images until a rescan actually replaces them.
+    """
     files = media_art_files(release_id, row, media_dir=media_dir)
     if files is None or row is None:
         return None
-    version = re.sub(r"[^0-9A-Za-z]", "", str(row.get("updated_at") or "")) or "1"
+    source_key = str(row.get("source_key") or "")
+    version = (
+        hashlib.sha256(source_key.encode("utf-8")).hexdigest()[:12]
+        if source_key
+        else re.sub(r"[^0-9A-Za-z]", "", str(row.get("updated_at") or "")) or "1"
+    )
     return {key: [f"{prefix}{name}?v={version}" for name in names] for key, names in files.items()}
 
 
