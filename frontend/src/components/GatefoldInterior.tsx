@@ -1,6 +1,7 @@
 import { BookOpen, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { useBodyScrollLock } from "../lib/useDrawerBehavior";
+import { StageControlButton } from "./StageControls";
 
 interface GatefoldInteriorProps {
   title: string;
@@ -16,21 +17,17 @@ export function GatefoldInterior({ title, interior, cover }: GatefoldInteriorPro
 
   return (
     <>
-      <button
-        type="button"
+      <StageControlButton
+        icon={BookOpen}
+        label="Gatefold"
         aria-label="Open gatefold"
         aria-haspopup="dialog"
-        onClick={(event) => {
-          event.stopPropagation();
+        onClick={() => {
           setStatus("loading");
           setOpen(true);
           dialog.current?.showModal();
         }}
-        className="absolute bottom-2 left-2 z-[4] inline-flex items-center gap-1.5 rounded-[2px] border border-ink/20 bg-canvas-deep/80 px-2.5 py-2 font-mono text-[10px] uppercase tracking-[0.07em] text-ink transition hover:border-accent"
-      >
-        <BookOpen aria-hidden="true" className="h-3 w-3" />
-        Open gatefold
-      </button>
+      />
       <dialog
         ref={dialog}
         aria-label={`${title} gatefold interior`}

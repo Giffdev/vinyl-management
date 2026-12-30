@@ -71,6 +71,9 @@ const DETAIL: ReleaseDetail = {
   cover_palette: null,
 };
 
+/** Flip and put-back buttons live in the stage control block under the sleeve, not in the tracklist panels. */
+const stageDiscControls = () => within(screen.getByTestId("stage-controls-disc"));
+
 describe("ReleaseDetailPage", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -1914,7 +1917,11 @@ describe("ReleaseDetailPage", () => {
       );
       expect(container.querySelector('[data-mobile-sheet-open="true"]')).not.toBeNull();
       expect(within(mobileSheet).getByRole("group", { name: "Switch active disc" })).toBeInTheDocument();
-      expect(within(mobileSheet).getByRole("button", { name: "Flip to Side D" })).toBeInTheDocument();
+      // Flip and put-back live in the stage control block, not in either tracklist panel
+      expect(stageDiscControls().getByRole("button", { name: "Flip to Side D" })).toBeInTheDocument();
+      expect(stageDiscControls().getByRole("button", { name: "Put disc back" })).toBeInTheDocument();
+      expect(within(desktopPanel).queryByRole("button", { name: /Flip to|Put disc back/i })).not.toBeInTheDocument();
+      expect(within(mobileSheet).queryByRole("button", { name: /Flip to|Put disc back/i })).not.toBeInTheDocument();
       // On desktop/iPad landscape (>= 640px), focusing a disc keeps top chrome visible
       expect(onDiscFocusChange).toHaveBeenLastCalledWith(false);
       expect(screen.getByTestId("detail-top-bar-shell")).toHaveAttribute("data-collapsed", "false");
@@ -1982,11 +1989,11 @@ describe("ReleaseDetailPage", () => {
       fireEvent.keyDown(window, { key: "Escape" });
       expect(onBack).toHaveBeenCalledTimes(1);
 
-      // Re-open focus on mobile and close via mobile sheet close button
+      // Re-open focus on mobile and tuck the disc back from the stage control block
       await user.click(container.querySelector<HTMLButtonElement>('[data-swatch-idx="0"]')!);
       expect(await screen.findByTestId("mobile-disc-tracklist-sheet")).toBeInTheDocument();
       expect(onDiscFocusChange).toHaveBeenLastCalledWith(true);
-      await user.click(screen.getByRole("button", { name: "Close tracklist sheet" }));
+      await user.click(screen.getByRole("button", { name: "Put disc back" }));
       expect(screen.queryByTestId("mobile-disc-tracklist-sheet")).not.toBeInTheDocument();
       expect(onDiscFocusChange).toHaveBeenLastCalledWith(false);
       expect(container.querySelector('[class*="backdrop-blur"]')).toBeNull();
@@ -2357,12 +2364,9 @@ describe("ReleaseDetailPage", () => {
       await waitFor(() => expect(flipper0).toHaveAttribute("data-disc-face", "back"), {
         timeout: 1500,
       });
-      const flipWhilePlaying = within(desktopPanel).getByRole("button", { name: "Flip to Side A" });
+      const flipWhilePlaying = stageDiscControls().getByRole("button", { name: "Flip to Side A" });
       expect(flipWhilePlaying).toBeDisabled();
       expect(flipWhilePlaying).toHaveAttribute("title", "Pause preview before flipping disc");
-
-      const mobileSheet = screen.getByTestId("mobile-disc-tracklist-sheet");
-      expect(within(mobileSheet).getByRole("button", { name: "Flip to Side A" })).toBeDisabled();
 
       // Switch focus to LP 2 chip while LP 1 plays -> LP 1 returns to sleeve spinning fast on Side B, LP 2 foreground idle (Flip ENABLED)
       await user.click(desktopPanel.querySelector('[data-tracklist-lp="1"]')!);
@@ -2374,11 +2378,11 @@ describe("ReleaseDetailPage", () => {
       expect(flipper0).toHaveAttribute("data-disc-face", "back");
       expect(container.querySelector(".is-playing-behind")).toBeNull();
       expect(container.querySelector("[data-disc-reorienting]")).toBeNull();
-      expect(within(desktopPanel).getByRole("button", { name: "Flip to Side D" })).toBeEnabled();
+      expect(stageDiscControls().getByRole("button", { name: "Flip to Side D" })).toBeEnabled();
 
       // Clicking Put Disc Back on LP 2 returns LP 2 to sleeve (no promotion!), keeps audio playing on LP 1, and opens overview filtered to LP 1
       const noonAudio = FakeAudio.instances[FakeAudio.instances.length - 1];
-      await user.click(within(desktopPanel).getByRole("button", { name: "Put Disc Back" }));
+      await user.click(stageDiscControls().getByRole("button", { name: "Put disc back" }));
       expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
       expect(noonAudio.paused).toBe(false);
       expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
@@ -2417,17 +2421,17 @@ describe("ReleaseDetailPage", () => {
       await waitFor(() => expect(flipper0).toHaveAttribute("data-disc-face", "back"), {
         timeout: 2000,
       });
-      expect(within(panelBack).getByRole("button", { name: "Flip to Side A" })).toBeDisabled();
+      expect(stageDiscControls().getByRole("button", { name: "Flip to Side A" })).toBeDisabled();
 
       const noonAudio2 = FakeAudio.instances[FakeAudio.instances.length - 1];
       act(() => {
         noonAudio2.pause();
       });
-      const flipWhilePaused = await within(panelBack).findByRole("button", { name: "Flip to Side A" });
+      const flipWhilePaused = await stageDiscControls().findByRole("button", { name: "Flip to Side A" });
       await waitFor(() => expect(flipWhilePaused).toBeEnabled());
       await user.click(flipWhilePaused);
       expect(flipper0).toHaveAttribute("data-disc-face", "front");
-      await user.click(within(panelBack).getByRole("button", { name: "Flip to Side B" }));
+      await user.click(stageDiscControls().getByRole("button", { name: "Flip to Side B" }));
       expect(flipper0).toHaveAttribute("data-disc-face", "back");
 
       // Natural track ended on B1 while LP 1 IS foreground -> auto-advances to LP 2 (C1)
@@ -2445,7 +2449,6 @@ describe("ReleaseDetailPage", () => {
       });
 
       // Start LP 2 Side D -> LP 2 foreground fast on back, LP 1 sleeve idle on front
-      const mobileSheetRestored = screen.getByTestId("mobile-disc-tracklist-sheet");
       await user.click(within(panelBack).getByRole("button", { name: "Preview Midnight" }));
       const midnightAudio = FakeAudio.instances[FakeAudio.instances.length - 1];
       expect(midnightAudio.src).toContain("/d1.m4a");
@@ -2457,7 +2460,7 @@ describe("ReleaseDetailPage", () => {
       expect(disc0).toHaveAttribute("data-disc-spinning", "idle");
       expect(disc1).toHaveAttribute("data-disc-layer", "foreground");
       expect(disc1).toHaveAttribute("data-disc-spinning", "fast");
-      expect(within(mobileSheetRestored).getByRole("button", { name: "Flip to Side C" })).toBeDisabled();
+      expect(stageDiscControls().getByRole("button", { name: "Flip to Side C" })).toBeDisabled();
 
       // Natural track ended on final track (D1) while LP 2 IS foreground -> leaves LP 2 foreground (idle)
       act(() => {
@@ -2466,18 +2469,18 @@ describe("ReleaseDetailPage", () => {
       await waitFor(() => expect(disc1).toHaveAttribute("data-disc-spinning", "idle"));
       expect(disc1).toHaveAttribute("data-disc-layer", "foreground");
 
-      // Replay LP 2 Side D and pause so manual flip inside mobile sheet works cleanly
+      // Replay LP 2 Side D and pause so the manual flip works cleanly
       await user.click(within(panelBack).getByRole("button", { name: "Preview Midnight" }));
       await waitFor(() => expect(disc1).toHaveAttribute("data-disc-spinning", "fast"));
       act(() => {
         midnightAudio.pause();
       });
       await waitFor(() =>
-        expect(within(mobileSheetRestored).getByRole("button", { name: "Flip to Side C" })).toBeEnabled(),
+        expect(stageDiscControls().getByRole("button", { name: "Flip to Side C" })).toBeEnabled(),
       );
-      await user.click(within(mobileSheetRestored).getByRole("button", { name: "Flip to Side C" }));
+      await user.click(stageDiscControls().getByRole("button", { name: "Flip to Side C" }));
       expect(flipper1).toHaveAttribute("data-disc-face", "front");
-      await user.click(within(mobileSheetRestored).getByRole("button", { name: "Flip to Side D" }));
+      await user.click(stageDiscControls().getByRole("button", { name: "Flip to Side D" }));
       expect(flipper1).toHaveAttribute("data-disc-face", "back");
 
       // Resume LP 2 Side D and explicitly click Put Disc Back -> tucks into sleeve keeping audio playing, fast spin & back face
@@ -2485,7 +2488,7 @@ describe("ReleaseDetailPage", () => {
         midnightAudio.play();
       });
       await waitFor(() => expect(disc1).toHaveAttribute("data-disc-spinning", "fast"));
-      await user.click(within(panelBack).getByRole("button", { name: "Put Disc Back" }));
+      await user.click(stageDiscControls().getByRole("button", { name: "Put disc back" }));
       expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
       expect(midnightAudio.paused).toBe(false);
       expect(midnightAudio.src).toContain("/d1.m4a");
@@ -2532,7 +2535,7 @@ describe("ReleaseDetailPage", () => {
     }
   });
 
-  it("renders a single-row mobile sheet header with inline Flip button (disabled while playing) for 1LP releases", async () => {
+  it("keeps Flip (disabled while playing) and Put disc back together in the stage controls for 1LP releases on mobile", async () => {
     class FakeAudio {
       src = "";
       preload = "";
@@ -2625,19 +2628,22 @@ describe("ReleaseDetailPage", () => {
         within(mobileSheet).queryByRole("group", { name: "Switch active disc" }),
       ).not.toBeInTheDocument();
 
-      const flipBtn = within(mobileSheet).getByRole("button", { name: "Flip to Side B" });
+      const flipBtn = stageDiscControls().getByRole("button", { name: "Flip to Side B" });
       expect(flipBtn).toBeDisabled();
-      expect(flipBtn).toHaveTextContent("Side B");
+      expect(flipBtn).toHaveTextContent("Flip to Side B");
+      expect(
+        within(mobileSheet).queryByRole("button", { name: /Flip to|Put disc back/i }),
+      ).not.toBeInTheDocument();
 
-      // Close button sits inline in the same row as the Flip button
-      const closeBtn = within(mobileSheet).getByRole("button", { name: "Close tracklist sheet" });
-      expect(flipBtn.parentElement).toBe(closeBtn.parentElement);
+      // Put disc back sits in the same row as the Flip button
+      const putBackBtn = stageDiscControls().getByRole("button", { name: "Put disc back" });
+      expect(flipBtn.parentElement).toBe(putBackBtn.parentElement);
 
       // Pause preview -> Flip to Side B becomes enabled
       await user.click(within(mobileSheet).getByRole("button", { name: "Pause Opening Cut" }));
       await waitFor(() => expect(flipBtn).toBeEnabled());
 
-      await user.click(closeBtn);
+      await user.click(putBackBtn);
       expect(screen.queryByTestId("mobile-disc-tracklist-sheet")).not.toBeInTheDocument();
       expect(container.querySelector('[data-mobile-sheet-open="true"]')).toBeNull();
     } finally {
@@ -2864,7 +2870,7 @@ describe("ReleaseDetailPage", () => {
       expect(onFocusedChange).toHaveBeenLastCalledWith(true);
 
       // Switch to Manage & Ledger tab -> focused flag becomes false; incrementing seq returns to Overview + focuses LP 1
-      await user.click(screen.getByRole("button", { name: /Put Disc Back/i }));
+      await user.click(screen.getByRole("button", { name: "Put disc back" }));
       await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
       await waitFor(() => expect(onFocusedChange).toHaveBeenLastCalledWith(false));
 
@@ -3182,10 +3188,10 @@ describe("ReleaseDetailPage", () => {
       );
 
       // Return to Overview, start A1, return to Overview -> auto-advance must NOT hijack Overview
-      fireEvent.click(within(desktopPanel).getByRole("button", { name: "Put Disc Back" }));
+      fireEvent.click(stageDiscControls().getByRole("button", { name: "Put disc back" }));
       fireEvent.click(screen.getByRole("button", { name: "Preview Dawn" }));
-      const panelAgain = screen.getByTestId("disc-focus-panel");
-      fireEvent.click(within(panelAgain).getByRole("button", { name: "Put Disc Back" }));
+      expect(screen.getByTestId("disc-focus-panel")).toBeInTheDocument();
+      fireEvent.click(stageDiscControls().getByRole("button", { name: "Put disc back" }));
       expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument();
       expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
       expect(container.querySelector('[data-swatch-idx="0"]')).toHaveAttribute(
@@ -3365,7 +3371,7 @@ describe("ReleaseDetailPage", () => {
       expect(screen.queryByTestId("now-playing-bar-stage")).not.toBeInTheDocument();
 
       // Put Disc Back never renders NowPlayingBar and never re-triggers auto-focus
-      await user.click(within(focusPanel).getByRole("button", { name: "Put Disc Back" }));
+      await user.click(stageDiscControls().getByRole("button", { name: "Put disc back" }));
       await waitFor(() =>
         expect(screen.queryByTestId("disc-focus-panel")).not.toBeInTheDocument(),
       );

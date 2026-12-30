@@ -1,4 +1,4 @@
-import { ArrowRight, RotateCw } from "lucide-react";
+import { ArrowRight, RotateCw, X } from "lucide-react";
 import {
   type CSSProperties,
   forwardRef,
@@ -32,6 +32,7 @@ import {
 } from "../lib/vinylPressing";
 import { CoverArt } from "./CoverArt";
 import { GatefoldInterior } from "./GatefoldInterior";
+import { StageControlButton, StageControlGroup } from "./StageControls";
 import {
   CassetteCase,
   CassetteShells,
@@ -59,6 +60,10 @@ interface VinylStageProps {
   playingDiscFace?: DiscFace;
   discSides?: DiscSideGroup[][];
   onSelectDisc: (nextIdx: number) => void;
+  /** Turns the pulled-out disc over; without it the disc controls only offer "Put disc back". */
+  onFlipDisc?: () => void;
+  /** Greys out the flip button, e.g. while that disc is playing a preview. */
+  flipDiscDisabled?: boolean;
   heroCoverRef: RefObject<HTMLDivElement>;
   enterDelayMs?: number;
   skipFanEnter?: boolean;
@@ -350,6 +355,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     playingDiscFace = "front",
     discSides = EMPTY_DISC_SIDES,
     onSelectDisc,
+    onFlipDisc,
+    flipDiscDisabled = false,
     heroCoverRef,
     enterDelayMs,
     skipFanEnter = false,
@@ -2435,6 +2442,13 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         ? `${discName(pressing, activeDiscIdx)} · ${pressing.discs[activeDiscIdx]?.label ?? ""}`
         : `${discName(pressing, activeDiscIdx)} · ${pressing.discs[activeDiscIdx]?.label ?? ""} · Drag right to tuck back`;
 
+  const activeDisc = activeDiscIdx >= 0 ? pressing.discs[activeDiscIdx] : undefined;
+  const flipTargetLabel = activeDisc
+    ? getDiscSideLabels(discSides, activeDiscIdx, pressing.isVinyl && !activeDisc.medium, activeDisc)[
+        activeDiscFace === "front" ? "back" : "front"
+      ]
+    : "";
+  const hasSleeveControls = backCoverKey !== null || Boolean(gatefoldSrc);
   return (
     <div
       className={
@@ -2604,29 +2618,6 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                 <CoverArt eager src={coverSrc} title={title} className="h-full w-full" />
               </div>
             )}
-            {gatefoldSrc && !holdForFlight && !isClosing && (
-              <GatefoldInterior
-                key={`${releaseId}:${gatefoldSrc}`}
-                title={title}
-                interior={gatefoldSrc}
-                cover={coverSrc}
-              />
-            )}
-            {backCoverKey && !holdForFlight && !isClosing && (
-              <button
-                type="button"
-                aria-pressed={showingBackCover}
-                aria-label={showingBackCover ? "Show front cover" : "Show back cover"}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setFlippedCoverKey(showingBackCover ? null : backCoverKey);
-                }}
-                className="hero-cover-flip inline-flex items-center gap-1 rounded-[2px] border border-[rgba(246,241,232,0.22)] bg-[rgba(15,12,10,0.62)] px-2 py-1 font-mono text-[9px] uppercase tracking-[0.07em] text-[rgba(246,241,232,0.86)] transition hover:border-[var(--detail-accent,var(--accent))] hover:text-[#f6f1e8]"
-              >
-                <RotateCw aria-hidden="true" className="h-2.5 w-2.5" />
-                {showingBackCover ? "Front" : "Back"}
-              </button>
-            )}
           </div>
         </div>
         {hintMounted && (
@@ -2650,6 +2641,61 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           </div>
         )}
       </div>
+
+      {(hasSleeveControls || activeDisc) && (
+        <div
+          data-testid="stage-controls"
+          className={`stage-controls ${focusedMode ? "mt-2.5 lg:mt-0" : ""} ${animateMetaClass}`}
+        >
+          {hasSleeveControls && (
+            <StageControlGroup label="Sleeve" testId="stage-controls-sleeve">
+              {backCoverKey && (
+                <StageControlButton
+                  icon={RotateCw}
+                  label={showingBackCover ? "Front cover" : "Back cover"}
+                  aria-label={showingBackCover ? "Show front cover" : "Show back cover"}
+                  aria-pressed={showingBackCover}
+                  onClick={() => setFlippedCoverKey(showingBackCover ? null : backCoverKey)}
+                />
+              )}
+              {gatefoldSrc && (
+                <GatefoldInterior
+                  key={`${releaseId}:${gatefoldSrc}`}
+                  title={title}
+                  interior={gatefoldSrc}
+                  cover={coverSrc}
+                />
+              )}
+            </StageControlGroup>
+          )}
+          {activeDisc && (
+            <StageControlGroup label="Disc" testId="stage-controls-disc" className="stage-control-group-enter">
+              {onFlipDisc && (
+                <StageControlButton
+                  icon={RotateCw}
+                  label={`Flip to ${flipTargetLabel}`}
+                  disabled={flipDiscDisabled}
+                  title={
+                    flipDiscDisabled
+                      ? "Pause preview before flipping disc"
+                      : `Flip disc to ${flipTargetLabel}`
+                  }
+                  onClick={onFlipDisc}
+                />
+              )}
+              <StageControlButton
+                icon={X}
+                label="Put disc back"
+                onClick={() => {
+                  if (isClosing) return;
+                  dismissInteractHint(true);
+                  onSelectDisc(-1);
+                }}
+              />
+            </StageControlGroup>
+          )}
+        </div>
+      )}
 
       {pressing.discs.length > 0 && (
         <div

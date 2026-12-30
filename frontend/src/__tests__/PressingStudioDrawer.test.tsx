@@ -1502,7 +1502,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(within(drawer).getByTestId("pressing-override-editor")).toBeInTheDocument();
   });
 
-  it("keeps disc-focus-panel rendered below stage on lg+ when Studio is open and swaps mobile sheet for compact pills", async () => {
+  it("keeps disc-focus-panel rendered on lg+ when Studio is open and keeps Flip / Put disc back in the stage controls", async () => {
     stubDetailApis();
     const user = userEvent.setup();
 
@@ -1534,14 +1534,17 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     // Parent right-gatefold wrapper must remain visible on lg+ (not unconditional "hidden")
     expect(focusPanel.parentElement?.className).toContain("lg:flex");
     expect(focusPanel.parentElement?.className).not.toBe("hidden");
-    expect(within(focusPanel).getByRole("button", { name: /Flip to Side B/i })).toBeInTheDocument();
-    expect(within(focusPanel).getByRole("button", { name: /Put Disc Back/i })).toBeInTheDocument();
 
-    // Mobile disc tracklist sheet must NOT stack behind Studio bottom sheet; compact pills remain
+    // Flip / put-back stay reachable from the stage controls while Studio is open
+    const discControls = within(screen.getByTestId("stage-controls-disc"));
+    expect(discControls.getByRole("button", { name: "Flip to Side B" })).toBeInTheDocument();
+    expect(discControls.getByRole("button", { name: "Put disc back" })).toBeInTheDocument();
+    expect(
+      within(focusPanel).queryByRole("button", { name: /Flip to|Put disc back/i }),
+    ).not.toBeInTheDocument();
+
+    // Mobile disc tracklist sheet must NOT stack behind Studio bottom sheet
     expect(screen.queryByTestId("mobile-disc-tracklist-sheet")).not.toBeInTheDocument();
-    const mobileActions = screen.getByTestId("studio-mobile-disc-actions");
-    expect(within(mobileActions).getByRole("button", { name: "Flip to Side B" })).toBeInTheDocument();
-    expect(within(mobileActions).getByRole("button", { name: "Put disc back" })).toBeInTheDocument();
   });
 
   it("applies enter/exit animation classes when opening and closing PressingStudioDrawer", async () => {

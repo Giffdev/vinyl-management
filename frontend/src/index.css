@@ -1087,11 +1087,89 @@
 .hero-cover-thickness-back {
   transform: rotateY(180deg) translateZ(0px);
 }
-.hero-cover-flip {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  z-index: 4;
+/*
+ * Sleeve and disc actions share one control block under the stage; a caption names what each
+ * row acts on. Rows center independently so a row never shifts when another one appears.
+ */
+.stage-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.stage-control-group {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 10px;
+  max-width: 100%;
+}
+.stage-control-caption {
+  flex: none;
+  line-height: 28px;
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+  font-size: 8.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(246, 241, 232, 0.5);
+}
+.stage-control-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+}
+.stage-control-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(246, 241, 232, 0.2);
+  border-radius: 2px;
+  background: rgba(15, 12, 10, 0.42);
+  font-family: var(--font-mono, "JetBrains Mono", monospace);
+  font-size: 10px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: rgba(246, 241, 232, 0.86);
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    color 150ms ease;
+}
+.stage-control-btn:hover:not(:disabled) {
+  border-color: var(--detail-accent, var(--accent));
+  color: #f6f1e8;
+}
+.stage-control-btn[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--detail-accent, var(--accent)) 60%, transparent);
+  background: color-mix(in srgb, var(--detail-accent, var(--accent)) 14%, transparent);
+  color: #f6f1e8;
+}
+.stage-control-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+.stage-control-group-enter {
+  animation: stageControlGroupIn 180ms var(--ease-fluid) both;
+}
+@keyframes stageControlGroupIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@media (pointer: coarse) {
+  .stage-control-btn {
+    min-height: 34px;
+  }
+  .stage-control-caption {
+    line-height: 34px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .hero-cover-flipper {
@@ -2493,6 +2571,7 @@ body.is-vinyl-dragging * {
   .gatefold-divider-enter-soft,
   .gatefold-divider-exit,
   .disc-focus-enter,
+  .stage-control-group-enter,
   .mobile-sheet-enter {
     animation: none !important;
   }

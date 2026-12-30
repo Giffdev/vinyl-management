@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createRef, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cassetteStageGeometry } from "../components/CassetteShell";
@@ -133,6 +133,8 @@ function Harness({
   pressing = PRESSING_3LP,
   backCoverSrc = null,
   gatefoldSrc = null,
+  withFlipDisc = false,
+  flipDiscDisabled = false,
 }: {
   initialActive?: number;
   initialFace?: DiscFace;
@@ -146,6 +148,8 @@ function Harness({
   pressing?: VinylPressingSpec;
   backCoverSrc?: string | null;
   gatefoldSrc?: string | null;
+  withFlipDisc?: boolean;
+  flipDiscDisabled?: boolean;
 }) {
   const [active, setActive] = useState(initialActive);
   const [face, setFace] = useState<DiscFace>(initialFace);
@@ -221,6 +225,10 @@ function Harness({
           setActive(next);
           if (next === -1) setFace("front");
         }}
+        onFlipDisc={
+          withFlipDisc ? () => setFace((cur) => (cur === "front" ? "back" : "front")) : undefined
+        }
+        flipDiscDisabled={flipDiscDisabled}
         heroCoverRef={heroCoverRef}
       />
     </>
@@ -1448,6 +1456,58 @@ describe("VinylStage drag pull-out", () => {
     rerender(<Harness releaseId={42} gatefoldSrc={interior} />);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByAltText(/gatefold interior/)).toBeNull();
+  });
+
+  it("groups the sleeve and disc controls in one block, each group only when it applies", () => {
+    const onSelect = vi.fn();
+    const back = "https://i.discogs.com/demo/back.jpg";
+    const interior = "https://i.discogs.com/demo/spread.jpg";
+    const { rerender } = render(<Harness onSelectSpy={onSelect} withFlipDisc />);
+    // No back cover, gatefold or pulled-out disc: nothing to control.
+    expect(screen.queryByTestId("stage-controls")).toBeNull();
+
+    rerender(
+      <Harness onSelectSpy={onSelect} withFlipDisc backCoverSrc={back} gatefoldSrc={interior} />,
+    );
+    const sleeve = screen.getByTestId("stage-controls-sleeve");
+    expect(within(sleeve).getByRole("button", { name: "Show back cover" })).toBeInTheDocument();
+    expect(within(sleeve).getByRole("button", { name: "Open gatefold" })).toBeInTheDocument();
+    expect(screen.queryByTestId("stage-controls-disc")).toBeNull();
+
+    // Pulling a disc out adds the disc group to the same block, right after the sleeve group.
+    fireEvent.click(screen.getByTestId("ctrl-d0-front"));
+    const discGroup = screen.getByTestId("stage-controls-disc");
+    expect(screen.getByTestId("stage-controls")).toContainElement(discGroup);
+    expect(sleeve.nextElementSibling).toBe(discGroup);
+    expect(discGroup).toHaveAccessibleName("Disc controls");
+    expect(sleeve).toHaveAccessibleName("Sleeve controls");
+
+    fireEvent.click(within(discGroup).getByRole("button", { name: "Flip to Side B" }));
+    expect(within(discGroup).getByRole("button", { name: "Flip to Side A" })).toBeInTheDocument();
+
+    fireEvent.click(within(discGroup).getByRole("button", { name: "Put disc back" }));
+    expect(onSelect).toHaveBeenLastCalledWith(-1);
+    expect(screen.queryByTestId("stage-controls-disc")).toBeNull();
+    expect(screen.getByTestId("stage-controls-sleeve")).toBeInTheDocument();
+  });
+
+  it("shows the disc controls without sleeve controls, and disables Flip while the disc plays", () => {
+    const { rerender } = render(<Harness initialActive={0} withFlipDisc />);
+    expect(screen.queryByTestId("stage-controls-sleeve")).toBeNull();
+    const flip = within(screen.getByTestId("stage-controls-disc")).getByRole("button", {
+      name: "Flip to Side B",
+    });
+    expect(flip).toBeEnabled();
+
+    rerender(<Harness initialActive={0} withFlipDisc flipDiscDisabled />);
+    expect(flip).toBeDisabled();
+    expect(flip).toHaveAttribute("title", "Pause preview before flipping disc");
+
+    // Without a flip handler (no flip action offered) only "Put disc back" remains.
+    rerender(<Harness initialActive={0} />);
+    const discGroup = within(screen.getByTestId("stage-controls-disc"));
+    expect(discGroup.queryByRole("button", { name: /Flip to/ })).toBeNull();
+    expect(discGroup.getByRole("button", { name: "Put disc back" })).toBeInTheDocument();
   });
 
   it("marks the CDs and DVDs packed with the vinyl so they draw smaller than the LP", () => {
