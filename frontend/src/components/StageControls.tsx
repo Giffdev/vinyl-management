@@ -21,7 +21,7 @@ export function StageControlButton({ icon: Icon, label, className, ...rest }: St
 }
 
 interface StageControlGroupProps {
-  /** Caption shown beside the buttons and used for the group's accessible name, e.g. "Sleeve". */
+  /** Caption shown beside the buttons and used for the group's accessible name, e.g. "Sleeve" or "Case". */
   label: string;
   testId: string;
   className?: string;

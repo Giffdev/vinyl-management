@@ -2472,6 +2472,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const shownCover = showingBackCover ? backCoverSrc : coverSrc;
   const canZoomCover = shownCover && !holdForFlight && !isClosing;
   const hasSleeveControls = backCoverKey !== null || Boolean(gatefoldSrc);
+  // Vinyl comes in a sleeve; CDs, cassettes and other media come in a case.
+  const coverGroupLabel = pressing.isVinyl ? "Sleeve" : "Case";
   return (
     <div
       className={
@@ -2685,7 +2687,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           className={`stage-controls ${focusedMode ? "mt-2.5 lg:mt-0" : ""} ${animateMetaClass}`}
         >
           {hasSleeveControls && (
-            <StageControlGroup label="Sleeve" testId="stage-controls-sleeve">
+            <StageControlGroup label={coverGroupLabel} testId="stage-controls-sleeve">
               {backCoverKey && (
                 <StageControlButton
                   icon={RotateCw}
