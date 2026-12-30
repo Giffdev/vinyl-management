@@ -49,6 +49,7 @@ from app.services.media_art_llm import (
     snap_circle_to_edge,
     validate_llm_assignments,
 )
+from app.services.side_text import order_by_side, read_side
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,9 @@ MEDIA_ART_KEYS = ("labels", "discs", "shells")
 # the files the cache still points to.
 MEDIA_ART_FILENAME_RE = re.compile(r"^rel_(\d+)_(?:face|label|shell)_\d+_[0-9a-f]{8}\.jpg$")
 # Bump when detection changes; releases scanned by an older detector are scanned again.
-DETECTOR_VERSION = "4"
+DETECTOR_VERSION = "5"
+# AI scans don't use the local detector, so bumping DETECTOR_VERSION leaves them current.
+LLM_VERSION = "4"
 REFRESH_AFTER = timedelta(days=30)
 # Multi-LP box sets regularly carry 30-60+ Discogs gallery photos.
 MAX_PHOTOS = 72
@@ -551,7 +554,7 @@ def _source_key(kind: str, photos: list[_Photo]) -> str:
 
 
 def _llm_source_key(model_id: str, gallery_hash: str) -> str:
-    return f"{DETECTOR_VERSION}:llm:{model_id}:{gallery_hash}"
+    return f"{LLM_VERSION}:llm:{model_id}:{gallery_hash}"
 
 
 def parse_source_key(source_key: str) -> tuple[str | None, str | None, str | None]:
@@ -578,8 +581,12 @@ def parse_source_key(source_key: str) -> tuple[str | None, str | None, str | Non
 
 
 def _from_older_detector(source_key: str) -> bool:
-    # Empty keys mark releases with nothing to scan; they're not tied to a detector version.
-    return bool(source_key) and not source_key.startswith(f"{DETECTOR_VERSION}:")
+    # Empty keys mark releases with nothing to scan, and hand-edited art stays as the user left
+    # it; neither is tied to a detector version.
+    if not source_key or _MANUAL_SUFFIX_RE.search(source_key):
+        return False
+    version, llm_model, _gallery = parse_source_key(source_key)
+    return version != (LLM_VERSION if llm_model else DETECTOR_VERSION)
 
 
 def _file_present(release_id: int, name: Any, media_dir: Path | None) -> bool:
@@ -647,6 +654,12 @@ def is_media_art_incomplete(
 
 def empty_media_art() -> dict[str, list[str]]:
     return {key: [] for key in MEDIA_ART_KEYS}
+
+
+def _vinyl_sides(release: dict[str, Any], kind: str) -> int:
+    if kind != "vinyl":
+        return 0
+    return 2 * len(describe_release_discs(release.get("formats"), kind))
 
 
 def _is_stale(updated_at: str | None) -> bool:
@@ -747,15 +760,21 @@ class MediaArtService:
         return data if 0 < len(data) <= MAX_PHOTO_BYTES else None
 
     async def _detect(
-        self, release_id: int, kind: str, photos: list[_Photo], tag: str
+        self, release_id: int, kind: str, photos: list[_Photo], tag: str, sides: int = 0
     ) -> tuple[dict[str, list[str]], str | None]:
-        art, back_cover, _sources = await self._detect_with_sources(release_id, kind, photos, tag)
+        art, back_cover, _sources = await self._detect_with_sources(
+            release_id, kind, photos, tag, sides
+        )
         return art, back_cover
 
     async def _detect_with_sources(
-        self, release_id: int, kind: str, photos: list[_Photo], tag: str
+        self, release_id: int, kind: str, photos: list[_Photo], tag: str, sides: int = 0
     ) -> tuple[dict[str, list[str]], str | None, dict[str, dict[str, Any]]]:
-        """The release's media art, back-cover URL, and per-file crop provenance."""
+        """The release's media art, back-cover URL, and per-file crop provenance.
+
+        `sides` is the release's vinyl side count; when known, label photos that name their
+        side ("SIDE B") are put in that side's slot.
+        """
         found: dict[str, list[str]] = {
             "close_ups": [],
             "record_labels": [],
@@ -795,10 +814,24 @@ class MediaArtService:
                 labels = found["record_labels"]
             else:
                 labels = []
+            labels = await self._order_labels_by_side(labels, sides)
             discs = found["discs"] if len(found["discs"]) >= 2 else []
             art = {"labels": labels, "discs": discs, "shells": []}
         keep = {name for names in art.values() for name in names if name}
         return art, back_cover, {k: v for k, v in sources.items() if k in keep}
+
+    async def _order_labels_by_side(self, labels: list[str], sides: int) -> list[str]:
+        if not labels or sides <= 0:
+            return labels
+        reads: list[int | None] = []
+        for name in labels:
+            try:
+                data = (self.media_dir / name).read_bytes()
+                reads.append(await asyncio.to_thread(read_side, data, sides))
+            except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                logger.info("Couldn't read side text on %s: %s", name, exc)
+                reads.append(None)
+        return order_by_side(labels, reads, sides)
 
     async def _find_back_cover(
         self, client: httpx.AsyncClient, photos: list[_Photo], kind: str
@@ -1164,7 +1197,7 @@ class MediaArtService:
                 row_ver, row_llm_model, row_hash = parse_source_key(row["source_key"])
                 if (
                     row_llm_model is not None
-                    and row_ver == DETECTOR_VERSION
+                    and row_ver == LLM_VERSION
                     and row_hash == gallery_hash
                 ):
                     self.store.upsert_media_art(
@@ -1189,7 +1222,7 @@ class MediaArtService:
             final_key = source_key
             try:
                 art, back_cover, sources = await self._detect_with_sources(
-                    release_id, kind, photos, gallery_hash[-8:]
+                    release_id, kind, photos, gallery_hash[-8:], _vinyl_sides(release, kind)
                 )
                 fallback_enabled = bool(
                     self.store.get_settings().get("media_art_ai_fallback", False)
@@ -1592,7 +1625,7 @@ class MediaArtService:
             back_urls = {p.url for p in photos if _back_cover_shaped(p, kind)}
             try:
                 art, back_cover, sources = await self._detect_with_sources(
-                    release_id, kind, photos, tag
+                    release_id, kind, photos, tag, _vinyl_sides(release, kind)
                 )
             except BaseException:
                 self._remove_files(release_id, keep=previous_names)
@@ -2004,7 +2037,7 @@ class MediaArtService:
                 continue
             if row:
                 ver, llm_model, _gh = parse_source_key(row["source_key"])
-                if ver == DETECTOR_VERSION and llm_model == model:
+                if ver == LLM_VERSION and llm_model == model:
                     continue
             targets.append(rel)
         return targets
@@ -2127,7 +2160,7 @@ class MediaArtService:
             if is_media_art_incomplete(rel, row["art"] if row else None, media_dir=self.media_dir):
                 if row:
                     ver, llm_model, _gh = parse_source_key(row["source_key"])
-                    if ver == DETECTOR_VERSION and llm_model == active_model:
+                    if ver == LLM_VERSION and llm_model == active_model:
                         continue
                 missing_or_incomplete += 1
         return {
