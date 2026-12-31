@@ -11,6 +11,7 @@ import {
   renderStaticLiquidFrame,
 } from "../lib/liquidSim";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
+import { withMediaArtWidth } from "../lib/coverUrl";
 import { getDiscFaceImage, type VinylDiscSpec } from "../lib/vinylPressing";
 import { OpticalDiscSvg } from "./OpticalDiscSvg";
 import {
@@ -37,6 +38,7 @@ interface VinylDiscSvgProps {
   patternSeed?: string;
   coverSrc?: string | null;
   paused?: boolean;
+  playing?: boolean;
   sideLabel?: string;
   isBackFace?: boolean;
   onHitClick?: () => void;
@@ -692,6 +694,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   patternSeed,
   coverSrc = null,
   paused = false,
+  playing = false,
   sideLabel,
   isBackFace = false,
   onHitClick,
@@ -721,6 +724,9 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   const [failedArt, setFailedArt] = useState<string | null>(null);
   const selectedArt = getDiscFaceImage(disc, isBackFace ? "back" : "front");
   const sideArt = selectedArt !== failedArt ? selectedArt : undefined;
+  const labelArtSrc = sideArt
+    ? (!__IS_SHOWCASE__ ? (withMediaArtWidth(sideArt, 256) ?? sideArt) : sideArt)
+    : undefined;
   const isFullDiscFaceArt = !isPicture && activeArtMode === "full" && Boolean(sideArt);
   const pictureSrc = isBlankFace
     ? undefined
@@ -729,7 +735,12 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
       : isFullDiscFaceArt
         ? sideArt
         : undefined;
-  const usePictureCover = Boolean(pictureSrc);
+  const pictureArtSrc = pictureSrc
+    ? (!__IS_SHOWCASE__
+        ? (withMediaArtWidth(pictureSrc, mini ? 256 : 384) ?? pictureSrc)
+        : pictureSrc)
+    : undefined;
+  const usePictureCover = Boolean(pictureArtSrc);
   const isGrooveless = isSingleSidedBack && !isPicture;
   const isGlow = disc.finish === "glow";
   const showHalo = isGlow && !mini;
@@ -751,7 +762,9 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
-  const syncLiquidLoopRef = useRef<() => void>(() => {});
+  const keepAliveRef = useRef(playing || miniSpinState === "running");
+  keepAliveRef.current = playing || miniSpinState === "running";
+  const syncLiquidLoopRef = useRef<(wakeIfRunning?: boolean) => void>(() => {});
   const isBackFaceRef = useRef(isBackFace);
   isBackFaceRef.current = isBackFace;
   const prevReducedBackFaceRef = useRef(isBackFace);
@@ -842,9 +855,11 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
     canvasSupported && !isLiquid && !isGlow && !usePictureCover && textureUrl === null;
 
   useEffect(() => {
+    const wasPaused = pausedRef.current;
     pausedRef.current = paused;
-    syncLiquidLoopRef.current();
-  }, [paused]);
+    keepAliveRef.current = playing || miniSpinState === "running";
+    syncLiquidLoopRef.current(wasPaused && !paused);
+  }, [paused, playing, miniSpinState]);
 
   useEffect(() => {
     if (!isLiveLiquid) return;
@@ -875,7 +890,10 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
 
     let rafId: number | null = null;
     let lastTime = performance.now();
-    let isHidden = document.hidden;
+    let lastRenderTime = lastTime;
+    const checkDocumentHidden = () =>
+      document.hidden || document.visibilityState === "hidden";
+    let isHidden = checkDocumentHidden();
     let isInView = true;
     let wasPausedOrSuspended = !(!isHidden && isInView && !pausedRef.current);
 
@@ -892,34 +910,72 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
         wasPausedOrSuspended = true;
         return;
       }
+      const keepAlive = keepAliveRef.current;
+      if (!keepAlive && handle.isIdleSettled()) {
+        rafId = null;
+        wasPausedOrSuspended = true;
+        return;
+      }
+      const minInterval = keepAlive
+        ? Math.min(33.3, handle.getTargetFrameIntervalMs())
+        : handle.getTargetFrameIntervalMs();
+      if (!wasPausedOrSuspended && now - lastRenderTime < minInterval - 1) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
       if (wasPausedOrSuspended) {
         wasPausedOrSuspended = false;
         lastTime = now;
+        lastRenderTime = now;
         handle.render(ctx!, size);
       } else {
         const dt = Math.min(0.033, Math.max(0, (now - lastTime) / 1000));
         lastTime = now;
+        lastRenderTime = now;
         handle.stepAt(now, dt > 0 ? dt : 1 / 60);
         handle.render(ctx!, size);
+      }
+      if (!keepAlive && handle.isIdleSettled()) {
+        rafId = null;
+        wasPausedOrSuspended = true;
+        return;
       }
       rafId = window.requestAnimationFrame(tick);
     };
 
-    const syncLoop = () => {
+    const syncLoop = (wakeIfRunning = false) => {
       if (isHidden || !isInView || pausedRef.current) {
+        wasPausedOrSuspended = true;
+        stopRaf();
+        return;
+      }
+      if (wakeIfRunning) {
+        handle.wake();
+      }
+      if (!keepAliveRef.current && handle.isIdleSettled()) {
         wasPausedOrSuspended = true;
         stopRaf();
         return;
       }
       if (rafId === null) {
         lastTime = performance.now();
+        lastRenderTime = lastTime;
         rafId = window.requestAnimationFrame(tick);
       }
     };
     syncLiquidLoopRef.current = syncLoop;
 
+    const unsubscribeWake = handle.subscribeWake(() => {
+      if (isHidden || !isInView) return;
+      if (pausedRef.current) {
+        handle.render(ctx!, size);
+        return;
+      }
+      syncLoop();
+    });
+
     const onVisibilityChange = () => {
-      isHidden = document.hidden;
+      isHidden = checkDocumentHidden();
       syncLoop();
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -939,6 +995,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
 
     return () => {
       syncLiquidLoopRef.current = () => {};
+      unsubscribeWake();
       stopRaf();
       io?.disconnect();
       document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -2386,7 +2443,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
             <>
               <circle cx={c} cy={c} r={R} fill="#181614" />
               <image
-                href={pictureSrc!}
+                href={pictureArtSrc!}
                 onError={sideArt ? () => setFailedArt(sideArt) : undefined}
                 x={3}
                 y={3}
@@ -2452,7 +2509,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
                 <circle cx={c} cy={c} r={labelR} />
               </clipPath>
               <image
-                href={sideArt}
+                href={labelArtSrc}
                 x={c - labelR}
                 y={c - labelR}
                 width={labelR * 2}
@@ -2630,7 +2687,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
               <>
                 <circle cx={c} cy={c} r={R} fill="#181614" />
                 <image
-                  href={pictureSrc!}
+                  href={pictureArtSrc!}
                   onError={sideArt ? () => setFailedArt(sideArt) : undefined}
                   x={3}
                   y={3}
@@ -2688,7 +2745,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
               {/* Flat drawn label stays underneath until the photo loads and covers it. */}
               {drawnLabelRotating}
               <image
-                href={sideArt}
+                href={labelArtSrc}
                 x={c - labelR}
                 y={c - labelR}
                 width={labelR * 2}

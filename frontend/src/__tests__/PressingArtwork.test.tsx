@@ -471,4 +471,43 @@ it("composites disc rotors on HTML DIV layers with zero SVG rotors and unique ID
   expect(rotorRule).toContain("will-change: transform");
   const hintArrowRule = css.match(/\.vinyl-hint-arrow\s*\{[^}]*\}/)?.[0] ?? "";
   expect(hintArrowRule).toContain("will-change: transform");
+  // F-02: zero drop-shadow filter over spinning vinyl discs and paused tucked rotors
+  expect(css).not.toContain("drop-shadow(");
+  expect(css).toContain('.vinyl-disc[data-disc-layer="sleeve"][data-disc-spinning="idle"]');
+  expect(css).toContain("animation-play-state: paused");
+  // F-08: detail-ambient uses inset: 0 without permanent will-change VRAM lock
+  const ambientRule = css.match(/\.detail-ambient\s*\{[^}]*\}/)?.[0] ?? "";
+  expect(ambientRule).toContain("inset: 0");
+  expect(ambientRule).not.toContain("will-change");
+});
+
+it("requests sized media-art variants for local center labels (?w=256) and full-face discs (?w=384 / mini ?w=256)", () => {
+  const localArt = "/api/covers/42/media-art/side_a.jpg";
+  const labelDisc = {
+    finish: "solid" as const,
+    label: "Black",
+    base: "#111111",
+    secondary: "#222222",
+    labelColor: "#c8a46a",
+    frontImage: localArt,
+  };
+  const { container, unmount } = render(<VinylDiscSvg disc={labelDisc} uid="sized-label" />);
+  expect(container.querySelector(`image[href="${localArt}?w=256"]`)).toBeInTheDocument();
+  unmount();
+
+  const picDisc = {
+    finish: "picture" as const,
+    label: "Picture Disc",
+    base: "#111111",
+    secondary: "#222222",
+    labelColor: "#c8a46a",
+    frontImage: localArt,
+  };
+  const full = render(<VinylDiscSvg disc={picDisc} uid="sized-pic-full" />);
+  expect(full.container.querySelector(`image[href="${localArt}?w=384"]`)).toBeInTheDocument();
+  full.unmount();
+
+  const mini = render(<VinylDiscSvg disc={picDisc} uid="sized-pic-mini" mini />);
+  expect(mini.container.querySelector(`image[href="${localArt}?w=256"]`)).toBeInTheDocument();
+  mini.unmount();
 });
