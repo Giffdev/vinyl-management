@@ -137,7 +137,7 @@ it("aligns sparse media_art slots with empty-string placeholders", async () => {
   expect(spec.discs[0].backImage).toBeUndefined();
   expect(spec.discs[1].frontImage).toBe("/l2.jpg");
   expect(spec.discs[1].backImage).toBeUndefined();
-  expect(spec.shellImages).toEqual(["/s1.jpg"]);
+  expect(spec.shellImages).toEqual(["", "/s1.jpg"]);
 });
 
 it("toggles single-sided LP, auto-selects full-disc back art, supports blank mode, and saves", async () => {

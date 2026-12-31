@@ -439,6 +439,13 @@ class MediaArtCropInput(BaseModel):
     r: float
 
 
+class MediaArtAssignment(BaseModel):
+    category: MediaArtCategory
+    slot: int = Field(ge=0, lt=128, strict=True)
+    # Required, even when clearing. A missing field must never clear an assignment.
+    image: str | None = Field(min_length=1, max_length=2048)
+
+
 class MediaArtOrderInput(BaseModel):
     category: MediaArtCategory
     order: list[int | None] = Field(max_length=128)

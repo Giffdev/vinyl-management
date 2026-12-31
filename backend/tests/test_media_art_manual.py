@@ -333,6 +333,93 @@ def test_swap_unused_crop_keeps_original_indices_and_sources(
         assert state["slots"][-1]["filename"] == first
 
 
+def test_choose_cached_art_only_changes_target_and_keeps_spares(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    store = VinylStore(settings.db_path)
+    _seed_release(store, 205, [{"name": "Vinyl", "qty": "2", "descriptions": ["LP"]}])
+    media_dir = settings.data_dir / "covers" / "media"
+    media_dir.mkdir(parents=True)
+    a, b, d, spare = [f"rel_205_label_{i}_aaaaaaaa.jpg" for i in (0, 1, 3, 7)]
+    for name in (a, b, d, spare):
+        (media_dir / name).write_bytes(_record())
+    source = "https://i.discogs.com/alternate.jpg"
+    spread = ("https://i.discogs.com/inside-left.jpg", "https://i.discogs.com/inside-right.jpg")
+    store.upsert_media_art(
+        205, source_key="gallery", art={"labels": [a, b, "", d, "", "", "", spare]},
+        sources={spare: {"url": source}}, inner_sleeves=[source], back_cover=source,
+        gatefold=spread[0], gatefold_right=spread[1],
+    )
+    with TestClient(create_app(settings=settings, store=store)) as client:
+        path = "/api/covers/205/media-art/slot"
+        target = {"category": "labels", "slot": 2}
+        assert client.put(path, json=target).status_code == 422
+        assert client.put(path, json={**target, "image": ""}).status_code == 422
+        for bad in (
+            {"image": a, "slot": 7},
+            {"image": a, "category": "discs"},
+            {"image": "rel_999_label_0_aaaaaaaa.jpg"},
+            {"image": "https://example.org/art.jpg"},
+        ):
+            assert client.put(path, json={**target, **bad}).status_code == 400
+        assert not store.get_media_art(205)["manual"]
+        # An existing crop can be used twice even without a Discogs source.
+        result = client.put(path, json={**target, "image": a})
+        assert result.status_code == 200
+        assert [s["filename"] for s in result.json()["slots"]] == [a, b, a, d, spare]
+        result = client.put(path, json={**target, "image": spare, "slot": 1}).json()
+        assert result["manual"] and result["slots"][1]["source_url"] == source
+        assert [s["filename"] for s in result["slots"]] == [a, spare, a, d, b]
+        result = client.put(path, json={**target, "image": None}).json()
+        assert [s["filename"] for s in result["slots"]] == [a, spare, None, d, b]
+        assert result["media_art"]["labels"][2] == ""
+        row = store.get_media_art(205)
+        assert row["back_cover"] == source and row["inner_sleeves"] == [source]
+        assert (row["gatefold"], row["gatefold_right"]) == spread
+        assert (media_dir / b).is_file()
+
+
+def test_choose_original_fits_label_and_preserves_rectangular_shell(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    store = VinylStore(settings.db_path)
+    for rid, medium in [(206, "Vinyl"), (207, "Cassette"), (208, "CD")]:
+        _seed_release(store, rid, [{"name": medium, "qty": "1", "descriptions": []}])
+    app = create_app(settings=settings, store=store)
+    service = app.state.media_art_service
+    service._photo_pause = 0
+    url = "https://i.discogs.com/"
+    files = {
+        "record": _record(),
+        "shell": _jpeg(Image.new("RGB", (400, 256), "orange")),
+        "art": _split_photo(),
+    }
+    service._http_client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda req: httpx.Response(200, content=files[req.url.path[1:]])
+    ))
+    with TestClient(app) as client:
+        for rid, category, photo in [
+            (206, "labels", "record"), (207, "shells", "shell"), (208, "discs", "art")
+        ]:
+            path = f"/api/covers/{rid}/media-art/slot"
+            target = {"category": category, "slot": 0}
+            result = client.put(path, json={**target, "image": url + photo}).json()
+            slot = result["slots"][0]
+            assert slot["source_url"] == url + photo
+            repeated = client.put(path, json={**target, "image": url + photo}).json()
+            assert repeated["slots"][0]["filename"] == slot["filename"]
+            assert not any(s["unused"] for s in repeated["slots"])
+            with Image.open(service.media_dir / slot["filename"]) as saved:
+                if category == "shells":
+                    assert saved.size == (400, 256)
+                elif category == "labels":
+                    assert 0.14 < slot["r"] < 0.21 and saved.width < 160
+                else:
+                    assert saved.size == (400, 400)
+            cleared = client.put(path, json={**target, "image": None}).json()
+            assert cleared["slots"][0]["url"] is None
+            assert cleared["slots"][-1]["unused"]
+            assert cleared["slots"][-1]["filename"] == slot["filename"]
+
+
 def test_slots_crop_order_endpoints_and_ssrf_guard(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     store = VinylStore(settings.db_path)

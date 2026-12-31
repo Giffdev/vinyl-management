@@ -62,7 +62,7 @@ MEDIA_ART_KEYS = ("labels", "discs", "shells")
 # the files the cache still points to.
 MEDIA_ART_FILENAME_RE = re.compile(r"^rel_(\d+)_(?:face|label|shell)_\d+_[0-9a-f]{8}\.jpg$")
 # Bump when detection changes; releases scanned by an older detector are scanned again.
-DETECTOR_VERSION = "7"
+DETECTOR_VERSION = "8"
 # AI scans don't use the local detector, so bumping DETECTOR_VERSION leaves them current.
 LLM_VERSION = "4"
 # Bump when the barcode check starts finding backs it used to miss: releases scanned without
@@ -110,6 +110,7 @@ class FoundDisc:
 
     face: tuple[float, float, float] | None
     label: tuple[float, float, float] | None
+    tilt: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -262,7 +263,9 @@ def _plain_background_disc(im: Image.Image) -> tuple[int, float, float] | None:
     cx, cy = w / 2, h / 2
     radii: list[float] = []
     for c, s in zip(_COS, _SIN, strict=True):
-        r = m * 0.5
+        # Probe past the short side's radius. Otherwise a wide ellipse looks like
+        # a perfect circle because every longer radius gets clipped to the same size.
+        r = max(w, h) * 0.5
         while r > m * 0.25:
             x, y = cx + r * c, cy + r * s
             if 0 <= x < w and 0 <= y < h:
@@ -411,7 +414,34 @@ def _find_centered_label_fallback(im: Image.Image) -> tuple[float, float, float]
     return (lcx / w, lcy / h, lr / w)
 
 
-def find_disc(data: bytes) -> FoundDisc | None:
+def _tilted_label(data: bytes) -> FoundDisc | None:
+    """Recover a tightly framed label photographed from above or below its centre."""
+    with Image.open(io.BytesIO(data)) as raw:
+        if raw.width < 1.05 * raw.height:
+            return None
+        im = raw.convert("RGB").resize((128, 128), Image.Resampling.BILINEAR)
+    # In a square view of the elliptical label, look for a paper rim and a 7 mm
+    # spindle hole (~7% of the diameter). The hole shifts vertically with perspective.
+    cov, r, cx, cy = _best_ring(im, (64, 64), (56, 62), 4, 1)
+    if cov < 0.40:
+        return None
+    px = im.load()
+    best = 0.0
+    hole_y = cy
+    for y in range(int(cy) - 14, int(cy) + 15):
+        for x in range(int(cx) - 2, int(cx) + 3):
+            edge = _ring_edge_density(px, im.size, x, y, (4.5,))
+            if edge < 0.70:
+                continue
+            score = edge - _ring_edge_density(px, im.size, x, y, (6, 7, 8))
+            if score > best:
+                best, hole_y = score, y
+    if best < 0.60 or abs(hole_y - cy) < 4:
+        return None
+    return FoundDisc(face=(cx / 128, cy / 128, r / 128), label=None, tilt=(hole_y - cy) / r)
+
+
+def find_disc(data: bytes, *, vinyl: bool = False) -> FoundDisc | None:
     """The disc filling a photo (a label close-up, a whole record or a CD face), if any."""
     im = _detection_image(data)
     w, h = im.size
@@ -421,7 +451,9 @@ def find_disc(data: bytes) -> FoundDisc | None:
     cov, r, cx, cy = _best_ring(im, (w / 2, h / 2), (m * 0.44, m * 0.5), max(2, int(m * 0.08)), 2)
     # Picture discs printed right up to the rim look busy just inside it, like a page would.
     outer_ok = cov >= _CLEAR_EDGE or (
-        cov >= 0.6 and _distinct_edge(im, cx, cy, r)
+        cov >= 0.6
+        and min(_quadrant_hits(im.load(), im.size, cx, cy, r)) >= 8
+        and _distinct_edge(im, cx, cy, r)
     ) or (
         cov >= 0.65 and _calm_disc_exterior(im, cx, cy, r)
     )
@@ -434,7 +466,7 @@ def find_disc(data: bytes) -> FoundDisc | None:
         if plain is None:
             fallback_label = _find_centered_label_fallback(im)
             if fallback_label is None:
-                return None
+                return _tilted_label(data) if vinyl else None
             return FoundDisc(face=None, label=fallback_label)
         r, cx, cy = plain
     label = _find_inner_label(im, cx, cy, r)
@@ -522,18 +554,57 @@ def _cv_circle_to_min_norm(
     return (circle[0], circle[1], circle[2] * (w / m))
 
 
-def encode_media_image(data: bytes, circle: tuple[float, float, float] | None = None) -> bytes:
+def encode_media_image(
+    data: bytes, circle: tuple[float, float, float] | None = None, *, tilt: float = 0.0
+) -> bytes:
     """JPEG of the photo, cropped square around the circle when one is given."""
     with Image.open(io.BytesIO(data)) as raw:
         im = raw.convert("RGB")
     if circle is not None:
         w, h = im.size
         cx, cy, r = circle[0] * w, circle[1] * h, circle[2] * w
-        im = im.crop((round(cx - r), round(cy - r), round(cx + r), round(cy + r)))
+        ry = circle[2] * h if tilt else r
+        im = im.crop((round(cx - r), round(cy - ry), round(cx + r), round(cy + ry)))
+        if tilt:
+            # Inverse perspective map in unit-disc coordinates:
+            # (x, y) -> (sqrt(1-t*t) x, y+t) / (1+t y). This keeps the rim circular
+            # while moving the photographed spindle back to the centre.
+            size = min(im.width, SAVED_MAX_PX)
+            sx, sy = im.width / size, im.height / size
+            scale = math.sqrt(1 - tilt * tilt)
+            denom = 1 - tilt
+            im = im.transform(
+                (size, size),
+                Image.Transform.PERSPECTIVE,
+                (
+                    sx * scale / denom, sx * tilt / denom, im.width / 2 * (1 - scale / denom),
+                    0, sy * (1 + tilt) / denom, 0,
+                    0, 2 * tilt / (size * denom),
+                ),
+                Image.Resampling.BICUBIC,
+                fillcolor=_MANUAL_PAD_COLOR,
+            )
     im.thumbnail((SAVED_MAX_PX, SAVED_MAX_PX), Image.Resampling.LANCZOS)
     out = io.BytesIO()
     im.save(out, "JPEG", quality=88, optimize=True)
     return out.getvalue()
+
+
+def _fit_selected_photo(
+    raw: bytes, category: str
+) -> tuple[bytes, tuple[float, float, float]]:
+    centred = (0.5, 0.5, 0.5)
+    if category == "shells":
+        return encode_media_image(raw), centred
+    disc = find_disc(raw, vinyl=category == "labels")
+    if disc:
+        circle = (disc.label or disc.face) if category == "labels" else disc.face
+        if circle:
+            meta = circle if disc.tilt else _cv_circle_to_min_norm(raw, circle)
+            return encode_media_image(raw, circle, tilt=disc.tilt), meta
+    # An explicit choice may be a photo the detector missed. Start with the largest
+    # centred square and keep its source so the owner can refine it later.
+    return crop_manual_circle(raw, *centred), centred
 
 
 def release_media_kind(formats: list[dict[str, Any]] | None) -> str | None:
@@ -1024,7 +1095,7 @@ class MediaArtService:
         if photo.aspect is not None and not lo <= photo.aspect <= hi:
             return False
         thumb = await self._fetch(client, photo.thumbnail)
-        disc = await asyncio.to_thread(find_disc, thumb) if thumb else None
+        disc = await asyncio.to_thread(find_disc, thumb, vinyl=kind == "vinyl") if thumb else None
         if disc is None or (disc.face is None and (kind != "vinyl" or disc.label is None)):
             return False
         data = await self._fetch(client, photo.url)
@@ -1067,7 +1138,7 @@ class MediaArtService:
         if photo.aspect is not None and not lo <= photo.aspect <= hi:
             return False
         thumb = await self._fetch(client, photo.thumbnail)
-        disc = await asyncio.to_thread(find_disc, thumb) if thumb else None
+        disc = await asyncio.to_thread(find_disc, thumb, vinyl=kind == "vinyl") if thumb else None
         data = await self._fetch(client, photo.url) if disc else None
         if disc is None or data is None:
             return False
@@ -1092,11 +1163,14 @@ class MediaArtService:
                 meta = await asyncio.to_thread(_cv_circle_to_min_norm, data, disc.label)
                 sources[label_name] = _circle_source_entry(photo.url, meta, "round_vinyl_disc")
             return True
-        face = await asyncio.to_thread(encode_media_image, data, disc.face)
+        face = await asyncio.to_thread(encode_media_image, data, disc.face, tilt=disc.tilt)
         face_name = self._save(release_id, "face", n, face, tag)
         found["discs"].append(face_name)
         if sources is not None:
-            face_meta = await asyncio.to_thread(_cv_circle_to_min_norm, data, disc.face)
+            face_meta = (
+                disc.face if disc.tilt
+                else await asyncio.to_thread(_cv_circle_to_min_norm, data, disc.face)
+            )
             face_kind = (
                 "optical_disc"
                 if kind != "vinyl"
@@ -1701,7 +1775,7 @@ class MediaArtService:
         return out
 
     def get_media_art_slots(self, release: dict[str, Any]) -> dict[str, Any]:
-        """Return physical slots followed by spare crops that can swap into those slots."""
+        """Return physical slots followed by spare artwork available for selection."""
         release_id = int(release["release_id"])
         row = self.store.get_media_art(release_id)
         art = (row or {}).get("art") or {}
@@ -1712,7 +1786,7 @@ class MediaArtService:
         expected = len(definitions)
         # Both vinyl pools use overall side indices, even on mixed picture/standard sets.
         categories = {category for _, _, category in definitions}
-        for category in ("labels", "discs"):
+        for category in MEDIA_ART_KEYS:
             if category in categories:
                 definitions.extend(
                     (i, "", category) for i in range(expected, len(art.get(category) or []))
@@ -1780,6 +1854,19 @@ class MediaArtService:
             base_key = f"{DETECTOR_VERSION}:local"
         return f"{base_key}:manual:{tag}"
 
+    async def assign_media_art(
+        self, release: dict[str, Any], *, category: str, slot: int, image: str | None
+    ) -> dict[str, Any]:
+        """Update one physical position without moving artwork off another side."""
+        if category not in MEDIA_ART_KEYS or image == "":
+            raise ValueError("Invalid artwork selection")
+        if image is not None and discogs_image_url(image):
+            return await self._save_photo(release, category, slot, image, circle=None)
+        async with self._lock:
+            self._write_slot(release, category, slot, image or "", preserve=True)
+        self._notify()
+        return self.get_media_art_slots(release)
+
     async def apply_manual_crop(
         self,
         release: dict[str, Any],
@@ -1799,10 +1886,18 @@ class MediaArtService:
         clean_url = discogs_image_url(source_url)
         if not clean_url:
             raise ValueError("Only public Discogs image URLs are allowed")
-        cx_f, cy_f, r_f = _validate_manual_circle(cx, cy, r)
-        release_id = int(release["release_id"])
-        release_kind = release_media_kind(release.get("formats"))
+        return await self._save_photo(
+            release, category, slot, clean_url, circle=_validate_manual_circle(cx, cy, r)
+        )
 
+    async def _save_photo(
+        self,
+        release: dict[str, Any],
+        category: str,
+        slot: int,
+        clean_url: str,
+        circle: tuple[float, float, float] | None,
+    ) -> dict[str, Any]:
         client = self._http_client or httpx.AsyncClient(
             timeout=15.0,
             headers={"User-Agent": self._user_agent},
@@ -1817,14 +1912,15 @@ class MediaArtService:
             raise MediaArtFetchError("Could not download Discogs photo")
 
         try:
-            cropped = await asyncio.to_thread(crop_manual_circle, raw, cx_f, cy_f, r_f)
+            if circle is None:
+                cropped, coords = await asyncio.to_thread(_fit_selected_photo, raw, category)
+            else:
+                cropped = await asyncio.to_thread(crop_manual_circle, raw, *circle)
+                coords = circle
         except (OSError, Image.DecompressionBombError) as exc:
             raise ValueError("Could not decode source image") from exc
 
-        tag = hashlib.sha256(
-            f"{release_id}:{category}:{slot}:{time.time_ns()}".encode("utf-8")
-        ).hexdigest()[:8]
-        prefix = _CATEGORY_PREFIX[category]
+        release_kind = release_media_kind(release.get("formats"))
         kind_str = (
             "round_label_closeup"
             if category == "labels"
@@ -1836,37 +1932,73 @@ class MediaArtService:
         )
 
         async with self._lock:
-            fname = self._save(release_id, prefix, slot, cropped, tag)
-            row = self.store.get_media_art(release_id)
-            previous_back = row["back_cover"] if row else None
-            art: dict[str, list[str]] = {
-                k: list((row["art"].get(k) if row else None) or []) for k in MEDIA_ART_KEYS
-            }
-            if len(art[category]) <= slot:
-                art[category].extend([""] * (slot + 1 - len(art[category])))
-            art[category][slot] = fname
-            keep = frozenset(n for names in art.values() for n in names if n)
-            old_sources = (row.get("sources") or {}) if row else {}
-            sources: dict[str, dict[str, Any]] = {
-                k: v for k, v in old_sources.items() if k in keep
-            }
-            sources[fname] = _circle_source_entry(clean_url, (cx_f, cy_f, r_f), kind_str)
-            new_source_key = self._bumped_manual_source_key(row, tag)
-            self.store.upsert_media_art(
-                release_id,
-                source_key=new_source_key,
-                art=art,
-                back_cover=previous_back,
-                gatefold=(row or {}).get("gatefold"),
-                gatefold_right=(row or {}).get("gatefold_right"),
-                inner_sleeves=(row or {}).get("inner_sleeves"),
-                sources=sources,
-                manual=True,
+            self._write_slot(
+                release, category, slot, "", preserve=circle is None,
+                photo=(cropped, _circle_source_entry(clean_url, coords, kind_str)),
             )
-            self._remove_files(release_id, keep=keep)
-
         self._notify()
         return self.get_media_art_slots(release)
+
+    def _write_slot(
+        self,
+        release: dict[str, Any],
+        category: str,
+        slot: int,
+        filename: str,
+        *,
+        preserve: bool,
+        photo: tuple[bytes, dict[str, Any]] | None = None,
+    ) -> None:
+        release_id = int(release["release_id"])
+        row = self.store.get_media_art(release_id) or {}
+        art = row.get("art") or empty_media_art()
+        names = art[category]
+        sources = row.get("sources") or {}
+        if preserve:
+            positions = self._slot_definitions(release, row)
+            if not any(i == slot and cat == category for i, _, cat in positions):
+                raise ValueError("This artwork position is no longer available")
+            if photo:
+                # Reusing a gallery photo shouldn't create a fresh spare on every click.
+                for name in names:
+                    if sources.get(name) == photo[1] and self.file_path(release_id, name):
+                        filename, photo = name, None
+                        break
+            if filename and (filename not in names or not self.file_path(release_id, filename)):
+                raise ValueError("This artwork is no longer available")
+            # Only the tail is a pool. Keep physical gaps and allow two sides to
+            # reference the same crop, even if it has no original source URL.
+            count = len(positions)
+            names.extend([""] * (count - len(names)))
+            previous, names[slot] = names[slot], filename
+            spares = dict.fromkeys([*names[count:], previous])
+            active = set(names[:count])
+            names[count:] = [n for n in spares if n and n not in active]
+            if len(names) > 2 * MAX_DISCS:
+                raise ValueError("No space left for the displaced artwork")
+        tag = hashlib.sha256(
+            f"{release_id}:{category}:{slot}:{time.time_ns()}".encode("utf-8")
+        ).hexdigest()[:8]
+        if photo:
+            raw, meta = photo
+            filename = self._save(release_id, _CATEGORY_PREFIX[category], slot, raw, tag)
+            names.extend([""] * (slot + 1 - len(names)))
+            names[slot] = filename
+            sources[filename] = meta
+        keep = frozenset(n for entries in art.values() for n in entries if n)
+        self.store.upsert_media_art(
+            release_id,
+            source_key=self._bumped_manual_source_key(row, tag),
+            art=art,
+            back_cover=row.get("back_cover"),
+            gatefold=row.get("gatefold"),
+            gatefold_right=row.get("gatefold_right"),
+            inner_sleeves=row.get("inner_sleeves"),
+            sources={k: v for k, v in sources.items() if k in keep},
+            manual=True,
+        )
+        if not preserve:
+            self._remove_files(release_id, keep=keep)
 
     def reorder_media_art(
         self,
@@ -2751,7 +2883,7 @@ def media_art_files(
             match = MEDIA_ART_FILENAME_RE.match(name)
             if match and int(match.group(1)) == release_id and (media_dir / name).is_file():
                 # Missing earlier files must not pull an unused crop into a physical slot.
-                if key in ("labels", "discs") and index > len(cleaned):
+                if index > len(cleaned):
                     cleaned.extend([""] * (index - len(cleaned)))
                 cleaned.append(name)
                 has_real = True

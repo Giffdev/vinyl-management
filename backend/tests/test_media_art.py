@@ -436,7 +436,7 @@ def _rectangular_barcode_sticker(size: int = 300) -> bytes:
 
 
 def test_find_disc_v4_handles_real_gallery_patterns_and_rejects_decoys():
-    assert DETECTOR_VERSION == "7"
+    assert DETECTOR_VERSION == "8"
     assert MAX_PHOTOS == 72
 
     # 1. Framed label close-up crops tightly to r ~ 0.38 instead of the vinyl frame at 0.50.
@@ -554,6 +554,38 @@ def _transport(files: dict[str, bytes], hits: list[str]) -> httpx.MockTransport:
         return httpx.Response(200, content=files[name])
 
     return httpx.MockTransport(handler)
+
+
+async def test_angled_record_is_not_a_label_and_tilted_closeups_are_centred(tmp_path: Path):
+    from app.services import media_art
+
+    def angled(closeup: bool, paper: str) -> bytes:
+        im = Image.new("RGB", (512, 420), "black")
+        draw = ImageDraw.Draw(im)
+        draw.ellipse((16, 13, 496, 407), paper if closeup else "#3264ad")
+        if not closeup:
+            draw.ellipse((172, 106, 340, 236), paper)
+        r = 17 if closeup else 5
+        draw.ellipse((256 - r, 168 - r, 256 + r, 168 + r), "#141416")
+        return _jpeg(im)
+
+    files = {
+        "whole": angled(False, "#efd8aa"),
+        "front": angled(True, "#efd8aa"),
+        "reverse": angled(True, "#b58462"),
+    }
+    assert find_disc(files["whole"], vinyl=True) is None
+    assert find_disc(files["front"]) is None  # No vinyl perspective correction on CDs.
+    photos = media_art._release_photos({"images": [_photo(s, 512, 420) for s in files]})
+    async with httpx.AsyncClient(transport=_transport(files, [])) as client:
+        service = MediaArtService(
+            VinylStore(tmp_path / "vinyl.db"), _Gallery({}), media_dir=tmp_path / "media",
+            http_client=client, photo_pause_seconds=0,
+        )
+        art, _, sources = await service._detect_with_sources(1, "vinyl", photos, "abcd1234", 2)
+        assert [sources[name]["url"] for name in art["labels"]] == [p.url for p in photos[1:]]
+        for name in art["labels"]:
+            assert media_art._has_label_spindle(service.media_dir / name)
 
 
 async def test_complete_label_set_beats_a_stray_round_photo(tmp_path: Path, monkeypatch):

@@ -1190,11 +1190,11 @@ function withMediaArt(spec: VinylPressingSpec, art?: MediaArt | null): VinylPres
             : disc.backImage || back || undefined,
     };
   });
-  const shellImages = art.shells.filter(Boolean);
+  const shellImages = art.shells;
   return {
     ...spec,
     discs,
-    ...(shellImages.length > 0 ? { shellImages } : {}),
+    ...(shellImages.some(Boolean) ? { shellImages } : {}),
   };
 }
 

@@ -688,8 +688,8 @@ async def test_refresh_fallback_and_cache_hit_preserve_llm_gatefold_and_sleeves(
         assert sleeves[0].front == manual_front and sleeves[0].front_override is True
         assert sleeves[0].back == images[3]["uri"] and sleeves[0].back_override is False
 
-        # Sanity: CV detector constant untouched
-        assert DETECTOR_VERSION == "7"
+        # Sanity: the gatefold/sleeve work leaves the CV detector version alone
+        assert DETECTOR_VERSION == "8"
 
 
 async def test_ai_scan_inner_sleeves_fallback_to_heuristic_when_llm_finds_none(tmp_path: Path):

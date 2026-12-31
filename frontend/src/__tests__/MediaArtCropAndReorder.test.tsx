@@ -102,84 +102,63 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     }
   });
 
-  it("supports adjacent move, swap mode, clear, and displays Manually tuned badge", async () => {
-    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(BASE_SLOTS);
-    const reorderSpy = vi.spyOn(api, "reorderMediaArtSlots").mockImplementation(
-      async (_id, payload) => ({
-        ...BASE_SLOTS,
-        manual: true,
-        slots: BASE_SLOTS.slots.map((s, i) => ({
-          ...s,
-          filename: payload.order[i] === null ? null : s.filename,
-          url: payload.order[i] === null ? null : s.url,
-        })),
-      }),
-    );
+  it("fills an empty side from a cached label without changing the source side", async () => {
+    const [a, b, c, d] = BASE_SLOTS.slots;
+    const empty = { ...c, url: null, filename: null };
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue({ ...BASE_SLOTS, slots: [a, b, empty, d] });
+    const assign = vi.spyOn(api, "assignMediaArtSlot").mockResolvedValue({
+      ...BASE_SLOTS, manual: true, slots: [a, b, { ...c, url: a.url, filename: a.filename }, d],
+    });
     const onUpdated = vi.fn();
-
-    render(
-      <MediaArtSlotsManager
-        releaseId={700}
-        refreshKey="initial"
-        onUpdated={onUpdated}
-      />,
-    );
-
-    expect(await screen.findByText("LP 1 · Side A")).toBeInTheDocument();
-    expect(screen.getByText("LP 2 · Side D")).toBeInTheDocument();
-    expect(screen.queryByTestId("media-art-manual-badge")).not.toBeInTheDocument();
-
-    // Move Side A right -> swaps 0 and 1
-    await userEvent.click(screen.getByLabelText("Move LP 1 · Side A right"));
-    await waitFor(() =>
-      expect(reorderSpy).toHaveBeenCalledWith(700, {
-        category: "labels",
-        order: [1, 0, 2, 3],
-      }),
-    );
+    render(<MediaArtSlotsManager releaseId={700} refreshKey="initial" onUpdated={onUpdated} />);
+    await userEvent.click(await screen.findByLabelText(`Choose image for ${c.label}`));
+    expect(assign).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByLabelText(`Use ${a.label} for ${c.label}`));
+    expect(assign).toHaveBeenCalledWith(700, { category: "labels", slot: 2, image: a.filename });
     expect(await screen.findByTestId("media-art-manual-badge")).toBeInTheDocument();
+    expect(screen.getByAltText(a.label)).toHaveAttribute("src", a.url);
+    expect(screen.getByAltText(c.label)).toHaveAttribute("src", a.url);
     expect(onUpdated).toHaveBeenCalledTimes(1);
-
-    // Swap mode: Side A <-> Side D
-    await userEvent.click(screen.getByLabelText("Swap LP 1 · Side A"));
-    expect(screen.getByText(/Tap another tile to swap with LP 1 · Side A/i)).toBeInTheDocument();
-    await userEvent.click(screen.getByAltText("LP 2 · Side D"));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    await waitFor(() =>
-      expect(reorderSpy).toHaveBeenLastCalledWith(700, {
-        category: "labels",
-        order: [3, 1, 2, 0],
-      }),
-    );
-
-    // Clearing Side B moves its crop out of the physical slots without deleting it.
-    await userEvent.click(screen.getByLabelText("Clear LP 1 · Side B"));
-    await waitFor(() =>
-      expect(reorderSpy).toHaveBeenLastCalledWith(700, {
-        category: "labels",
-        order: [0, null, 2, 3, 1],
-      }),
-    );
   });
 
-  it("swaps a spare face into a single CD and keeps the displaced crop available", async () => {
+  it("offers spare CD artwork and keeps the displaced crop available", async () => {
     const disc = { ...BASE_SLOTS.slots[0], label: "Disc 1", category: "discs" as const };
-    const spare = { ...disc, slot: 1, label: "Unused 1", unused: true, url: "/alternate.jpg" };
+    const spare = { ...disc, slot: 3, label: "Unused 1", unused: true, filename: "alternate.jpg", url: "/alternate.jpg" };
     vi.spyOn(api, "getMediaArtSlots").mockResolvedValue({ ...BASE_SLOTS, slots: [disc, spare] });
-    const reorder = vi.spyOn(api, "reorderMediaArtSlots").mockResolvedValue({
+    const assign = vi.spyOn(api, "assignMediaArtSlot").mockResolvedValue({
       ...BASE_SLOTS,
-      slots: [{ ...disc, url: spare.url }, { ...spare, url: disc.url }],
+      slots: [{ ...disc, url: spare.url, filename: spare.filename }, { ...spare, url: disc.url, filename: disc.filename }],
     });
     render(<MediaArtSlotsManager releaseId={700} refreshKey="cd" onUpdated={vi.fn()} />);
 
-    await userEvent.click(await screen.findByLabelText("Swap Disc 1"));
+    await userEvent.click(await screen.findByLabelText("Choose image for Disc 1"));
     await userEvent.click(screen.getByText("Unused 1"));
-    expect(reorder).toHaveBeenCalledWith(700, { category: "discs", order: [1, 0] });
+    expect(assign).toHaveBeenCalledWith(700, { category: "discs", slot: 0, image: spare.filename });
     expect(screen.getByAltText("Disc 1")).toHaveAttribute("src", spare.url);
-    expect(screen.getByAltText("Unused 1")).toHaveAttribute("src", disc.url);
+    expect(screen.getByAltText("Option: Unused 1")).toHaveAttribute("src", disc.url);
     expect(screen.queryByLabelText("Clear Unused 1")).not.toBeInTheDocument();
     await userEvent.click(screen.getByLabelText("Clear Disc 1"));
-    expect(reorder).toHaveBeenLastCalledWith(700, { category: "discs", order: [null, 1, 0] });
+    expect(assign).toHaveBeenLastCalledWith(700, { category: "discs", slot: 0, image: null });
+  });
+
+  it("assigns a Discogs original directly, preserves errors, and resets on release change", async () => {
+    const url = "https://i.discogs.com/missing-side.jpg";
+    vi.spyOn(api, "getReleaseImages").mockResolvedValue([{ url, thumbnail: "/tiny.jpg" }]);
+    vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(BASE_SLOTS);
+    const assign = vi.spyOn(api, "assignMediaArtSlot").mockRejectedValue(new Error("Photo unavailable"));
+    const onUpdated = vi.fn();
+    const { rerender } = render(<MediaArtSlotsManager releaseId={700} refreshKey="a" onUpdated={onUpdated} />);
+    await userEvent.click(await screen.findByLabelText("Choose image for LP 2 · Side C"));
+    await userEvent.click(screen.getByText(/Browse this pressing/));
+    await userEvent.click(await screen.findByAltText("Discogs photo 1"));
+    expect(assign).toHaveBeenCalledWith(700, { category: "labels", slot: 2, image: url });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Photo unavailable");
+    expect(screen.queryByTestId("media-art-crop-modal")).toBeNull();
+    expect(onUpdated).not.toHaveBeenCalled();
+    rerender(<MediaArtSlotsManager releaseId={701} refreshKey="b" onUpdated={onUpdated} />);
+    await screen.findByLabelText("Choose image for LP 2 · Side C");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByAltText("Discogs photo 1")).toBeNull();
   });
 
   it("opens circle crop modal, adjusts slider & center, applies crop, and handles Escape cleanly", async () => {
@@ -200,7 +179,8 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
       />,
     );
 
-    await userEvent.click(await screen.findByLabelText("Adjust circle for LP 1 · Side A"));
+    await userEvent.click(await screen.findByLabelText("Choose image for LP 1 · Side A"));
+    await userEvent.click(screen.getByLabelText("Adjust circle for LP 1 · Side A"));
     expect(screen.getByTestId("media-art-crop-modal")).toBeInTheDocument();
     expect(screen.getByTestId("crop-numeric-readout")).toHaveTextContent(
       "cx 0.480 · cy 0.520 · r 0.400",
@@ -264,7 +244,8 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
       </StrictMode>,
     );
 
-    await userEvent.click(await screen.findByLabelText("Adjust circle for LP 2 · Side C"));
+    await userEvent.click(await screen.findByLabelText("Choose image for LP 2 · Side C"));
+    await userEvent.click(screen.getByLabelText("Adjust circle for LP 2 · Side C"));
     expect(screen.getByRole("button", { name: "Apply Crop" })).toBeDisabled();
     // defaultOpen fetches and displays photos automatically with no extra click
     await waitFor(() => expect(getImagesSpy).toHaveBeenCalledWith(700, expect.any(AbortSignal)));
@@ -308,7 +289,8 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
       />,
     );
 
-    await userEvent.click(await screen.findByLabelText("Adjust circle for LP 1 · Side A"));
+    await userEvent.click(await screen.findByLabelText("Choose image for LP 1 · Side A"));
+    await userEvent.click(screen.getByLabelText("Adjust circle for LP 1 · Side A"));
     expect(screen.getByText("No photo")).toBeInTheDocument();
     expect(screen.queryByTestId("crop-preview-spindle")).not.toBeInTheDocument();
   });
@@ -352,7 +334,8 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
         onUpdated={vi.fn()}
       />,
     );
-    await userEvent.click(await screen.findByLabelText("Adjust circle for LP 1 · Side A"));
+    await userEvent.click(await screen.findByLabelText("Choose image for LP 1 · Side A"));
+    await userEvent.click(screen.getByLabelText("Adjust circle for LP 1 · Side A"));
     expect(screen.queryByTestId("crop-ai-autofit-panel")).not.toBeInTheDocument();
   });
 
@@ -395,7 +378,8 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
       />,
     );
 
-    await userEvent.click(await screen.findByLabelText("Adjust circle for LP 1 · Side A"));
+    await userEvent.click(await screen.findByLabelText("Choose image for LP 1 · Side A"));
+    await userEvent.click(screen.getByLabelText("Adjust circle for LP 1 · Side A"));
     // Disc slot defaults target to Full Disc
     expect(screen.getByRole("button", { name: "Full Disc" })).toHaveAttribute(
       "aria-pressed",
@@ -472,7 +456,8 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
       />,
     );
 
-    await userEvent.click(await screen.findByLabelText("Adjust circle for LP 1 · Side A"));
+    await userEvent.click(await screen.findByLabelText("Choose image for LP 1 · Side A"));
+    await userEvent.click(screen.getByLabelText("Adjust circle for LP 1 · Side A"));
     expect(screen.getByRole("button", { name: "Center Label" })).toHaveAttribute(
       "aria-pressed",
       "true",
