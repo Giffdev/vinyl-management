@@ -1,3 +1,4 @@
+import { ZoomIn } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 
@@ -8,6 +9,7 @@ interface DiscogsArtworkPickerProps {
   releaseId: number;
   disabled: boolean;
   onSelect: (url: string) => void;
+  onZoom?: (url: string, label: string) => void;
   selected?: string | null;
   browseLabel?: string;
   defaultOpen?: boolean;
@@ -17,6 +19,7 @@ export function DiscogsArtworkPicker({
   releaseId,
   disabled,
   onSelect,
+  onZoom,
   selected,
   browseLabel = "Browse this pressing's Discogs photos",
   defaultOpen = false,
@@ -82,26 +85,41 @@ export function DiscogsArtworkPicker({
               data-testid="discogs-artwork-grid"
               className="grid grid-cols-3 gap-2 sm:grid-cols-4"
             >
-              {photos.map(({ url, thumbnail }, index) => (
-                <button
-                  type="button"
-                  key={url}
-                  disabled={disabled}
-                  aria-pressed={selected === url}
-                  onClick={() => onSelect(url)}
-                  className="block w-full overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep p-0 transition hover:border-accent/55 aria-pressed:ring-2 aria-pressed:ring-accent"
-                >
-                  <span className="relative block aspect-square w-full">
-                    <img
-                      className="absolute inset-0 h-full w-full object-contain"
-                      src={thumbnail}
-                      referrerPolicy="no-referrer"
-                      loading="lazy"
-                      alt={`Discogs photo ${index + 1}`}
-                    />
-                  </span>
-                </button>
-              ))}
+              {photos.map(({ url, thumbnail }, index) => {
+                const label = `Discogs photo ${index + 1}`;
+                return (
+                  <div key={url} className="relative">
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      aria-pressed={selected === url}
+                      onClick={() => onSelect(url)}
+                      className="block w-full overflow-hidden rounded-[2px] border border-ink/[0.14] bg-canvas-deep p-0 transition hover:border-accent/55 aria-pressed:ring-2 aria-pressed:ring-accent"
+                    >
+                      <span className="relative block aspect-square w-full">
+                        <img
+                          className="absolute inset-0 h-full w-full object-contain"
+                          src={thumbnail}
+                          referrerPolicy="no-referrer"
+                          loading="lazy"
+                          alt={label}
+                        />
+                      </span>
+                    </button>
+                    {onZoom && (
+                      <button
+                        type="button"
+                        aria-label={`Zoom ${label}`}
+                        aria-haspopup="dialog"
+                        onClick={() => onZoom(url, label)}
+                        className="absolute bottom-1 right-1 cursor-zoom-in rounded-full border border-ink/20 bg-canvas-deep p-2 text-ink hover:text-accent"
+                      >
+                        <ZoomIn size={14} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )

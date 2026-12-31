@@ -478,6 +478,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await screen.findByTestId("pressing-studio-drawer");
 
     // Open Circle Crop modal inside drawer
+    await user.click(await screen.findByLabelText("Choose image for LP 1 · Side A"));
     await user.click(await screen.findByLabelText("Adjust circle for LP 1 · Side A"));
     expect(screen.getByTestId("media-art-crop-modal")).toBeInTheDocument();
 
@@ -1727,6 +1728,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(within(drawer).getByTestId("studio-ai-autocrop-button")).toBeInTheDocument();
     const slotsMgr = await within(drawer).findByTestId("media-art-slots-manager");
     expect(within(slotsMgr).getByText("Disc Artwork Slots")).toBeInTheDocument();
+    await user.click(within(slotsMgr).getByLabelText("Choose image for CD 1"));
     expect(within(slotsMgr).getByRole("button", { name: "Adjust circle for CD 1" })).toBeInTheDocument();
     expect(within(drawer).queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
 
@@ -1846,10 +1848,10 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(thumbWrapper?.className).toContain("rounded-[2px]");
     expect(thumbWrapper?.className).not.toContain("rounded-full");
     expect(within(slot0).queryByRole("button", { name: /Adjust circle/i })).not.toBeInTheDocument();
-    expect(within(slot0).getByRole("button", { name: "Move Side A left" })).toBeInTheDocument();
-    expect(within(slot0).getByRole("button", { name: "Move Side A right" })).toBeInTheDocument();
-    expect(within(slot0).getByRole("button", { name: "Swap Side A" })).toBeInTheDocument();
-    expect(within(slot0).getByRole("button", { name: "Clear Side A" })).toBeInTheDocument();
+    await user.click(within(slot0).getByLabelText("Choose image for Side A"));
+    expect(within(slotsMgr).getByLabelText("Use Side B for Side A")).toBeEnabled();
+    expect(within(slotsMgr).getByLabelText("Clear Side A")).toBeEnabled();
+    expect(within(slotsMgr).queryByText("Adjust crop")).not.toBeInTheDocument();
     expect(within(drawer).queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
 
     // Cover tab has Front Cover + Back Cover, NO Gatefold

@@ -24,6 +24,7 @@ from app.models import (
     MediaArtAIReviewResponse,
     MediaArtAIScanRequest,
     MediaArtAIScanResponse,
+    MediaArtAssignment,
     MediaArtAutofitAllInput,
     MediaArtAutofitAllResponse,
     MediaArtAutofitInput,
@@ -406,6 +407,25 @@ async def apply_manual_media_art_crop(
         manual=data["manual"],
         slots=[MediaArtSlotInfo(**s) for s in data["slots"]],
     )
+
+
+@router.put("/{release_id}/media-art/slot", response_model=MediaArtSlotsResponse)
+async def assign_media_art_slot(
+    release_id: int, payload: MediaArtAssignment, request: Request
+) -> MediaArtSlotsResponse:
+    """Pick a cached crop or Discogs photo for one position, or clear it with null."""
+    rel = request.app.state.store.get_release_by_id(release_id)
+    if not rel:
+        raise HTTPException(status_code=404, detail=f"Release {release_id} not found")
+    try:
+        data = await request.app.state.media_art_service.assign_media_art(
+            rel, category=payload.category, slot=payload.slot, image=payload.image
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except MediaArtFetchError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return MediaArtSlotsResponse(**data)
 
 
 @router.put("/{release_id}/media-art/order", response_model=MediaArtSlotsResponse)

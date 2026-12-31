@@ -19,6 +19,7 @@ import type {
   ManualTriageMatchInput,
   MediaArtAIReviewResponse,
   MediaArtAIScanResponse,
+  MediaArtCategory,
   MediaArtAutofitAllResponse,
   MediaArtAutofitInput,
   MediaArtAutofitResponse,
@@ -259,6 +260,14 @@ export const api = {
     }),
   getMediaArtSlots: (releaseId: number) =>
     request<MediaArtSlotsResponse>(`/api/covers/${releaseId}/media-art/slots`),
+  assignMediaArtSlot: (
+    releaseId: number,
+    payload: { category: MediaArtCategory; slot: number; image: string | null },
+  ) =>
+    request<MediaArtSlotsResponse>(`/api/covers/${releaseId}/media-art/slot`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   cropMediaArtSlot: (releaseId: number, payload: MediaArtCropInput) =>
     request<MediaArtSlotsResponse>(`/api/covers/${releaseId}/media-art/crop`, {
       method: "POST",
