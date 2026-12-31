@@ -471,9 +471,13 @@ it("composites disc rotors on HTML DIV layers with zero SVG rotors and unique ID
   expect(rotorRule).toContain("will-change: transform");
   const hintArrowRule = css.match(/\.vinyl-hint-arrow\s*\{[^}]*\}/)?.[0] ?? "";
   expect(hintArrowRule).toContain("will-change: transform");
-  // F-02: zero drop-shadow filter over spinning vinyl discs and paused tucked rotors
-  expect(css).not.toContain("drop-shadow(");
-  expect(css).toContain('.vinyl-disc[data-disc-layer="sleeve"][data-disc-spinning="idle"]');
+  // Vinyl discs use alpha-aware drop-shadow (never floating ::before/::after box-shadow rings);
+  // sleeve discs keep gently spinning while dragPortal pauses the hidden source disc.
+  expect(css).toContain("filter: drop-shadow(8px 6px 14px rgba(0, 0, 0, 0.58))");
+  expect(css).not.toContain(".vinyl-disc::before");
+  expect(css).not.toContain(".vinyl-drag-portal::before");
+  expect(css).not.toContain('.vinyl-disc[data-disc-layer="sleeve"][data-disc-spinning="idle"]');
+  expect(css).toContain('.vinyl-disc[data-disc-paused="true"]');
   expect(css).toContain("animation-play-state: paused");
   // F-08: detail-ambient uses inset: 0 without permanent will-change VRAM lock
   const ambientRule = css.match(/\.detail-ambient\s*\{[^}]*\}/)?.[0] ?? "";

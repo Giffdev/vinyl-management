@@ -44,11 +44,8 @@ const MAX_INERTIAL_ACCEL = 24;
 const MAX_KICK = 5.5;
 const GRACE_PERIOD_MS = 400;
 const ACTIVE_WINDOW_SEC = 1.2;
-const IDLE_SLOW_AFTER_SEC = 3.5;
-const IDLE_SLEEP_AFTER_SEC = 5.5;
 const FRAME_INTERVAL_ACTIVE_MS = 16;
 const FRAME_INTERVAL_IDLE_MS = 33.3;
-const FRAME_INTERVAL_CALM_MS = 66.7;
 
 // Particle count for unified cohesive liquid pocket simulation.
 const LIQUID_PARTICLE_COUNT = 115;
@@ -473,20 +470,11 @@ class LiquidSimCore {
     ) {
       return FRAME_INTERVAL_ACTIVE_MS;
     }
-    if (this.quietSimSec < IDLE_SLOW_AFTER_SEC) {
-      return FRAME_INTERVAL_IDLE_MS;
-    }
-    return FRAME_INTERVAL_CALM_MS;
+    return FRAME_INTERVAL_IDLE_MS;
   }
 
   isIdleSettled(): boolean {
-    return (
-      this.quietSimSec >= IDLE_SLEEP_AFTER_SEC &&
-      this.extAccelX === 0 &&
-      this.extAccelY === 0 &&
-      this.pendingKickX === 0 &&
-      this.pendingKickY === 0
-    );
+    return false;
   }
 
   stepAt(frameNowMs: number, dtSec: number): void {
@@ -519,8 +507,8 @@ class LiquidSimCore {
     if (Math.abs(this.extAccelY) < 1e-4) this.extAccelY = 0;
     if (hadExternalMotion || this.extAccelX !== 0 || this.extAccelY !== 0) {
       this.quietSimSec = 0;
-    } else {
-      this.quietSimSec += clampedDt;
+    } else if (this.quietSimSec < ACTIVE_WINDOW_SEC) {
+      this.quietSimSec = Math.min(ACTIVE_WINDOW_SEC, this.quietSimSec + clampedDt);
     }
     this.fieldDirty = true;
   }
@@ -1274,11 +1262,8 @@ export const __LIQUID_SIM_INTERNALS = {
   LIQUID_PARTICLE_COUNT,
   GRACE_PERIOD_MS,
   ACTIVE_WINDOW_SEC,
-  IDLE_SLOW_AFTER_SEC,
-  IDLE_SLEEP_AFTER_SEC,
   FRAME_INTERVAL_ACTIVE_MS,
   FRAME_INTERVAL_IDLE_MS,
-  FRAME_INTERVAL_CALM_MS,
   getRegistrySize(): number {
     return simRegistry.size;
   },

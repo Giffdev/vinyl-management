@@ -1596,8 +1596,7 @@
   will-change: transform;
 }
 
-/* Pause tucked idle rotors and SVG liquid fallbacks behind the sleeve to eliminate idle 60Hz compositor ticks. */
-.vinyl-disc[data-disc-layer="sleeve"][data-disc-spinning="idle"] :is(.disc-rotor, .liquid-slosh, .liquid-drift),
+/* Pause hidden source disc rotors and SVG liquid fallbacks during dragPortal handoff to avoid double-stepping. */
 .vinyl-disc[data-disc-paused="true"] :is(.disc-rotor, .liquid-slosh, .liquid-drift) {
   animation-play-state: paused;
   will-change: auto;
@@ -1650,30 +1649,11 @@
   pointer-events: none;
   opacity: 0;
   touch-action: none;
-  transition: opacity 240ms ease;
+  transition:
+    filter 200ms ease,
+    opacity 240ms ease;
   border-radius: 50%;
-}
-
-/* Static circular box-shadow layers crossfade via compositor-only opacity instead of per-frame drop-shadow filters. */
-.vinyl-disc::before,
-.vinyl-disc::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  pointer-events: none;
-  z-index: 0;
-  transition: opacity 200ms ease;
-}
-
-.vinyl-disc::before {
-  box-shadow: 8px 6px 14px rgba(0, 0, 0, 0.58);
-  opacity: 1;
-}
-
-.vinyl-disc::after {
-  box-shadow: 0 24px 36px rgba(0, 0, 0, 0.74);
-  opacity: 0;
+  filter: drop-shadow(8px 6px 14px rgba(0, 0, 0, 0.58));
 }
 
 .vinyl-disc.is-dragging {
@@ -1775,8 +1755,6 @@
 }
 
 .vinyl-disc-flip-scene {
-  position: relative;
-  z-index: 1;
   perspective: 1100px;
   width: 100%;
   height: 100%;
@@ -1812,34 +1790,8 @@
   pointer-events: none;
   border-radius: 50%;
   transform-origin: center center;
-  will-change: transform;
-}
-.vinyl-drag-portal::before,
-.vinyl-drag-portal::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  pointer-events: none;
-  z-index: 0;
-  transition: opacity 260ms ease-out;
-}
-.vinyl-drag-portal::before {
-  box-shadow: 8px 6px 14px rgba(0, 0, 0, 0.58);
-  opacity: 0;
-}
-.vinyl-drag-portal::after {
-  box-shadow: 0 24px 36px rgba(0, 0, 0, 0.74);
-  opacity: 1;
-}
-.vinyl-drag-portal[data-shadow-state="rest"]::before {
-  opacity: 1;
-}
-.vinyl-drag-portal[data-shadow-state="rest"]::after {
-  opacity: 0;
-}
-.vinyl-drag-portal > .vinyl-disc-surface {
-  z-index: 1;
+  will-change: transform, filter;
+  filter: drop-shadow(0 28px 44px rgba(0, 0, 0, 0.78));
 }
 .vinyl-drag-portal svg {
   width: 100%;
@@ -1854,23 +1806,17 @@ body.is-vinyl-dragging * {
   -webkit-user-select: none !important;
 }
 .vinyl-disc.is-retracting {
-  transition: none;
+  transition: filter 200ms ease;
 }
 .vinyl-disc.is-retracting .disc-hit {
   pointer-events: none;
   cursor: default;
 }
-.vinyl-disc.is-focused::before {
-  opacity: 0.75;
+.vinyl-disc.is-focused {
+  filter: drop-shadow(10px 8px 18px rgba(0, 0, 0, 0.72));
 }
-.vinyl-disc.is-focused::after {
-  opacity: 0.55;
-}
-.vinyl-disc.is-front::before {
-  opacity: 0;
-}
-.vinyl-disc.is-front::after {
-  opacity: 1;
+.vinyl-disc.is-front {
+  filter: drop-shadow(0 24px 36px rgba(0, 0, 0, 0.74));
 }
 .vinyl-disc.is-fanned {
   opacity: 1;

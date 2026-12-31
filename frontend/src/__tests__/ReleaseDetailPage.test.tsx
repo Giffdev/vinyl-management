@@ -2024,7 +2024,7 @@ describe("ReleaseDetailPage", () => {
       for (let i = 0; i < 5; i++) {
         const el = stage.querySelector<HTMLElement>(`[data-disc-idx="${i}"]`)!;
         expect(el.style.zIndex).toBe(String(14 - i));
-        expect(el.style.transition).toBe("none");
+        expect(el.style.transition).toBe("filter 200ms ease");
         expect(Number(el.style.opacity)).toBeGreaterThan(0);
         const retractRec = animRecords.slice(retractStartCount).find((r) => r.el === el)!;
         expect(retractRec.options.fill).toBe("both");

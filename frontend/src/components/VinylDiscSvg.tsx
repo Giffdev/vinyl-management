@@ -762,8 +762,8 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
-  const keepAliveRef = useRef(playing || miniSpinState === "running");
-  keepAliveRef.current = playing || miniSpinState === "running";
+  const activePlaybackRef = useRef(playing || miniSpinState === "running");
+  activePlaybackRef.current = playing || miniSpinState === "running";
   const syncLiquidLoopRef = useRef<(wakeIfRunning?: boolean) => void>(() => {});
   const isBackFaceRef = useRef(isBackFace);
   isBackFaceRef.current = isBackFace;
@@ -857,7 +857,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   useEffect(() => {
     const wasPaused = pausedRef.current;
     pausedRef.current = paused;
-    keepAliveRef.current = playing || miniSpinState === "running";
+    activePlaybackRef.current = playing || miniSpinState === "running";
     syncLiquidLoopRef.current(wasPaused && !paused);
   }, [paused, playing, miniSpinState]);
 
@@ -910,14 +910,8 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
         wasPausedOrSuspended = true;
         return;
       }
-      const keepAlive = keepAliveRef.current;
-      if (!keepAlive && handle.isIdleSettled()) {
-        rafId = null;
-        wasPausedOrSuspended = true;
-        return;
-      }
-      const minInterval = keepAlive
-        ? Math.min(33.3, handle.getTargetFrameIntervalMs())
+      const minInterval = activePlaybackRef.current
+        ? 16
         : handle.getTargetFrameIntervalMs();
       if (!wasPausedOrSuspended && now - lastRenderTime < minInterval - 1) {
         rafId = window.requestAnimationFrame(tick);
@@ -935,11 +929,6 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
         handle.stepAt(now, dt > 0 ? dt : 1 / 60);
         handle.render(ctx!, size);
       }
-      if (!keepAlive && handle.isIdleSettled()) {
-        rafId = null;
-        wasPausedOrSuspended = true;
-        return;
-      }
       rafId = window.requestAnimationFrame(tick);
     };
 
@@ -951,11 +940,6 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
       }
       if (wakeIfRunning) {
         handle.wake();
-      }
-      if (!keepAliveRef.current && handle.isIdleSettled()) {
-        wasPausedOrSuspended = true;
-        stopRaf();
-        return;
       }
       if (rafId === null) {
         lastTime = performance.now();

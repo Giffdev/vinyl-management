@@ -518,8 +518,7 @@ describe("VinylStage drag pull-out", () => {
     // Target center: stageLeft(100) + baseLeft(16) + 114 + frontX(108) = 338 -> left = 338 - 114 = 224
     // Target centerY: stageTop(120) + baseTop(9) + 114 - 8 = 235 -> top = 235 - 114 = 121
     expect(portalLand!.keyframes[1].transform).toBe("translate3d(224.00px, 121.00px, 0) scale(1.09) rotate(0.00deg)");
-    expect(portalLand!.keyframes[1].filter).toBeUndefined();
-    expect(portal.dataset.shadowState).toBe("front");
+    expect(portalLand!.keyframes[1].filter).toBe("drop-shadow(0px 24px 36px rgba(0, 0, 0, 0.74))");
 
     // Disc 2 click-arc did NOT re-run
     const disc2ClickArc = animRecords.slice(releaseAnimStart).find((r) => r.el === disc2);
@@ -576,8 +575,7 @@ describe("VinylStage drag pull-out", () => {
 
     const portalLand = animRecords.slice(releaseStart).find((r) => r.el === portal);
     expect(portalLand).toBeDefined();
-    expect(portalLand!.keyframes[1].filter).toBeUndefined();
-    expect(portal.dataset.shadowState).toBe("front");
+    expect(portalLand!.keyframes[1].filter).toBe("drop-shadow(0px 24px 36px rgba(0, 0, 0, 0.74))");
     act(() => {
       portalLand!.anim.onfinish?.({} as AnimationPlaybackEvent);
     });
@@ -620,11 +618,10 @@ describe("VinylStage drag pull-out", () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith(-1);
 
-    // Beat 1 animates portal transform to right-side apex while switching shadow state to rest (no filter animation)
+    // Beat 1 animates portal to right-side apex with resting shadow
     const beat1Anim = animRecords.slice(releaseStart).find((r) => r.el === portal);
     expect(beat1Anim).toBeDefined();
-    expect(beat1Anim!.keyframes[1].filter).toBeUndefined();
-    expect(portal.dataset.shadowState).toBe("rest");
+    expect(beat1Anim!.keyframes[1].filter).toBe("drop-shadow(8px 6px 14px rgba(0, 0, 0, 0.58))");
 
     // Blocking disc 0 stays opaque and tucks back
     expect(disc0.classList.contains("is-dimmed")).toBe(false);
@@ -2306,36 +2303,165 @@ describe("VinylStage drag pull-out", () => {
     ).toBeNull();
   });
 
-  it("pauses tucked idle discs (rotors & liquid), keeps foreground and playing tucked discs live, and renders static mini liquid swatches", () => {
-    const { container } = render(
-      <Harness releaseId={554433} pressing={PRESSING_LIQUID_1LP} />,
-    );
-    finishFanOut();
+  it("keeps visible sleeve liquid discs alive, keeps mini swatches static, pauses source disc during dragPortal, and pauses liquid rAF when hidden or off-viewport", () => {
+    const rafCallbacks = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    const rafSpy = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((cb: FrameRequestCallback) => {
+        const id = nextRafId++;
+        rafCallbacks.set(id, cb);
+        return id;
+      });
+    const cafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id: number) => {
+      rafCallbacks.delete(id);
+    });
 
-    // 15x15 swatch pill must NOT mount a live 144x144 liquid canvas (F-01)
-    const swatch = container.querySelector('[data-swatch-idx="0"]')!;
-    expect(swatch.querySelector(".vinyl-liquid-canvas")).toBeNull();
-    expect(swatch.querySelectorAll("[data-liquid-pool]").length).toBeGreaterThanOrEqual(3);
+    const ioCallbacks: IntersectionObserverCallback[] = [];
+    const origIO = globalThis.IntersectionObserver;
+    class MockIntersectionObserver {
+      constructor(cb: IntersectionObserverCallback) {
+        ioCallbacks.push(cb);
+      }
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    }
+    vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);
 
-    // Main tucked idle disc IS paused (F-01 / F-02)
-    const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
-    expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
-    expect(disc0).toHaveAttribute("data-disc-spinning", "idle");
-    expect(disc0).toHaveAttribute("data-disc-paused", "true");
-    expect(disc0.querySelector(".vinyl-liquid-canvas")).not.toBeNull();
+    const mockCtx = {
+      clearRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      arc: vi.fn(),
+      clip: vi.fn(),
+      stroke: vi.fn(),
+      drawImage: vi.fn(),
+      createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+      createImageData: vi.fn(() => ({
+        data: new Uint8ClampedArray(192 * 192 * 4),
+        width: 192,
+        height: 192,
+      })),
+      putImageData: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(mockCtx);
 
-    // Pulling disc out to foreground unpauses it
-    fireEvent.click(screen.getByTestId("ctrl-d0-front"));
-    expect(disc0).toHaveAttribute("data-disc-layer", "foreground");
-    expect(disc0.getAttribute("data-disc-paused")).toBeNull();
+    const origHiddenDesc = Object.getOwnPropertyDescriptor(document, "hidden");
+    const origVisDesc = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    let hiddenFlag = false;
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      get: () => hiddenFlag,
+    });
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => (hiddenFlag ? "hidden" : "visible"),
+    });
 
-    // Playing audio while tucked behind sleeve keeps disc unpaused and spinning fast
-    fireEvent.click(screen.getByTestId("ctrl-close"));
-    expect(disc0).toHaveAttribute("data-disc-paused", "true");
-    fireEvent.click(screen.getByTestId("ctrl-play-d0-back"));
-    expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
-    expect(disc0).toHaveAttribute("data-disc-spinning", "fast");
-    expect(disc0.getAttribute("data-disc-paused")).toBeNull();
+    try {
+      const { container } = render(
+        <Harness releaseId={554433} pressing={PRESSING_LIQUID_1LP} />,
+      );
+      finishFanOut();
+
+      // 15x15 swatch pill must NOT mount a live 144x144 liquid canvas (F-01)
+      const swatch = container.querySelector('[data-swatch-idx="0"]')!;
+      expect(swatch.querySelector(".vinyl-liquid-canvas")).toBeNull();
+      expect(swatch.querySelectorAll("[data-liquid-pool]").length).toBeGreaterThanOrEqual(3);
+
+      // Visible sleeve disc stays gently alive (no data-disc-paused) and schedules live liquid rAF
+      const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+      expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
+      expect(disc0).toHaveAttribute("data-disc-spinning", "idle");
+      expect(disc0.getAttribute("data-disc-paused")).toBeNull();
+      expect(disc0.querySelector(".vinyl-liquid-canvas")).not.toBeNull();
+      expect(rafCallbacks.size).toBeGreaterThan(0);
+
+      // Stepping > 6s on screen keeps the rAF loop alive at smooth <= 30fps without freezing
+      let now = performance.now();
+      for (let f = 0; f < 400; f++) {
+        now += 16.7;
+        const pending = Array.from(rafCallbacks.entries());
+        rafCallbacks.clear();
+        for (const [, cb] of pending) cb(now);
+      }
+      expect(rafCallbacks.size).toBeGreaterThan(0);
+
+      // Tab hidden pauses liquid rAF cleanly; returning visible resumes it
+      hiddenFlag = true;
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(rafCallbacks.size).toBe(0);
+      hiddenFlag = false;
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(rafCallbacks.size).toBeGreaterThan(0);
+
+      // Leaving viewport pauses liquid rAF cleanly; re-entering resumes it
+      const liquidCanvas = disc0.querySelector(".vinyl-liquid-canvas")!;
+      act(() => {
+        ioCallbacks.forEach((cb) =>
+          cb(
+            [{ isIntersecting: false, target: liquidCanvas } as IntersectionObserverEntry],
+            {} as IntersectionObserver,
+          ),
+        );
+      });
+      expect(rafCallbacks.size).toBe(0);
+      act(() => {
+        ioCallbacks.forEach((cb) =>
+          cb(
+            [{ isIntersecting: true, target: liquidCanvas } as IntersectionObserverEntry],
+            {} as IntersectionObserver,
+          ),
+        );
+      });
+      expect(rafCallbacks.size).toBeGreaterThan(0);
+
+      // Active dragPortal pauses the hidden source disc to avoid double-stepping
+      const hit0 = container.querySelector('[data-disc-idx="0"] .disc-hit')!;
+      sendPointer(hit0, "pointerdown", { pointerId: 77, pointerType: "mouse", button: 0, clientX: 280, clientY: 240 });
+      sendPointer(window, "pointermove", { pointerId: 77, pointerType: "mouse", clientX: 340, clientY: 240 });
+      expect(screen.getByTestId("vinyl-drag-portal")).toBeInTheDocument();
+      expect(disc0).toHaveAttribute("data-disc-paused", "true");
+
+      // Landing dragPortal unpauses the disc in foreground
+      const releaseAnimStart = animRecords.length;
+      sendPointer(window, "pointerup", { pointerId: 77, pointerType: "mouse", clientX: 340, clientY: 240 });
+      const portalLand = animRecords
+        .slice(releaseAnimStart)
+        .find((r) => r.el === screen.queryByTestId("vinyl-drag-portal"));
+      act(() => {
+        portalLand?.anim.onfinish?.({} as AnimationPlaybackEvent);
+      });
+      expect(screen.queryByTestId("vinyl-drag-portal")).toBeNull();
+      expect(disc0).toHaveAttribute("data-disc-layer", "foreground");
+      expect(disc0.getAttribute("data-disc-paused")).toBeNull();
+
+      // Playing audio while tucked behind sleeve keeps disc unpaused and spinning fast
+      fireEvent.click(screen.getByTestId("ctrl-close"));
+      expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
+      expect(disc0.getAttribute("data-disc-paused")).toBeNull();
+      fireEvent.click(screen.getByTestId("ctrl-play-d0-back"));
+      expect(disc0).toHaveAttribute("data-disc-layer", "sleeve");
+      expect(disc0).toHaveAttribute("data-disc-spinning", "fast");
+      expect(disc0.getAttribute("data-disc-paused")).toBeNull();
+    } finally {
+      if (origHiddenDesc) Object.defineProperty(document, "hidden", origHiddenDesc);
+      else delete (document as unknown as Record<string, unknown>).hidden;
+      if (origVisDesc) Object.defineProperty(document, "visibilityState", origVisDesc);
+      else delete (document as unknown as Record<string, unknown>).visibilityState;
+      vi.stubGlobal("IntersectionObserver", origIO);
+      getContextSpy.mockRestore();
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+    }
   });
 
   it("performs zero getBoundingClientRect calls on pointermove during active foreground portal drag (F-09)", () => {

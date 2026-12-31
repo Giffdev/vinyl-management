@@ -102,7 +102,7 @@ interface DragPortalState {
   disc: VinylDiscSpec;
   size: number;
   initialTransform: string;
-  shadowState: "lifted" | "front" | "rest";
+  initialFilter: string;
   rotorTime: CSSNumberish | null;
   playbackRate: number;
   sideLabel?: string;
@@ -288,6 +288,19 @@ function formatPortalTransform(
 ): string {
   const half = size / 2;
   return `translate3d(${(cx - half).toFixed(2)}px, ${(cy - half).toFixed(2)}px, 0) scale(${scale}) rotate(${rotDeg.toFixed(2)}deg)`;
+}
+
+function formatDropShadow(
+  x: number,
+  y: number,
+  blur: number,
+  alpha: number,
+  scale = 1,
+): string {
+  const sx = Number((x * scale).toFixed(2));
+  const sy = Number((y * scale).toFixed(2));
+  const sb = Number((blur * scale).toFixed(2));
+  return `drop-shadow(${sx}px ${sy}px ${sb}px rgba(0, 0, 0, ${alpha}))`;
 }
 
 function readRotorTime(root: HTMLElement | null): CSSNumberish | null {
@@ -543,6 +556,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const portalLandingTimerRef = useRef<number | null>(null);
   const tugAnimRef = useRef<Animation | null>(null);
   const latestPortalTransformRef = useRef("");
+  const latestPortalFilterRef = useRef("");
   const dragStateRef = useRef<ActiveDragState | null>(null);
   const detachWindowListenersRef = useRef<(() => void) | null>(null);
   const hoverLiquidRef = useRef<{ idx: number; x: number; y: number; t: number } | null>(null);
@@ -1320,7 +1334,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       if (latestPortalTransformRef.current) {
         portalEl.style.transform = latestPortalTransformRef.current;
       }
-      portalEl.dataset.shadowState = dragPortal.shadowState;
+      if (latestPortalFilterRef.current) {
+        portalEl.style.filter = latestPortalFilterRef.current;
+      }
       applyRotorTime(portalEl, dragPortal.rotorTime, dragPortal.playbackRate);
     }
     if (inStageEl) {
@@ -1360,7 +1376,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     els.forEach((el, i) => {
       if (!el) return;
       const restTf = curRestTransform(i);
-      el.style.transition = "none";
+      el.style.transition = "filter 200ms ease";
       el.classList.remove("is-front", "is-focused", "is-retracting", "is-dragging");
       el.style.zIndex = String(14 - i);
 
@@ -1794,7 +1810,9 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         curPhys.frontScale,
         tilt,
       );
+      const initialFilter = formatDropShadow(0, 28, 44, 0.78, liveScale);
       latestPortalTransformRef.current = initialTransform;
+      latestPortalFilterRef.current = initialFilter;
 
       const discSpec = discSpecsRef.current[drag.idx];
       if (!discSpec) return;
@@ -1814,7 +1832,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           disc: discSpec,
           size: portalSize,
           initialTransform,
-          shadowState: "lifted",
+          initialFilter,
           rotorTime,
           playbackRate,
           sideLabel,
@@ -2171,6 +2189,8 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         const rightReturnThreshold = Math.max(coverRight, frontCenterX) + 36 * liveScaleNow;
         const shouldReturnToSleeve = cur.wasFront && cur.lastCenterX > rightReturnThreshold;
 
+        const liftedFilter =
+          latestPortalFilterRef.current || formatDropShadow(0, 28, 44, 0.78, liveScaleNow);
         const releaseTransform =
           latestPortalTransformRef.current ||
           formatPortalTransform(
@@ -2195,6 +2215,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           const apexPortalTf = formatPortalTransform(apexCenterX, apexCenterY, portalSize, 1, 10);
           const apexStageTf = apexTransform(targetSlotIdx, -1);
           const restStageTf = restTransformRef.current(targetSlotIdx);
+          const restShadowFilter = formatDropShadow(8, 6, 14, 0.58, liveScaleNow);
           const distToApex = Math.hypot(
             apexCenterX - cur.lastCenterX,
             apexCenterY - cur.lastCenterY,
@@ -2374,11 +2395,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             return;
           }
           portalEl.style.transform = releaseTransform;
-          portalEl.dataset.shadowState = "rest";
+          portalEl.style.filter = liftedFilter;
           const anim = portalEl.animate(
             [
-              { transform: releaseTransform },
-              { transform: apexPortalTf },
+              { transform: releaseTransform, filter: liftedFilter },
+              { transform: apexPortalTf, filter: restShadowFilter },
             ],
             { duration: beat1Dur, easing: EASE_RETURN_BEAT1, fill: "forwards" },
           );
@@ -2398,6 +2419,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           curPhysNow.frontScale,
           0,
         );
+        const landedFrontFilter = formatDropShadow(0, 24, 36, 0.74, liveScaleNow);
         const dist = Math.hypot(frontCenterX - cur.lastCenterX, frontCenterY - cur.lastCenterY);
         const dur = Math.round(clamp(360 + dist * 0.2, 380, 520));
 
@@ -2483,11 +2505,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         }
 
         portalEl.style.transform = releaseTransform;
-        portalEl.dataset.shadowState = "front";
+        portalEl.style.filter = liftedFilter;
         const anim = portalEl.animate(
           [
-            { transform: releaseTransform },
-            { transform: landTransform },
+            { transform: releaseTransform, filter: liftedFilter },
+            { transform: landTransform, filter: landedFrontFilter },
           ],
           { duration: dur, easing: EASE_CLICK_PULL_BEAT2, fill: "forwards" },
         );
@@ -2589,7 +2611,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         new Promise<void>((resolve) => {
           const { startTransform, startOpacity, wasInFront } = snapshots[i];
           // Disable CSS opacity transition before dropping .is-fanned so delayed discs never flash to 0
-          el.style.transition = "none";
+          el.style.transition = "filter 200ms ease";
           el.style.opacity = String(startOpacity);
           el.style.transform = startTransform;
           if (!wasInFront) {
@@ -2603,7 +2625,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           const done = () => {
             if (settled) return;
             settled = true;
-            el.style.transition = "none";
+            el.style.transition = "filter 200ms ease";
             el.classList.remove("is-front", "is-fanned");
             el.style.zIndex = String(14 - i);
             el.style.visibility = "hidden";
@@ -2758,8 +2780,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             const isFlipped = shownFace === "back";
             const layer = slotIdx === localActiveIdx ? "foreground" : "sleeve";
             const spinningState = isPlayingPreview && localPlayingIdx === slotIdx ? "fast" : "idle";
-            const isDiscPaused =
-              dragPortal?.idx === i || (layer === "sleeve" && spinningState !== "fast");
+            const isDiscPaused = dragPortal?.idx === i;
             const handleHitClick = () => {
               if (isClosing || isRetractingRef.current) return;
               dismissInteractHint(true);
@@ -3207,7 +3228,6 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
             ref={portalElRef}
             data-testid="vinyl-drag-portal"
             data-disc-idx={dragPortal.idx}
-            data-shadow-state={dragPortal.shadowState}
             className="vinyl-drag-portal"
             style={{
               left: 0,
@@ -3215,6 +3235,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               width: `${dragPortal.size}px`,
               height: `${dragPortal.size}px`,
               transform: latestPortalTransformRef.current || dragPortal.initialTransform,
+              filter: latestPortalFilterRef.current || dragPortal.initialFilter,
             }}
           >
             <VinylDiscSvg
