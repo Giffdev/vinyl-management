@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { DiscogsArtworkPicker } from "../components/DiscogsArtworkPicker";
@@ -247,6 +247,46 @@ it("renders full-disc back art on a single-sided LP and falls back to blank back
   expect(svg).not.toHaveAttribute("data-full-disc-art");
   expect(container.textContent).toContain("SINGLE-SIDED");
   expect(container.textContent).toContain("BLANK BACK");
+});
+
+it("lets an automatically opened photo gallery recover from a stalled request", async () => {
+  vi.useFakeTimers();
+  try {
+    let finish!: (value: { url: string; thumbnail: string }[]) => void;
+    const photos = vi.spyOn(api, "getReleaseImages")
+      .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce([{ url: back, thumbnail: back }]);
+    const select = vi.fn();
+    render(<DiscogsArtworkPicker releaseId={42} defaultOpen disabled={false} onSelect={select} />);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(screen.getByRole("alert")).toHaveTextContent(/timed out/i);
+    expect(photos.mock.calls[0][1]?.aborted).toBe(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Retry/ }));
+    });
+    await act(async () => finish([{ url: front, thumbnail: front }]));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByAltText("Discogs photo 1"));
+    expect(select).toHaveBeenCalledWith(back);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("cancels a manual photo request without treating cancellation as an error", async () => {
+  const photos = vi.spyOn(api, "getReleaseImages").mockReturnValue(new Promise(() => {}));
+  const user = userEvent.setup();
+  const { unmount } = render(
+    <DiscogsArtworkPicker releaseId={42} disabled={false} onSelect={vi.fn()} />,
+  );
+  await user.click(screen.getByRole("button", { name: /Browse this pressing/ }));
+  await user.click(screen.getByRole("button", { name: /Cancel/ }));
+  expect(photos.mock.calls[0][1]?.aborted).toBe(true);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /Browse this pressing/ }));
+  unmount();
+  expect(photos.mock.calls[1][1]?.aborted).toBe(true);
 });
 
 it("keeps the Discogs photo grid inside a separate scroll wrapper with square image frames", async () => {

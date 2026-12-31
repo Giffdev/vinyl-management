@@ -267,7 +267,7 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     await userEvent.click(await screen.findByLabelText("Adjust circle for LP 2 · Side C"));
     expect(screen.getByRole("button", { name: "Apply Crop" })).toBeDisabled();
     // defaultOpen fetches and displays photos automatically with no extra click
-    await waitFor(() => expect(getImagesSpy).toHaveBeenCalledWith(700));
+    await waitFor(() => expect(getImagesSpy).toHaveBeenCalledWith(700, expect.any(AbortSignal)));
     expect(await screen.findByAltText("Discogs photo 1")).toBeInTheDocument();
     // Legacy crop with url but no source_url renders current crop preview + hint
     expect(screen.getByAltText("Current crop for LP 2 · Side C")).toBeInTheDocument();

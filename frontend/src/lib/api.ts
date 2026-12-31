@@ -227,8 +227,8 @@ export const api = {
       method: "POST",
     }),
 
-  getReleaseImages: (releaseId: number) =>
-    request<{ url: string; thumbnail: string }[]>(`/api/covers/${releaseId}/release-images`),
+  getReleaseImages: (releaseId: number, signal?: AbortSignal) =>
+    request<{ url: string; thumbnail: string }[]>(`/api/covers/${releaseId}/release-images`, { signal }),
   setMediaArtHidden: (releaseId: number, hidden: boolean) =>
     request<MediaArtStateResponse>(`/api/covers/${releaseId}/media-art`, {
       method: "PUT",
