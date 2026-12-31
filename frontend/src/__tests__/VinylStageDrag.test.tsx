@@ -1761,6 +1761,39 @@ describe("VinylStage drag pull-out", () => {
     expect(screen.getByText("Gatefold artwork is unavailable.")).toBeInTheDocument();
   });
 
+  it("zooms the loaded gatefold to 2× and reopens at fit after closing", () => {
+    render(
+      <Harness gatefoldSrc="https://i.discogs.com/demo/left.jpg" gatefoldRightSrc="https://i.discogs.com/demo/right.jpg" />,
+    );
+    const button = screen.getByRole("button", { name: "Open gatefold" });
+    const dialog = button.parentElement!.querySelector("dialog")!;
+    dialog.showModal = () => dialog.setAttribute("open", "");
+    const openReady = () => {
+      fireEvent.click(button);
+      expect(screen.queryByRole("button", { name: "Zoom in (2×)" })).toBeNull();
+      fireEvent.load(screen.getByAltText("Test 3LP (right panel)"));
+      fireEvent.load(screen.getByAltText("Test 3LP (left panel)"));
+      const region = screen.getByRole("region", { name: "Gatefold" });
+      expect(region).toHaveAttribute("data-zoomed", "false");
+      return region;
+    };
+
+    const region = openReady();
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in (2×)" }));
+    expect(region).toHaveAccessibleName("Enlarged gatefold, scroll to pan");
+    expect(region).toHaveAttribute("data-zoomed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Fit gatefold" }));
+    expect(region).toHaveAccessibleName("Gatefold");
+    expect(region).toHaveAttribute("data-zoomed", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in (2×)" }));
+    dialog.removeAttribute("open");
+    fireEvent(dialog, new Event("close"));
+    expect(screen.queryByRole("region", { name: /gatefold/i })).toBeNull();
+    openReady();
+    expect(screen.getByRole("button", { name: "Zoom in (2×)" })).toBeInTheDocument();
+  });
+
   it("marks the CDs and DVDs packed with the vinyl so they draw smaller than the LP", () => {
     const boxSet = parseVinylPressing([
       { name: "Box Set", qty: "1", text: "", descriptions: ["Deluxe Edition"] },
