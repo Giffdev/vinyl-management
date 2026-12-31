@@ -2,10 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   __LIQUID_SIM_INTERNALS,
   acquireLiquidSim,
+  detectLiquidPerformanceTier,
   flipLiquidSim,
+  LIQUID_TIER_INTERVALS,
   pushLiquidMotion,
   renderLiquidSimFrame,
   renderStaticLiquidFrame,
+  resetLiquidPerformanceTierCache,
   resetLiquidSimRegistry,
 } from "../lib/liquidSim";
 import type { VinylDiscSpec } from "../lib/vinylPressing";
@@ -99,6 +102,42 @@ function centerOfMass(seed: string): { cx: number; cy: number; count: number } {
     sy += p.y[i];
   }
   return { cx: sx / p.x.length, cy: sy / p.x.length, count: p.x.length };
+}
+
+function mockNavigatorSpecs(specs: {
+  hardwareConcurrency?: number;
+  deviceMemory?: number;
+  saveData?: boolean;
+}) {
+  const nav = navigator as unknown as Record<string, unknown>;
+  const origDesc = {
+    hardwareConcurrency: Object.getOwnPropertyDescriptor(navigator, "hardwareConcurrency"),
+    deviceMemory: Object.getOwnPropertyDescriptor(navigator, "deviceMemory"),
+    connection: Object.getOwnPropertyDescriptor(navigator, "connection"),
+  };
+  Object.defineProperty(nav, "hardwareConcurrency", {
+    configurable: true,
+    value: specs.hardwareConcurrency,
+  });
+  Object.defineProperty(nav, "deviceMemory", {
+    configurable: true,
+    value: specs.deviceMemory,
+  });
+  Object.defineProperty(nav, "connection", {
+    configurable: true,
+    value: specs.saveData === undefined ? undefined : { saveData: specs.saveData },
+  });
+  resetLiquidPerformanceTierCache();
+  return () => {
+    for (const [key, desc] of Object.entries(origDesc)) {
+      if (desc) {
+        Object.defineProperty(nav, key, desc);
+      } else {
+        delete nav[key];
+      }
+    }
+    resetLiquidPerformanceTierCache();
+  };
 }
 
 describe("liquidSim", () => {
@@ -446,51 +485,249 @@ describe("liquidSim", () => {
     hSingle.release();
   });
 
-  it("paces idle liquid smoothly at ~30fps without freezing solid and wakes immediately to 60fps on pushLiquidMotion or flipLiquidSim", () => {
-    const seed = "idle-pace-wake-seed";
-    const handle = acquireLiquidSim(seed, MAGENTA_BLUE_DISC);
-    const onWake = vi.fn();
-    const unsub = handle.subscribeWake(onWake);
+  it("detects hardware performance tiers accurately from browser signals", () => {
+    // High-spec desktop / tablet
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 8, deviceMemory: 8 })).toBe("high");
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 12 })).toBe("high");
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 8, coarsePointer: true })).toBe("high");
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 6, deviceMemory: 8 })).toBe("high");
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 6, deviceMemory: 6 })).toBe("high");
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 6 })).toBe("high");
 
-    // Initially active (60fps window)
-    expect(handle.getTargetFrameIntervalMs()).toBe(__LIQUID_SIM_INTERNALS.FRAME_INTERVAL_ACTIVE_MS);
-    expect(handle.isIdleSettled()).toBe(false);
+    // Mid-range / unknown specs
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 6, deviceMemory: 4 })).toBe("balanced");
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 4 })).toBe("balanced");
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 4, deviceMemory: 4 })).toBe("balanced");
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 4, deviceMemory: 8 })).toBe("balanced");
+    expect(detectLiquidPerformanceTier({})).toBe("balanced");
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 0, deviceMemory: -1 })).toBe("balanced");
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: Number.NaN, deviceMemory: Number.POSITIVE_INFINITY })).toBe("balanced");
 
-    // Advance past active window (~1.5s) -> smooth <= 30fps idle interval (33.3ms)
-    for (let i = 0; i < 90; i++) {
-      handle.step(1 / 60);
+    // Constrained devices
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 16, deviceMemory: 32, saveData: true })).toBe("low");
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 2, deviceMemory: 8 })).toBe("low");
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 1 })).toBe("low");
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 8, deviceMemory: 2 })).toBe("low");
+    expect(detectLiquidPerformanceTier({ deviceMemory: 1 })).toBe("low");
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 4, deviceMemory: 3 })).toBe("low");
+    expect(detectLiquidPerformanceTier({ hardwareConcurrency: 4, deviceMemory: 2 })).toBe("low");
+  });
+
+  it("paces active and idle liquid according to all 3 hardware tiers and wakes on playback, pushLiquidMotion, or flipLiquidSim", () => {
+    const cases: Array<{
+      tier: "high" | "balanced" | "low";
+      specs: { hardwareConcurrency?: number; deviceMemory?: number; saveData?: boolean };
+    }> = [
+      { tier: "high", specs: { hardwareConcurrency: 8, deviceMemory: 8 } },
+      { tier: "balanced", specs: { hardwareConcurrency: 4, deviceMemory: 4 } },
+      { tier: "low", specs: { hardwareConcurrency: 2, deviceMemory: 2 } },
+    ];
+
+    for (const { tier, specs } of cases) {
+      resetLiquidSimRegistry();
+      const restore = mockNavigatorSpecs(specs);
+      try {
+        const seed = `idle-pace-wake-${tier}`;
+        const handle = acquireLiquidSim(seed, MAGENTA_BLUE_DISC);
+        const onWake = vi.fn();
+        const unsub = handle.subscribeWake(onWake);
+        const expected = LIQUID_TIER_INTERVALS[tier];
+
+        expect(handle.getEffectivePerformanceTier()).toBe(tier);
+        // Initially active window
+        expect(handle.getTargetFrameIntervalMs()).toBe(expected.activeMs);
+        expect(handle.getTargetFrameIntervalMs(true)).toBe(expected.activeMs);
+        expect(handle.isIdleSettled()).toBe(false);
+
+        // Advance past active window (~1.5s) -> tier-specific idle interval
+        for (let i = 0; i < 90; i++) {
+          handle.step(1 / 60);
+        }
+        expect(handle.getTargetFrameIntervalMs()).toBe(expected.idleMs);
+        expect(handle.getTargetFrameIntervalMs(true)).toBe(expected.activeMs);
+        expect(handle.isIdleSettled()).toBe(false);
+        expect(handle.getKineticEnergy()).toBeGreaterThan(0);
+
+        // Advance well past old 5.5s freeze horizon (~10s total) -> stays smoothly alive
+        for (let i = 0; i < 510; i++) {
+          handle.step(1 / 60);
+        }
+        expect(handle.isIdleSettled()).toBe(false);
+        expect(handle.getTargetFrameIntervalMs()).toBe(expected.idleMs);
+        expect(handle.getKineticEnergy()).toBeGreaterThan(0);
+
+        // pushLiquidMotion wakes immediately back into tier active interval
+        pushLiquidMotion(seed, { discAccelX: 4, discAccelY: 0, kickX: 0.4 });
+        expect(onWake).toHaveBeenCalledTimes(1);
+        expect(handle.isIdleSettled()).toBe(false);
+        expect(handle.getTargetFrameIntervalMs()).toBe(expected.activeMs);
+
+        // Return to idle pacing, then verify flipLiquidSim wakes immediately too
+        for (let i = 0; i < 180; i++) {
+          handle.step(1 / 60);
+        }
+        expect(handle.getTargetFrameIntervalMs()).toBe(expected.idleMs);
+        flipLiquidSim(seed, 1, true);
+        expect(onWake).toHaveBeenCalledTimes(2);
+        expect(handle.isIdleSettled()).toBe(false);
+        expect(handle.getTargetFrameIntervalMs()).toBe(expected.activeMs);
+
+        unsub();
+        handle.release();
+      } finally {
+        restore();
+      }
     }
-    expect(handle.getTargetFrameIntervalMs()).toBe(__LIQUID_SIM_INTERNALS.FRAME_INTERVAL_IDLE_MS);
-    expect(handle.getTargetFrameIntervalMs()).toBeGreaterThanOrEqual(33);
-    expect(handle.isIdleSettled()).toBe(false);
-    expect(handle.getKineticEnergy()).toBeGreaterThan(0);
+  });
 
-    // Advance well past old 5.5s freeze horizon (~10s total) -> stays smoothly alive at ~30fps, never freezing solid
-    for (let i = 0; i < 510; i++) {
-      handle.step(1 / 60);
+  it("self-throttles on sustained frame cost, ignores single GC spikes, and recovers with hysteresis without exceeding baseTier", () => {
+    const restoreHigh = mockNavigatorSpecs({ hardwareConcurrency: 8, deviceMemory: 8 });
+    try {
+      const hSpike = acquireLiquidSim("gc-spike-seed", MAGENTA_BLUE_DISC);
+      expect(hSpike.getEffectivePerformanceTier()).toBe("high");
+      // Single GC pause at 40ms must not downgrade
+      hSpike.reportFrameCost(40);
+      expect(hSpike.getEffectivePerformanceTier()).toBe("high");
+      // Ignore non-finite samples
+      hSpike.reportFrameCost(Number.NaN);
+      hSpike.reportFrameCost(Number.POSITIVE_INFINITY);
+      // Following fast frames decay EMA cleanly below downgrade threshold before sample 8
+      for (let i = 0; i < 7; i++) {
+        hSpike.reportFrameCost(2.0);
+      }
+      expect(hSpike.getEffectivePerformanceTier()).toBe("high");
+      hSpike.release();
+
+      // Sustained ~10ms frames step down from high -> balanced (sample 8 crosses 7.5ms)
+      const hStep = acquireLiquidSim("step-down-seed", MAGENTA_BLUE_DISC);
+      for (let i = 0; i < 8; i++) {
+        hStep.reportFrameCost(10);
+      }
+      expect(hStep.getEffectivePerformanceTier()).toBe("balanced");
+      expect(hStep.getTargetFrameIntervalMs(true)).toBe(LIQUID_TIER_INTERVALS.balanced.activeMs);
+
+      // Recovery balanced -> high requires 45 consecutive fast frames once EMA < 4.0ms
+      for (let i = 0; i < 40; i++) {
+        hStep.reportFrameCost(1.5);
+      }
+      // Still balanced before hold count reaches 45 (EMA took several frames to fall below 4.0ms)
+      expect(hStep.getEffectivePerformanceTier()).toBe("balanced");
+      let promotedAt = -1;
+      for (let i = 0; i < 30; i++) {
+        hStep.reportFrameCost(1.5);
+        if (hStep.getEffectivePerformanceTier() === "high" && promotedAt === -1) {
+          promotedAt = i;
+        }
+      }
+      expect(promotedAt).toBeGreaterThanOrEqual(0);
+      expect(hStep.getEffectivePerformanceTier()).toBe("high");
+
+      // Fast frames never push above baseTier
+      for (let i = 0; i < 100; i++) {
+        hStep.reportFrameCost(0.5);
+      }
+      expect(hStep.getEffectivePerformanceTier()).toBe("high");
+
+      // Sustained ~14ms frames drop directly to low
+      for (let i = 0; i < 12; i++) {
+        hStep.reportFrameCost(14);
+      }
+      expect(hStep.getEffectivePerformanceTier()).toBe("low");
+      expect(hStep.getTargetFrameIntervalMs(true)).toBe(LIQUID_TIER_INTERVALS.low.activeMs);
+
+      // Recovering from low with 1.5ms frames promotes low -> balanced first, then balanced -> high
+      let sawBalanced = false;
+      let sawHigh = false;
+      for (let i = 0; i < 120; i++) {
+        hStep.reportFrameCost(1.5);
+        const cur = hStep.getEffectivePerformanceTier();
+        if (cur === "balanced") sawBalanced = true;
+        if (sawBalanced && cur === "high") sawHigh = true;
+      }
+      expect(sawBalanced).toBe(true);
+      expect(sawHigh).toBe(true);
+
+      // Verify exact 45-frame hold hysteresis once EMA drops below 4.0ms
+      const hHold = acquireLiquidSim("hold-exact-seed", MAGENTA_BLUE_DISC);
+      let ema = 2.0;
+      for (let i = 0; i < 8; i++) {
+        hHold.reportFrameCost(10);
+        ema = ema * 0.85 + 10 * 0.15;
+      }
+      expect(hHold.getEffectivePerformanceTier()).toBe("balanced");
+      // Step until EMA crosses below 4.0ms and count exact hold frames
+      let holdFrames = 0;
+      while (ema >= __LIQUID_SIM_INTERNALS.WORK_RECOVER_HIGH_MS) {
+        hHold.reportFrameCost(1.5);
+        ema = ema * 0.85 + 1.5 * 0.15;
+        if (ema < __LIQUID_SIM_INTERNALS.WORK_RECOVER_HIGH_MS) {
+          holdFrames = 1;
+        }
+      }
+      expect(hHold.getEffectivePerformanceTier()).toBe("balanced");
+      // First 43 more frames (44 total < 4.0ms) must stay balanced
+      for (let i = holdFrames; i < __LIQUID_SIM_INTERNALS.WORK_RECOVER_HOLD_FRAMES - 1; i++) {
+        hHold.reportFrameCost(1.5);
+        expect(hHold.getEffectivePerformanceTier()).toBe("balanced");
+      }
+      // 45th frame promotes to high
+      hHold.reportFrameCost(1.5);
+      expect(hHold.getEffectivePerformanceTier()).toBe("high");
+      hHold.release();
+      hStep.release();
+    } finally {
+      restoreHigh();
     }
-    expect(handle.isIdleSettled()).toBe(false);
-    expect(handle.getTargetFrameIntervalMs()).toBe(__LIQUID_SIM_INTERNALS.FRAME_INTERVAL_IDLE_MS);
-    expect(handle.getKineticEnergy()).toBeGreaterThan(0);
 
-    // pushLiquidMotion wakes immediately back into 60fps active window
-    pushLiquidMotion(seed, { discAccelX: 4, discAccelY: 0, kickX: 0.4 });
-    expect(onWake).toHaveBeenCalledTimes(1);
-    expect(handle.isIdleSettled()).toBe(false);
-    expect(handle.getTargetFrameIntervalMs()).toBe(__LIQUID_SIM_INTERNALS.FRAME_INTERVAL_ACTIVE_MS);
-
-    // Return to idle ~30fps pacing, then verify flipLiquidSim wakes immediately back to 60fps too
-    for (let i = 0; i < 180; i++) {
-      handle.step(1 / 60);
+    // Balanced baseTier never promotes above balanced even with 100 fast frames
+    const restoreBalanced = mockNavigatorSpecs({ hardwareConcurrency: 4, deviceMemory: 4 });
+    try {
+      const hBal = acquireLiquidSim("balanced-cap-seed", MAGENTA_BLUE_DISC);
+      expect(hBal.getEffectivePerformanceTier()).toBe("balanced");
+      for (let i = 0; i < 12; i++) {
+        hBal.reportFrameCost(14);
+      }
+      expect(hBal.getEffectivePerformanceTier()).toBe("low");
+      for (let i = 0; i < 120; i++) {
+        hBal.reportFrameCost(1.0);
+      }
+      expect(hBal.getEffectivePerformanceTier()).toBe("balanced");
+      hBal.release();
+    } finally {
+      restoreBalanced();
     }
-    expect(handle.getTargetFrameIntervalMs()).toBe(__LIQUID_SIM_INTERNALS.FRAME_INTERVAL_IDLE_MS);
-    expect(handle.isIdleSettled()).toBe(false);
-    flipLiquidSim(seed, 1, true);
-    expect(onWake).toHaveBeenCalledTimes(2);
-    expect(handle.isIdleSettled()).toBe(false);
-    expect(handle.getTargetFrameIntervalMs()).toBe(__LIQUID_SIM_INTERNALS.FRAME_INTERVAL_ACTIVE_MS);
+  });
 
-    unsub();
+  it("steps cleanly at 120Hz (8.33ms ticks) with strict annular containment and finite stability", () => {
+    const seed = "hz-120-stability-seed";
+    const handle = acquireLiquidSim(seed, CLEAR_WHITE_DISC);
+    const p = __LIQUID_SIM_INTERNALS.getParticles(seed)!;
+
+    let prevX = p.x[0];
+    let prevY = p.y[0];
+    let movedTicks = 0;
+    const totalTicks = 240;
+
+    for (let i = 0; i < totalTicks; i++) {
+      const nowMs = 1000 + i * (1000 / 120);
+      handle.stepAt(nowMs, 1 / 120);
+      if (p.x[0] !== prevX || p.y[0] !== prevY) {
+        movedTicks += 1;
+      }
+      prevX = p.x[0];
+      prevY = p.y[0];
+
+      for (let j = 0; j < p.x.length; j++) {
+        expect(Number.isFinite(p.x[j])).toBe(true);
+        expect(Number.isFinite(p.y[j])).toBe(true);
+        const r = Math.hypot(p.x[j], p.y[j]);
+        expect(r).toBeGreaterThanOrEqual(__LIQUID_SIM_INTERNALS.R_PARTICLE_MIN - 1e-4);
+        expect(r).toBeLessThanOrEqual(__LIQUID_SIM_INTERNALS.R_PARTICLE_MAX + 1e-4);
+      }
+    }
+
+    // Every 8.33ms tick after the first must actually advance physics (dedupe guard is 2.5ms)
+    expect(movedTicks).toBeGreaterThan(totalTicks - 5);
     handle.release();
   });
 

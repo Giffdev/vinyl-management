@@ -8,6 +8,89 @@ export interface LiquidMotionInput {
   kickY?: number;
 }
 
+export type LiquidPerformanceTier = "high" | "balanced" | "low";
+
+export interface LiquidEnvSignals {
+  hardwareConcurrency?: number;
+  deviceMemory?: number;
+  saveData?: boolean;
+  coarsePointer?: boolean;
+}
+
+export const LIQUID_TIER_INTERVALS: Record<
+  LiquidPerformanceTier,
+  { activeMs: number; idleMs: number }
+> = {
+  high: { activeMs: 0, idleMs: 16 },
+  balanced: { activeMs: 16, idleMs: 22 },
+  low: { activeMs: 25, idleMs: 33.3 },
+};
+
+let cachedPerformanceTier: LiquidPerformanceTier | null = null;
+
+function positiveFiniteOrUndefined(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined;
+}
+
+function readBrowserLiquidEnv(): LiquidEnvSignals {
+  const nav =
+    typeof navigator !== "undefined"
+      ? (navigator as {
+          hardwareConcurrency?: number;
+          deviceMemory?: number;
+          connection?: { saveData?: boolean };
+        })
+      : undefined;
+  let coarsePointer: boolean | undefined;
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    coarsePointer = window.matchMedia("(pointer: coarse)")?.matches;
+  }
+  return {
+    hardwareConcurrency: nav?.hardwareConcurrency,
+    deviceMemory: nav?.deviceMemory,
+    saveData: nav?.connection?.saveData,
+    coarsePointer,
+  };
+}
+
+export function detectLiquidPerformanceTier(env?: LiquidEnvSignals): LiquidPerformanceTier {
+  const useCache = env === undefined;
+  if (useCache && cachedPerformanceTier !== null) {
+    return cachedPerformanceTier;
+  }
+
+  const signals = env ?? readBrowserLiquidEnv();
+  const cores = positiveFiniteOrUndefined(signals.hardwareConcurrency);
+  const mem = positiveFiniteOrUndefined(signals.deviceMemory);
+  const saveData = signals.saveData === true;
+
+  let tier: LiquidPerformanceTier;
+  if (
+    saveData ||
+    (cores !== undefined && cores <= 2) ||
+    (mem !== undefined && mem <= 2) ||
+    (cores !== undefined && cores <= 4 && mem !== undefined && mem <= 3)
+  ) {
+    tier = "low";
+  } else if (
+    (cores !== undefined && cores >= 8) ||
+    (cores !== undefined && cores >= 6 && (mem === undefined || mem >= 6))
+  ) {
+    tier = "high";
+  } else {
+    tier = "balanced";
+  }
+
+  if (useCache) {
+    cachedPerformanceTier = tier;
+  }
+  return tier;
+}
+
+export function resetLiquidPerformanceTierCache(): void {
+  cachedPerformanceTier = null;
+}
+
 export interface LiquidSimHandle {
   readonly seed: string;
   step(dtSec: number): void;
@@ -15,7 +98,9 @@ export interface LiquidSimHandle {
   render(ctx: CanvasRenderingContext2D, size: number): void;
   applyMotion(input: LiquidMotionInput): void;
   getKineticEnergy(): number;
-  getTargetFrameIntervalMs(): number;
+  getTargetFrameIntervalMs(isPlaying?: boolean): number;
+  reportFrameCost(workMs: number): void;
+  getEffectivePerformanceTier(): LiquidPerformanceTier;
   isIdleSettled(): boolean;
   wake(): void;
   subscribeWake(cb: () => void): () => void;
@@ -44,8 +129,13 @@ const MAX_INERTIAL_ACCEL = 24;
 const MAX_KICK = 5.5;
 const GRACE_PERIOD_MS = 400;
 const ACTIVE_WINDOW_SEC = 1.2;
-const FRAME_INTERVAL_ACTIVE_MS = 16;
-const FRAME_INTERVAL_IDLE_MS = 33.3;
+const STEP_DEDUPE_MS = 2.5;
+const WORK_MIN_SAMPLES = 8;
+const WORK_DOWNGRADE_LOW_MS = 12.5;
+const WORK_DOWNGRADE_STEP_MS = 7.5;
+const WORK_RECOVER_BALANCED_MS = 5.5;
+const WORK_RECOVER_HIGH_MS = 4.0;
+const WORK_RECOVER_HOLD_FRAMES = 45;
 
 // Particle count for unified cohesive liquid pocket simulation.
 const LIQUID_PARTICLE_COUNT = 115;
@@ -294,6 +384,13 @@ class LiquidSimCore {
   private fieldDirty = true;
   private readonly wakeListeners = new Set<() => void>();
 
+  // Adaptive frame-cost self-throttling state.
+  private emaWorkMs = 2.0;
+  private workSamples = 0;
+  private readonly baseTier: LiquidPerformanceTier;
+  private effectiveTier: LiquidPerformanceTier;
+  private tierHoldFrames = 0;
+
   // Offscreen metaball rasterizer buffers (lazily created only when rendering).
   private readonly field = new Float32Array(FIELD_PIXELS);
   private offscreenCanvas: HTMLCanvasElement | null = null;
@@ -307,6 +404,8 @@ class LiquidSimCore {
     this.count = this.params.count;
     this.palette = buildPalette(disc);
     this.colorSig = this.makeColorSig(disc);
+    this.baseTier = detectLiquidPerformanceTier();
+    this.effectiveTier = this.baseTier;
 
     this.x = new Float32Array(this.count);
     this.y = new Float32Array(this.count);
@@ -460,17 +559,65 @@ class LiquidSimCore {
     return this.count > 0 ? sumSq / this.count : 0;
   }
 
-  getTargetFrameIntervalMs(): number {
+  reportFrameCost(workMs: number): void {
+    if (!Number.isFinite(workMs)) return;
+    const clamped = clamp(workMs, 0, 100);
+    this.emaWorkMs = this.emaWorkMs * 0.85 + clamped * 0.15;
+    this.workSamples += 1;
+    if (this.workSamples < WORK_MIN_SAMPLES) return;
+
+    if (this.emaWorkMs > WORK_DOWNGRADE_LOW_MS) {
+      this.effectiveTier = "low";
+      this.tierHoldFrames = 0;
+    } else if (this.emaWorkMs > WORK_DOWNGRADE_STEP_MS) {
+      if (this.effectiveTier === "high") {
+        this.effectiveTier = "balanced";
+      } else if (this.effectiveTier === "balanced") {
+        this.effectiveTier = "low";
+      }
+      this.tierHoldFrames = 0;
+    } else if (
+      this.effectiveTier === "low" &&
+      this.baseTier !== "low" &&
+      this.emaWorkMs < WORK_RECOVER_BALANCED_MS
+    ) {
+      this.tierHoldFrames += 1;
+      if (this.tierHoldFrames >= WORK_RECOVER_HOLD_FRAMES) {
+        this.effectiveTier = "balanced";
+        this.tierHoldFrames = 0;
+      }
+    } else if (
+      this.effectiveTier === "balanced" &&
+      this.baseTier === "high" &&
+      this.emaWorkMs < WORK_RECOVER_HIGH_MS
+    ) {
+      this.tierHoldFrames += 1;
+      if (this.tierHoldFrames >= WORK_RECOVER_HOLD_FRAMES) {
+        this.effectiveTier = "high";
+        this.tierHoldFrames = 0;
+      }
+    } else {
+      this.tierHoldFrames = 0;
+    }
+  }
+
+  getEffectivePerformanceTier(): LiquidPerformanceTier {
+    return this.effectiveTier;
+  }
+
+  getTargetFrameIntervalMs(isPlaying = false): number {
+    const { activeMs, idleMs } = LIQUID_TIER_INTERVALS[this.effectiveTier];
     if (
+      isPlaying ||
       this.extAccelX !== 0 ||
       this.extAccelY !== 0 ||
       this.pendingKickX !== 0 ||
       this.pendingKickY !== 0 ||
       this.quietSimSec < ACTIVE_WINDOW_SEC
     ) {
-      return FRAME_INTERVAL_ACTIVE_MS;
+      return activeMs;
     }
-    return FRAME_INTERVAL_IDLE_MS;
+    return idleMs;
   }
 
   isIdleSettled(): boolean {
@@ -478,7 +625,7 @@ class LiquidSimCore {
   }
 
   stepAt(frameNowMs: number, dtSec: number): void {
-    if (Number.isFinite(frameNowMs) && Math.abs(frameNowMs - this.lastStepNow) < 4) {
+    if (Number.isFinite(frameNowMs) && Math.abs(frameNowMs - this.lastStepNow) < STEP_DEDUPE_MS) {
       return;
     }
     this.lastStepNow = frameNowMs;
@@ -1176,8 +1323,14 @@ export function acquireLiquidSim(seed: string, disc: VinylDiscSpec): LiquidSimHa
     getKineticEnergy(): number {
       return entry.sim.getKineticEnergy();
     },
-    getTargetFrameIntervalMs(): number {
-      return entry.sim.getTargetFrameIntervalMs();
+    getTargetFrameIntervalMs(isPlaying?: boolean): number {
+      return entry.sim.getTargetFrameIntervalMs(isPlaying);
+    },
+    reportFrameCost(workMs: number): void {
+      entry.sim.reportFrameCost(workMs);
+    },
+    getEffectivePerformanceTier(): LiquidPerformanceTier {
+      return entry.sim.getEffectivePerformanceTier();
     },
     isIdleSettled(): boolean {
       return entry.sim.isIdleSettled();
@@ -1273,6 +1426,7 @@ export function resetLiquidSimRegistry(): void {
     entry.sim.dispose();
   }
   simRegistry.clear();
+  resetLiquidPerformanceTierCache();
 }
 
 // Export internal constants for deterministic physics unit testing without widening public API.
@@ -1284,8 +1438,15 @@ export const __LIQUID_SIM_INTERNALS = {
   LIQUID_PARTICLE_COUNT,
   GRACE_PERIOD_MS,
   ACTIVE_WINDOW_SEC,
-  FRAME_INTERVAL_ACTIVE_MS,
-  FRAME_INTERVAL_IDLE_MS,
+  STEP_DEDUPE_MS,
+  LIQUID_TIER_INTERVALS,
+  WORK_MIN_SAMPLES,
+  WORK_DOWNGRADE_LOW_MS,
+  WORK_DOWNGRADE_STEP_MS,
+  WORK_RECOVER_BALANCED_MS,
+  WORK_RECOVER_HIGH_MS,
+  WORK_RECOVER_HOLD_FRAMES,
+  resetLiquidPerformanceTierCache,
   getRegistrySize(): number {
     return simRegistry.size;
   },

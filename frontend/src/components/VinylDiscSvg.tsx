@@ -913,10 +913,8 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
         wasPausedOrSuspended = true;
         return;
       }
-      const minInterval = activePlaybackRef.current
-        ? 16
-        : handle.getTargetFrameIntervalMs();
-      if (!wasPausedOrSuspended && now - lastRenderTime < minInterval - 1) {
+      const minInterval = handle.getTargetFrameIntervalMs(activePlaybackRef.current);
+      if (minInterval > 0 && !wasPausedOrSuspended && now - lastRenderTime < minInterval - 1) {
         rafId = window.requestAnimationFrame(tick);
         return;
       }
@@ -929,8 +927,10 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
         const dt = Math.min(0.033, Math.max(0, (now - lastTime) / 1000));
         lastTime = now;
         lastRenderTime = now;
+        const t0 = performance.now();
         handle.stepAt(now, dt > 0 ? dt : 1 / 60);
         handle.render(ctx!, size);
+        handle.reportFrameCost(performance.now() - t0);
       }
       rafId = window.requestAnimationFrame(tick);
     };
