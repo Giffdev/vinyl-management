@@ -44,6 +44,7 @@ import {
 } from "../lib/releaseGradient";
 import { findReleaseCardInSafeViewport } from "../lib/transitionOrigin";
 import { prefersReducedMotion } from "../lib/useAnimatedMount";
+import { cancelTrackedAnimations, handoffFromLivePose } from "../lib/waapiHandoff";
 import {
   type AutoAdvanceEvent,
   buildAlbumPreviewQueue,
@@ -116,60 +117,46 @@ function animateThicknessChildren(
   durationMs: number,
 ): void {
   if (typeof Element === "undefined" || typeof Element.prototype.animate !== "function") return;
-  const opts: KeyframeAnimationOptions = { duration: durationMs, easing: "linear", fill: "both" };
-  const animateChild = (selector: string, frames: Keyframe[]) => {
+  const isOpen = direction === "open";
+  const apply = (selector: string, flatTf: string, fullTf: string, openDelayOffset = 0.22) => {
     const el = coverEl.querySelector<HTMLElement>(selector);
     if (!el || typeof el.animate !== "function") return;
-    el.getAnimations?.().forEach((a) => a.cancel());
-    el.animate(frames, opts);
+    if (isOpen) {
+      cancelTrackedAnimations(el);
+      el.style.opacity = "0";
+      el.style.transform = flatTf;
+      const anim = el.animate(
+        [
+          { transform: flatTf, opacity: 0, offset: 0 },
+          { transform: flatTf, opacity: 0, offset: openDelayOffset },
+          { transform: fullTf, opacity: 1, offset: 0.94 },
+          { transform: fullTf, opacity: 1, offset: 1 },
+        ],
+        { duration: durationMs, easing: "linear", fill: "forwards" },
+      );
+      anim.onfinish = () => {
+        el.style.opacity = "";
+        el.style.transform = "";
+        cancelTrackedAnimations(el);
+      };
+    } else {
+      handoffFromLivePose(
+        el,
+        (live) => [
+          { transform: live.transform, opacity: live.opacity, offset: 0 },
+          { transform: flatTf, opacity: 0, offset: 0.72 },
+          { transform: flatTf, opacity: 0, offset: 1 },
+        ],
+        { duration: durationMs, easing: "linear", fill: "forwards" },
+        { fallbackTransform: fullTf, fallbackOpacity: 1 },
+      );
+    }
   };
   if (packaging === "2lp" || packaging === "3lp") {
-    animateChild(
-      ".pkg-edge-right",
-      direction === "open"
-        ? [
-            { transform: "scaleX(0)", opacity: 0, offset: 0 },
-            { transform: "scaleX(0)", opacity: 0, offset: 0.22 },
-            { transform: "scaleX(1)", opacity: 1, offset: 0.94 },
-            { transform: "scaleX(1)", opacity: 1, offset: 1 },
-          ]
-        : [
-            { transform: "scaleX(1)", opacity: 1, offset: 0 },
-            { transform: "scaleX(0)", opacity: 0, offset: 0.72 },
-            { transform: "scaleX(0)", opacity: 0, offset: 1 },
-          ],
-    );
+    apply(".pkg-edge-right", "scaleX(0)", "scaleX(1)");
   } else if (packaging === "boxset") {
-    animateChild(
-      ".pkg-spine",
-      direction === "open"
-        ? [
-            { transform: "scaleX(0)", opacity: 0, offset: 0 },
-            { transform: "scaleX(0)", opacity: 0, offset: 0.2 },
-            { transform: "scaleX(1)", opacity: 1, offset: 0.94 },
-            { transform: "scaleX(1)", opacity: 1, offset: 1 },
-          ]
-        : [
-            { transform: "scaleX(1)", opacity: 1, offset: 0 },
-            { transform: "scaleX(0)", opacity: 0, offset: 0.72 },
-            { transform: "scaleX(0)", opacity: 0, offset: 1 },
-          ],
-    );
-    animateChild(
-      ".pkg-top-lid",
-      direction === "open"
-        ? [
-            { transform: "scaleY(0)", opacity: 0, offset: 0 },
-            { transform: "scaleY(0)", opacity: 0, offset: 0.22 },
-            { transform: "scaleY(1)", opacity: 1, offset: 0.94 },
-            { transform: "scaleY(1)", opacity: 1, offset: 1 },
-          ]
-        : [
-            { transform: "scaleY(1)", opacity: 1, offset: 0 },
-            { transform: "scaleY(0)", opacity: 0, offset: 0.72 },
-            { transform: "scaleY(0)", opacity: 0, offset: 1 },
-          ],
-    );
+    apply(".pkg-spine", "scaleX(0)", "scaleX(1)", 0.2);
+    apply(".pkg-top-lid", "scaleY(0)", "scaleY(1)");
   }
 }
 
@@ -1475,16 +1462,30 @@ export function ShowcaseReleaseDetail({
                 isSpinningPlaying ? "playing" : isLoadedPlaying ? "paused" : undefined
               }
               onClick={() => handleSelectDisc(idx)}
+              style={
+                selected
+                  ? {
+                      borderColor: "var(--detail-accent)",
+                      backgroundColor:
+                        "color-mix(in srgb, var(--detail-accent) 20%, transparent)",
+                    }
+                  : isLoadedPlaying
+                    ? {
+                        borderColor:
+                          "color-mix(in srgb, var(--detail-accent) 55%, transparent)",
+                        backgroundColor:
+                          "color-mix(in srgb, var(--detail-accent) 10%, transparent)",
+                      }
+                    : undefined
+              }
               className={`inline-flex shrink-0 items-center rounded-[2px] border font-mono uppercase tracking-[0.06em] transition ${
                 isFocusedSwitcher
                   ? "gap-1 px-1.5 py-1 text-[9.5px]"
                   : "gap-1.5 px-2 py-1 text-[9.8px]"
               } ${
-                selected
-                  ? "border-[var(--detail-accent)] bg-[var(--detail-accent)]/20 text-[#f6f1e8]"
-                  : isLoadedPlaying
-                    ? "border-[var(--detail-accent)]/55 bg-[var(--detail-accent)]/10 text-[#f6f1e8]"
-                    : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
+                selected || isLoadedPlaying
+                  ? "text-[#f6f1e8]"
+                  : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
               }`}
             >
               {!pressing.hasDisc ? null : isLoadedPlaying ? (
@@ -1519,11 +1520,20 @@ export function ShowcaseReleaseDetail({
               }
               setShowAllTracks(true);
             }}
+            style={
+              showAllTracks
+                ? {
+                    borderColor: "var(--detail-accent)",
+                    backgroundColor:
+                      "color-mix(in srgb, var(--detail-accent) 20%, transparent)",
+                  }
+                : undefined
+            }
             className={`inline-flex shrink-0 items-center rounded-[2px] border font-mono uppercase tracking-[0.06em] transition ${
               isFocusedSwitcher ? "px-1.5 py-1 text-[9.5px]" : "px-2 py-1 text-[9.8px]"
             } ${
               showAllTracks
-                ? "border-[var(--detail-accent)] bg-[var(--detail-accent)]/20 text-[#f6f1e8]"
+                ? "text-[#f6f1e8]"
                 : "border-[rgba(246,241,232,0.16)] bg-[rgba(15,12,10,0.28)] text-[rgba(246,241,232,0.72)] hover:border-[rgba(246,241,232,0.34)] hover:text-[#f6f1e8]"
             }`}
           >
@@ -1977,7 +1987,15 @@ export function ShowcaseReleaseDetail({
                             {discOfTotal(pressing, shownDiscIdx)}
                           </span>
                           {shownSidesLabel && (
-                            <span className="rounded-[2px] border border-[var(--detail-accent)]/40 bg-[var(--detail-accent)]/12 px-1.5 py-px text-[9px]">
+                            <span
+                              className="rounded-[2px] border px-1.5 py-px text-[9px]"
+                              style={{
+                                borderColor:
+                                  "color-mix(in srgb, var(--detail-accent) 40%, transparent)",
+                                backgroundColor:
+                                  "color-mix(in srgb, var(--detail-accent) 15%, transparent)",
+                              }}
+                            >
                               Side {shownSidesLabel}
                             </span>
                           )}
