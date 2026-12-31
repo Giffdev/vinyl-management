@@ -11,6 +11,8 @@ import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Layout } from "../components/Layout";
+import { api } from "../lib/api";
+import { rememberReleaseDetail } from "../lib/releaseDetailCache";
 import { buildReleaseThemeColor, DEFAULT_ROOM_THEME_COLOR } from "../lib/releaseGradient";
 import { useGlobalTrackPreview } from "../lib/useTrackPreviewAudio";
 import { ReleaseDetailPage } from "../pages/ReleaseDetailPage";
@@ -424,6 +426,81 @@ describe("ReleaseDetailPage", () => {
 
     await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
     expect(onBack).toHaveBeenCalledTimes(2);
+  });
+
+  const renderDemoRecord = () =>
+    render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+  const DEMO_RECORD: ReleaseDetail = {
+    ...DETAIL,
+    title: "Demo Album",
+    artists: ["Demo Artist"],
+    cover_image: null,
+    thumb: null,
+    back_cover_image: "https://img.example/demo-back.jpg",
+    notes_text: "Demo note",
+  };
+  const BONUS_TRACK = { position: "A2", title: "Demo Bonus Track", duration: "2:00", type: "track" };
+
+  it("reopens a record from its cached detail at once and refreshes it in the background", async () => {
+    let resolveRefresh!: (detail: ReleaseDetail) => void;
+    const getRelease = vi
+      .spyOn(api, "getRelease")
+      .mockResolvedValueOnce(DEMO_RECORD)
+      .mockReturnValue(new Promise<ReleaseDetail>((resolve) => (resolveRefresh = resolve)));
+
+    const firstOpen = renderDemoRecord();
+    expect(await screen.findByRole("button", { name: "Show back cover" })).toBeInTheDocument();
+    firstOpen.unmount();
+
+    renderDemoRecord();
+    expect(screen.getByRole("button", { name: "Show back cover" })).toBeInTheDocument();
+    expect(getRelease).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Demo Bonus Track")).toBeNull();
+
+    await act(async () =>
+      resolveRefresh({ ...DEMO_RECORD, tracklist: [...DEMO_RECORD.tracklist, BONUS_TRACK] }),
+    );
+    expect(await screen.findByText("Demo Bonus Track")).toBeInTheDocument();
+  });
+
+  it("keeps a note the user is typing when the background refresh of a cached record lands", async () => {
+    rememberReleaseDetail(DEMO_RECORD);
+    let resolveRefresh!: (detail: ReleaseDetail) => void;
+    vi.spyOn(api, "getRelease").mockReturnValue(
+      new Promise<ReleaseDetail>((resolve) => (resolveRefresh = resolve)),
+    );
+    const user = userEvent.setup();
+    renderDemoRecord();
+
+    await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
+    const notesInput = screen.getByLabelText("Discogs Notes (Field 3)");
+    expect(notesInput).toHaveValue("Demo note");
+    await user.clear(notesInput);
+    await user.type(notesInput, "Draft in progress");
+
+    await act(async () =>
+      resolveRefresh({
+        ...DEMO_RECORD,
+        notes_text: "Changed elsewhere",
+        tracklist: [...DEMO_RECORD.tracklist, BONUS_TRACK],
+      }),
+    );
+    expect(screen.getByLabelText("Discogs Notes (Field 3)")).toHaveValue("Draft in progress");
+    await user.click(screen.getByRole("button", { name: /^Overview$/i }));
+    expect(await screen.findByText("Demo Bonus Track")).toBeInTheDocument();
   });
 
   it("edits and removes archived receipts inside Manage & Ledger", async () => {
