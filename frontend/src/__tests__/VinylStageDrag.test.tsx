@@ -956,6 +956,111 @@ describe("VinylStage drag pull-out", () => {
     expect(flipper0.getAttribute("data-disc-face")).toBe("front");
   });
 
+  it("smoothly unwinds or reverses disc flips when interrupted mid-Phase-1, mid-Phase-2, or mid-unwind", () => {
+    const { container } = render(<Harness />);
+    finishFanOut();
+
+    const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+    const flipper0 = disc0.querySelector<HTMLElement>(".vinyl-disc-flipper")!;
+
+    // Pull disc 0 out to front face first
+    fireEvent.click(screen.getByTestId("ctrl-d0-front"));
+    act(() => {
+      vi.advanceTimersByTime(420);
+    });
+
+    const parseDeg = (tf: string | undefined) => {
+      const m = /rotateY\((-?[\d.]+)deg\)/.exec(String(tf ?? ""));
+      return m ? Number(m[1]) : 0;
+    };
+
+    // 1. Mid-Phase-1 reversal (shown === target): unwinds from live positive angle back to 0deg without swapping to Side B
+    const beforeP1 = animRecords.length;
+    fireEvent.click(screen.getByTestId("ctrl-d0-back"));
+    const p1 = animRecords.slice(beforeP1).filter((r) => r.el === flipper0)[0];
+    expect(p1).toBeDefined();
+    p1.anim.currentTime = 205;
+    let p1CancelledAfterUnwind = false;
+    const beforeUnwind = animRecords.length;
+    p1.cancel.mockImplementation(() => {
+      p1.cancelled = true;
+      p1CancelledAfterUnwind = animRecords.slice(beforeUnwind).some((r) => r.el === flipper0);
+    });
+
+    fireEvent.click(screen.getByTestId("ctrl-d0-front"));
+    expect(p1CancelledAfterUnwind).toBe(true);
+    const unwind = animRecords.slice(beforeUnwind).filter((r) => r.el === flipper0)[0];
+    expect(unwind).toBeDefined();
+    const unwindFromDeg = parseDeg(unwind.keyframes[0].transform as string);
+    expect(unwindFromDeg).toBeGreaterThan(10);
+    expect(unwindFromDeg).toBeLessThan(89);
+    expect(unwind.keyframes[1].transform).toBe("rotateY(0deg) scale(1)");
+    expect(unwind.options.easing).toBe("cubic-bezier(0, 0, 0.58, 1)");
+    expect(flipper0.getAttribute("data-disc-face")).toBe("front");
+    expect(flipper0.textContent).toContain("SIDE A");
+
+    // 3. Triple-click mid-unwind resumption: resumes smoothly toward +89deg from live unwind angle
+    unwind.anim.currentTime = 60;
+    let unwindCancelledAfterResume = false;
+    const beforeResume = animRecords.length;
+    unwind.cancel.mockImplementation(() => {
+      unwind.cancelled = true;
+      unwindCancelledAfterResume = animRecords.slice(beforeResume).some((r) => r.el === flipper0);
+    });
+    fireEvent.click(screen.getByTestId("ctrl-d0-back"));
+    expect(unwindCancelledAfterResume).toBe(true);
+    const resumeP1 = animRecords.slice(beforeResume).filter((r) => r.el === flipper0)[0];
+    expect(resumeP1).toBeDefined();
+    const resumeFromDeg = parseDeg(resumeP1.keyframes[0].transform as string);
+    expect(resumeFromDeg).toBeGreaterThan(0.5);
+    expect(resumeFromDeg).toBeLessThan(unwindFromDeg);
+    expect(resumeP1.keyframes[1].transform).toBe("rotateY(89deg) scale(1.03)");
+    expect(Number(resumeP1.options.duration)).toBeLessThan(410);
+
+    // Complete resumed Phase 1 -> now showing Side B in Phase 2 (-89deg -> 0deg)
+    const beforeP2 = animRecords.length;
+    act(() => {
+      resumeP1.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    const p2 = animRecords.slice(beforeP2).filter((r) => r.el === flipper0)[0];
+    expect(p2).toBeDefined();
+    expect(flipper0.getAttribute("data-disc-face")).toBe("back");
+    expect(flipper0.textContent).toContain("SIDE B");
+
+    // 2. Mid-Phase-2 reversal (shown !== target): reverses from live negative angle toward -89deg
+    p2.anim.currentTime = 150;
+    let p2CancelledAfterRev = false;
+    const beforeRev = animRecords.length;
+    p2.cancel.mockImplementation(() => {
+      p2.cancelled = true;
+      p2CancelledAfterRev = animRecords.slice(beforeRev).some((r) => r.el === flipper0);
+    });
+    fireEvent.click(screen.getByTestId("ctrl-d0-front"));
+    expect(p2CancelledAfterRev).toBe(true);
+    const revP1 = animRecords.slice(beforeRev).filter((r) => r.el === flipper0)[0];
+    expect(revP1).toBeDefined();
+    const revFromDeg = parseDeg(revP1.keyframes[0].transform as string);
+    expect(revFromDeg).toBeLessThan(-10);
+    expect(revFromDeg).toBeGreaterThan(-89);
+    expect(revP1.keyframes[1].transform).toBe("rotateY(-89deg) scale(1.03)");
+    expect(Number(revP1.options.duration)).toBeLessThan(410);
+
+    const beforeFinalP2 = animRecords.length;
+    act(() => {
+      revP1.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    const finalP2 = animRecords.slice(beforeFinalP2).filter((r) => r.el === flipper0)[0];
+    expect(finalP2).toBeDefined();
+    expect(finalP2.keyframes[0].transform).toBe("rotateY(89deg) scale(1.03)");
+    expect(finalP2.keyframes[1].transform).toBe("rotateY(0deg) scale(1)");
+    act(() => {
+      finalP2.anim.onfinish?.({} as AnimationPlaybackEvent);
+    });
+    expect(flipper0.getAttribute("data-disc-face")).toBe("front");
+    expect(flipper0.textContent).toContain("SIDE A");
+    expect(flipper0.style.transform).toBe("");
+  });
+
   it("updates rotor playback rate per disc (9.5x playing vs 1x idle/paused/ended) and exposes data-disc-spinning", () => {
     const { container } = render(<Harness />);
     finishFanOut();

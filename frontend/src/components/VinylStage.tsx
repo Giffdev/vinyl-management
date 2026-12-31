@@ -474,6 +474,20 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const flipTimersRef = useRef<Record<number, number>>({});
   const flipAnimsRef = useRef<Record<number, Animation | null>>({});
   const flipTokensRef = useRef<Record<number, number>>({});
+  const flipRunsRef = useRef<
+    Record<
+      number,
+      {
+        phase: 1 | 2;
+        fromDeg: number;
+        toDeg: number;
+        fromScale: number;
+        toScale: number;
+        startPerfMs: number;
+        durationMs: number;
+      }
+    >
+  >({});
   const lastScheduledFaceRef = useRef<Record<number, DiscFace>>({});
   const prevFlipActiveIdxRef = useRef<number>(-1);
   const prevFlipReleaseIdRef = useRef<number>(releaseId);
@@ -746,153 +760,319 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
   const frontTransformRef = useRef(frontTransform);
   frontTransformRef.current = frontTransform;
 
-  const clearFlipForDisc = useCallback((i: number) => {
+  const cancelOtherAnims = useCallback(
+    (el: HTMLElement | null, keep: Animation | null, prev?: Animation | null) => {
+      if (prev && prev !== keep) {
+        prev.onfinish = null;
+        prev.cancel();
+      }
+      if (!el || typeof el.getAnimations !== "function") return;
+      el.getAnimations().forEach((a) => {
+        if (a !== keep) a.cancel();
+      });
+    },
+    [],
+  );
+
+  const sampleFlipPose = useCallback((i: number): { deg: number; scale: number } | null => {
+    const run = flipRunsRef.current[i];
+    if (!run) return null;
+    const anim = flipAnimsRef.current[i];
+    const effect = anim?.effect as
+      | (AnimationEffect & { getComputedTiming?: () => ComputedEffectTiming })
+      | null
+      | undefined;
+    const computedProgress = effect?.getComputedTiming?.()?.progress;
+    let eased: number;
+    if (typeof computedProgress === "number" && Number.isFinite(computedProgress)) {
+      eased = Math.max(0, Math.min(1, computedProgress));
+    } else {
+      const elapsed =
+        anim && typeof anim.currentTime === "number" && Number.isFinite(anim.currentTime)
+          ? anim.currentTime
+          : performance.now() - run.startPerfMs;
+      const t = Math.max(0, Math.min(1, elapsed / Math.max(1, run.durationMs)));
+      eased = run.phase === 1 ? t * t : 1 - (1 - t) * (1 - t);
+    }
+    return {
+      deg: run.fromDeg + (run.toDeg - run.fromDeg) * eased,
+      scale: run.fromScale + (run.toScale - run.fromScale) * eased,
+    };
+  }, []);
+
+  const detachFlipForHandoff = useCallback((i: number): Animation | null => {
     flipTokensRef.current[i] = (flipTokensRef.current[i] ?? 0) + 1;
     const timer = flipTimersRef.current[i];
     if (timer !== undefined) {
       window.clearTimeout(timer);
       delete flipTimersRef.current[i];
     }
-    const anim = flipAnimsRef.current[i];
+    const anim = flipAnimsRef.current[i] ?? null;
     if (anim) {
       anim.onfinish = null;
-      anim.cancel();
       flipAnimsRef.current[i] = null;
     }
-    const flipperEl = flipperRefs.current[i];
+    delete flipRunsRef.current[i];
+    return anim;
+  }, []);
+
+  const clearFlipForDisc = useCallback((i: number) => {
+    const prevAnim = detachFlipForHandoff(i);
+    if (prevAnim) {
+      prevAnim.cancel();
+    }
+    const slotIdx = i - pageStartRef.current;
+    const flipperEl =
+      slotIdx >= 0 && slotIdx < visibleCountRef.current ? flipperRefs.current[slotIdx] : null;
     if (flipperEl) {
       flipperEl.style.transform = "";
     }
-  }, []);
+  }, [detachFlipForHandoff]);
 
   const clearAllFlips = useCallback(() => {
     const keys = new Set<number>([
       ...Object.keys(flipTokensRef.current).map(Number),
       ...Object.keys(flipTimersRef.current).map(Number),
       ...Object.keys(flipAnimsRef.current).map(Number),
+      ...Object.keys(flipRunsRef.current).map(Number),
     ]);
     keys.forEach((idx) => clearFlipForDisc(idx));
   }, [clearFlipForDisc]);
 
   useEffect(() => () => clearAllFlips(), [clearAllFlips]);
 
-  const startTwoPhaseFlip = useCallback((discIdx: number, toFace: DiscFace, token: number) => {
-    if (!isMountedRef.current || flipTokensRef.current[discIdx] !== token) return;
-    if (isClosingRef.current || holdForFlightRef.current) return;
-
-    const slotIdx = discIdx - pageStartRef.current;
-    const flipperEl =
-      slotIdx >= 0 && slotIdx < visibleCountRef.current ? flipperRefs.current[slotIdx] : null;
-    const nextRate =
-      isPlayingPreviewRef.current && playingDiscIdxRef.current === discIdx ? 9.5 : 1;
-
-    if (prefersReducedMotion() || !flipperEl || typeof flipperEl.animate !== "function") {
-      const savedTime = readRotorTime(flipperEl);
-      flipLiquid(discIdx, toFace === "back" ? 1 : -1, false);
-      displayedFacesRef.current = { ...displayedFacesRef.current, [discIdx]: toFace };
-      setDisplayedFaces((prev) =>
-        prev[discIdx] === toFace ? prev : { ...prev, [discIdx]: toFace },
-      );
-      if (typeof window.requestAnimationFrame === "function") {
-        window.requestAnimationFrame(() => {
-          if (flipTokensRef.current[discIdx] !== token) return;
-          const liveSlot = discIdx - pageStartRef.current;
-          const liveFlipper =
-            liveSlot >= 0 && liveSlot < visibleCountRef.current
-              ? flipperRefs.current[liveSlot]
-              : null;
-          applyRotorTime(liveFlipper, savedTime, nextRate);
-        });
-      } else {
-        applyRotorTime(flipperEl, savedTime, nextRate);
+  const startUnwindFlip = useCallback(
+    (
+      discIdx: number,
+      token: number,
+      startDeg: number,
+      startScale: number,
+      prevAnim: Animation | null = null,
+    ) => {
+      if (!isMountedRef.current || flipTokensRef.current[discIdx] !== token) {
+        prevAnim?.cancel();
+        return;
       }
-      return;
-    }
-
-    const dir = toFace === "back" ? 1 : -1;
-    // A flat SVG disappears at 90 degrees. Keep a thin edge visible through the swap.
-    const edgeDeg = dir * 89;
-    const phase1Ms = 410;
-    const phase2Ms = 410;
-    clearElementAnims(flipperEl);
-    const p1 = flipperEl.animate(
-      [
-        { transform: "rotateY(0deg) scale(1)" },
-        { transform: `rotateY(${edgeDeg}deg) scale(1.03)` },
-      ],
-      {
-        duration: phase1Ms,
-        easing: "cubic-bezier(0.42, 0, 1, 1)",
-        fill: "forwards",
-      },
-    );
-    flipAnimsRef.current[discIdx] = p1;
-
-    let p1Finished = false;
-    const onP1Finish = () => {
-      if (p1Finished) return;
-      p1Finished = true;
-      if (flipTimersRef.current[discIdx] !== undefined) {
-        window.clearTimeout(flipTimersRef.current[discIdx]);
-        delete flipTimersRef.current[discIdx];
+      const slotIdx = discIdx - pageStartRef.current;
+      const flipperEl =
+        slotIdx >= 0 && slotIdx < visibleCountRef.current ? flipperRefs.current[slotIdx] : null;
+      if (
+        isClosingRef.current ||
+        holdForFlightRef.current ||
+        prefersReducedMotion() ||
+        !flipperEl ||
+        typeof flipperEl.animate !== "function"
+      ) {
+        prevAnim?.cancel();
+        if (flipperEl) flipperEl.style.transform = "";
+        return;
       }
-      if (!isMountedRef.current || flipTokensRef.current[discIdx] !== token) return;
 
-      const savedTime = readRotorTime(flipperEl);
-      const rateNow =
-        isPlayingPreviewRef.current && playingDiscIdxRef.current === discIdx ? 9.5 : 1;
-      flipLiquid(discIdx, dir, true);
-      displayedFacesRef.current = { ...displayedFacesRef.current, [discIdx]: toFace };
-      flushSync(() => {
-        setDisplayedFaces((prev) =>
-          prev[discIdx] === toFace ? prev : { ...prev, [discIdx]: toFace },
-        );
-      });
-      applyRotorTime(flipperEl, savedTime, rateNow);
-
-      // Install the reveal before cancelling the outgoing transform.
-      const p2 = flipperEl.animate(
-        [
-          { transform: `rotateY(${-edgeDeg}deg) scale(1.03)` },
-          { transform: "rotateY(0deg) scale(1)" },
-        ],
+      const durationMs = Math.max(120, Math.round(410 * Math.min(1, Math.abs(startDeg) / 89)));
+      const fromTransform = `rotateY(${startDeg.toFixed(2)}deg) scale(${startScale.toFixed(4)})`;
+      const unwind = flipperEl.animate(
+        [{ transform: fromTransform }, { transform: "rotateY(0deg) scale(1)" }],
         {
-          duration: phase2Ms,
+          duration: durationMs,
           easing: "cubic-bezier(0, 0, 0.58, 1)",
           fill: "forwards",
         },
       );
-      // The finish event can arrive past the midpoint. Don't replay the edge-on frame.
-      if (typeof p1.startTime === "number") {
-        p2.startTime = p1.startTime + phase1Ms;
-      }
-      flipAnimsRef.current[discIdx] = p2;
-      p1.onfinish = null;
-      p1.cancel();
+      flipRunsRef.current[discIdx] = {
+        phase: 2,
+        fromDeg: startDeg,
+        toDeg: 0,
+        fromScale: startScale,
+        toScale: 1,
+        startPerfMs: performance.now(),
+        durationMs,
+      };
+      flipAnimsRef.current[discIdx] = unwind;
+      cancelOtherAnims(flipperEl, unwind, prevAnim);
 
-      let p2Finished = false;
-      const onP2Finish = () => {
-        if (p2Finished) return;
-        p2Finished = true;
+      let finished = false;
+      const onFinish = () => {
+        if (finished) return;
+        finished = true;
         if (flipTimersRef.current[discIdx] !== undefined) {
           window.clearTimeout(flipTimersRef.current[discIdx]);
           delete flipTimersRef.current[discIdx];
         }
         if (flipTokensRef.current[discIdx] !== token) return;
         flipperEl.style.transform = "";
-        p2.onfinish = null;
-        p2.cancel();
-        if (flipAnimsRef.current[discIdx] === p2) {
+        unwind.onfinish = null;
+        unwind.cancel();
+        delete flipRunsRef.current[discIdx];
+        if (flipAnimsRef.current[discIdx] === unwind) {
           flipAnimsRef.current[discIdx] = null;
         }
       };
-      p2.onfinish = onP2Finish;
-      flipTimersRef.current[discIdx] = window.setTimeout(onP2Finish, phase2Ms + 90);
-    };
+      unwind.onfinish = onFinish;
+      flipTimersRef.current[discIdx] = window.setTimeout(onFinish, durationMs + 90);
+    },
+    [cancelOtherAnims],
+  );
 
-    p1.onfinish = onP1Finish;
-    flipTimersRef.current[discIdx] = window.setTimeout(onP1Finish, phase1Ms + 90);
-  }, [flipLiquid]);
+  const startTwoPhaseFlip = useCallback(
+    (
+      discIdx: number,
+      toFace: DiscFace,
+      token: number,
+      resume?: { startDeg?: number; startScale?: number; prevAnim?: Animation | null },
+    ) => {
+      const prevAnim = resume?.prevAnim ?? null;
+      if (!isMountedRef.current || flipTokensRef.current[discIdx] !== token) {
+        prevAnim?.cancel();
+        return;
+      }
+      if (isClosingRef.current || holdForFlightRef.current) {
+        prevAnim?.cancel();
+        return;
+      }
+
+      const slotIdx = discIdx - pageStartRef.current;
+      const flipperEl =
+        slotIdx >= 0 && slotIdx < visibleCountRef.current ? flipperRefs.current[slotIdx] : null;
+      const nextRate =
+        isPlayingPreviewRef.current && playingDiscIdxRef.current === discIdx ? 9.5 : 1;
+
+      if (prefersReducedMotion() || !flipperEl || typeof flipperEl.animate !== "function") {
+        prevAnim?.cancel();
+        const savedTime = readRotorTime(flipperEl);
+        flipLiquid(discIdx, toFace === "back" ? 1 : -1, false);
+        displayedFacesRef.current = { ...displayedFacesRef.current, [discIdx]: toFace };
+        setDisplayedFaces((prev) =>
+          prev[discIdx] === toFace ? prev : { ...prev, [discIdx]: toFace },
+        );
+        if (typeof window.requestAnimationFrame === "function") {
+          window.requestAnimationFrame(() => {
+            if (flipTokensRef.current[discIdx] !== token) return;
+            const liveSlot = discIdx - pageStartRef.current;
+            const liveFlipper =
+              liveSlot >= 0 && liveSlot < visibleCountRef.current
+                ? flipperRefs.current[liveSlot]
+                : null;
+            applyRotorTime(liveFlipper, savedTime, nextRate);
+          });
+        } else {
+          applyRotorTime(flipperEl, savedTime, nextRate);
+        }
+        return;
+      }
+
+      const dir = toFace === "back" ? 1 : -1;
+      // A flat SVG disappears at 90 degrees. Keep a thin edge visible through the swap.
+      const edgeDeg = dir * 89;
+      const startDeg = resume?.startDeg ?? 0;
+      const startScale = resume?.startScale ?? 1;
+      const resuming = Math.abs(startDeg) >= 0.5;
+      const phase1Ms = resuming
+        ? Math.max(90, Math.round(410 * Math.min(1, Math.abs(edgeDeg - startDeg) / 89)))
+        : 410;
+      const phase2Ms = 410;
+      const startTransform = resuming
+        ? `rotateY(${startDeg.toFixed(2)}deg) scale(${startScale.toFixed(4)})`
+        : "rotateY(0deg) scale(1)";
+
+      const p1 = flipperEl.animate(
+        [
+          { transform: startTransform },
+          { transform: `rotateY(${edgeDeg}deg) scale(1.03)` },
+        ],
+        {
+          duration: phase1Ms,
+          easing: "cubic-bezier(0.42, 0, 1, 1)",
+          fill: "forwards",
+        },
+      );
+      flipRunsRef.current[discIdx] = {
+        phase: 1,
+        fromDeg: resuming ? startDeg : 0,
+        toDeg: edgeDeg,
+        fromScale: resuming ? startScale : 1,
+        toScale: 1.03,
+        startPerfMs: performance.now(),
+        durationMs: phase1Ms,
+      };
+      flipAnimsRef.current[discIdx] = p1;
+      cancelOtherAnims(flipperEl, p1, prevAnim);
+
+      let p1Finished = false;
+      const onP1Finish = () => {
+        if (p1Finished) return;
+        p1Finished = true;
+        if (flipTimersRef.current[discIdx] !== undefined) {
+          window.clearTimeout(flipTimersRef.current[discIdx]);
+          delete flipTimersRef.current[discIdx];
+        }
+        if (!isMountedRef.current || flipTokensRef.current[discIdx] !== token) return;
+
+        const savedTime = readRotorTime(flipperEl);
+        const rateNow =
+          isPlayingPreviewRef.current && playingDiscIdxRef.current === discIdx ? 9.5 : 1;
+        flipLiquid(discIdx, dir, true);
+        displayedFacesRef.current = { ...displayedFacesRef.current, [discIdx]: toFace };
+        flushSync(() => {
+          setDisplayedFaces((prev) =>
+            prev[discIdx] === toFace ? prev : { ...prev, [discIdx]: toFace },
+          );
+        });
+        applyRotorTime(flipperEl, savedTime, rateNow);
+
+        // Install the reveal before cancelling the outgoing transform.
+        const p2 = flipperEl.animate(
+          [
+            { transform: `rotateY(${-edgeDeg}deg) scale(1.03)` },
+            { transform: "rotateY(0deg) scale(1)" },
+          ],
+          {
+            duration: phase2Ms,
+            easing: "cubic-bezier(0, 0, 0.58, 1)",
+            fill: "forwards",
+          },
+        );
+        // The finish event can arrive past the midpoint. Don't replay the edge-on frame.
+        if (typeof p1.startTime === "number") {
+          p2.startTime = p1.startTime + phase1Ms;
+        }
+        flipRunsRef.current[discIdx] = {
+          phase: 2,
+          fromDeg: -edgeDeg,
+          toDeg: 0,
+          fromScale: 1.03,
+          toScale: 1,
+          startPerfMs: performance.now(),
+          durationMs: phase2Ms,
+        };
+        flipAnimsRef.current[discIdx] = p2;
+        cancelOtherAnims(flipperEl, p2, p1);
+
+        let p2Finished = false;
+        const onP2Finish = () => {
+          if (p2Finished) return;
+          p2Finished = true;
+          if (flipTimersRef.current[discIdx] !== undefined) {
+            window.clearTimeout(flipTimersRef.current[discIdx]);
+            delete flipTimersRef.current[discIdx];
+          }
+          if (flipTokensRef.current[discIdx] !== token) return;
+          flipperEl.style.transform = "";
+          p2.onfinish = null;
+          p2.cancel();
+          delete flipRunsRef.current[discIdx];
+          if (flipAnimsRef.current[discIdx] === p2) {
+            flipAnimsRef.current[discIdx] = null;
+          }
+        };
+        p2.onfinish = onP2Finish;
+        flipTimersRef.current[discIdx] = window.setTimeout(onP2Finish, phase2Ms + 90);
+      };
+
+      p1.onfinish = onP1Finish;
+      flipTimersRef.current[discIdx] = window.setTimeout(onP1Finish, phase1Ms + 90);
+    },
+    [cancelOtherAnims, flipLiquid],
+  );
 
   useEffect(() => {
     const releaseChanged = prevFlipReleaseIdRef.current !== releaseId;
@@ -940,16 +1120,14 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         continue;
       }
 
-      clearFlipForDisc(i);
-      lastScheduledFaceRef.current[i] = target;
-      if (shown === target) {
-        continue;
-      }
-
-      const token = flipTokensRef.current[i];
-
       // Non-foreground discs swap faces silently with zero animation (never flip inside the sleeve)
       if (i !== activeDiscIdx) {
+        clearFlipForDisc(i);
+        lastScheduledFaceRef.current[i] = target;
+        if (shown === target) {
+          continue;
+        }
+        const token = flipTokensRef.current[i];
         const flipperEl = flipperRefs.current[slotIdx];
         const savedTime = readRotorTime(flipperEl);
         const rateNow = isPlayingPreviewRef.current && playingDiscIdxRef.current === i ? 9.5 : 1;
@@ -974,6 +1152,22 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         continue;
       }
 
+      const livePose = sampleFlipPose(i);
+      const prevAnim = detachFlipForHandoff(i);
+      const token = flipTokensRef.current[i];
+      lastScheduledFaceRef.current[i] = target;
+
+      if (shown === target) {
+        if (livePose && (Math.abs(livePose.deg) >= 0.5 || Math.abs(livePose.scale - 1) >= 0.002)) {
+          startUnwindFlip(i, token, livePose.deg, livePose.scale, prevAnim);
+        } else {
+          prevAnim?.cancel();
+          const flipperEl = flipperRefs.current[slotIdx];
+          if (flipperEl) flipperEl.style.transform = "";
+        }
+        continue;
+      }
+
       const comingFromSleeveOrSwitch = target === "back" && prevActiveIdx !== i;
       const delayMs =
         comingFromSleeveOrSwitch &&
@@ -983,12 +1177,20 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           : 0;
 
       if (delayMs > 0) {
+        prevAnim?.cancel();
         flipTimersRef.current[i] = window.setTimeout(() => {
           delete flipTimersRef.current[i];
           startTwoPhaseFlip(i, target, token);
         }, delayMs);
       } else {
-        startTwoPhaseFlip(i, target, token);
+        startTwoPhaseFlip(
+          i,
+          target,
+          token,
+          livePose
+            ? { startDeg: livePose.deg, startScale: livePose.scale, prevAnim }
+            : { prevAnim },
+        );
       }
     }
   }, [
@@ -1003,8 +1205,11 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     visibleDiscs.length,
     clearAllFlips,
     clearFlipForDisc,
+    detachFlipForHandoff,
     flipLiquid,
+    sampleFlipPose,
     startTwoPhaseFlip,
+    startUnwindFlip,
   ]);
 
   const clearJustDraggedTimer = useCallback(() => {
