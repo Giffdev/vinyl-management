@@ -435,8 +435,31 @@ def _rectangular_barcode_sticker(size: int = 300) -> bytes:
     return _jpeg(im)
 
 
+def _portrait_ring_record(closeup: bool, size: int = 600) -> bytes:
+    """A printed ring around the spindle hole: on a label close-up, or on a whole LP's label."""
+    im = Image.new("RGB", (size, size), "#111111" if closeup else "#d8d4cc")
+    draw = ImageDraw.Draw(im)
+    c = size / 2
+
+    def disc(r: float, fill: str, outline: str | None = None, width: int = 0) -> None:
+        draw.ellipse(
+            (c - size * r, c - size * r, c + size * r, c + size * r), fill, outline, width
+        )
+
+    if closeup:
+        disc(0.48, "#e8a33d")
+        disc(0.165, "#f4f1ea", "#222222", 4)
+        disc(0.48 * 0.07, "#3a3633")
+    else:
+        disc(0.48, "#111111")
+        disc(0.165, "#c0392b")
+        disc(0.035, "#f1c40f", "#222222", 3)
+        disc(0.011, "#d8d4cc")
+    return _jpeg(im)
+
+
 def test_find_disc_v4_handles_real_gallery_patterns_and_rejects_decoys():
-    assert DETECTOR_VERSION == "8"
+    assert DETECTOR_VERSION == "9"
     assert MAX_PHOTOS == 72
 
     # 1. Framed label close-up crops tightly to r ~ 0.38 instead of the vinyl frame at 0.50.
@@ -471,6 +494,14 @@ def test_find_disc_v4_handles_real_gallery_patterns_and_rejects_decoys():
     # 7. Camera-lit picture disc on a calm surface passes despite artwork near the rim.
     pic_cam = find_disc(_camera_lit_picture_disc())
     assert pic_cam is not None and pic_cam.face is not None
+
+    # 8. A ring printed around a label-sized spindle hole isn't a label inside a whole LP...
+    portrait = find_disc(_portrait_ring_record(closeup=True))
+    assert portrait is not None and portrait.face is not None and portrait.label is None
+    assert abs(portrait.face[2] - 0.48) < 0.03
+    # ...but the same ring around an LP's small hole leaves the LP's own label in place.
+    lp = find_disc(_portrait_ring_record(closeup=False))
+    assert lp is not None and lp.label is not None and abs(lp.label[2] - 0.165) < 0.03
 
     # Negative guards: sleeve cover, busy page, barcode sticker, smaller r=0.33 illustration.
     assert find_disc(_cover()) is None
