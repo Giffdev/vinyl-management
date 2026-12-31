@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowLeftRight, ArrowRight, ChevronDown, ChevronUp, Crop, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, ArrowRight, ChevronDown, ChevronUp, Crop, Loader2, RefreshCw, Sparkles, X, ZoomIn } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { MAX_PRESSING_DISCS } from "../lib/vinylPressing";
@@ -7,6 +7,7 @@ import type {
   MediaArtSlotInfo,
   MediaArtSlotsResponse,
 } from "../types";
+import { ArtworkZoom } from "./ArtworkZoom";
 import { MediaArtCircleCropModal } from "./MediaArtCircleCropModal";
 
 interface MediaArtSlotsManagerProps {
@@ -36,12 +37,14 @@ export function MediaArtSlotsManager({
   const [rescanning, setRescanning] = useState(false);
   const [autoCropping, setAutoCropping] = useState(false);
   const [swapSource, setSwapSource] = useState<MediaArtSlotInfo | null>(null);
+  const [previewSlot, setPreviewSlot] = useState<MediaArtSlotInfo | null>(null);
   const [editingSlot, setEditingSlot] = useState<MediaArtSlotInfo | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [slotsExpanded, setSlotsExpanded] = useState(true);
 
   useEffect(() => {
     setSlotsExpanded(true);
+    setPreviewSlot(null);
   }, [releaseId]);
 
   useEffect(() => {
@@ -324,6 +327,28 @@ export function MediaArtSlotsManager({
           const isShell = slot.category === "shells";
           const canUnassign = isShell ||
             physicalCount + unusedIndices(slot.category).length < 2 * MAX_PRESSING_DISCS;
+          const thumbnail = (
+            <span
+              className={`block overflow-hidden border border-[rgba(246,241,232,0.2)] bg-[#11100e] ${
+                isShell
+                  ? "h-11 w-[70px] rounded-[2px]"
+                  : `rounded-full ${denseGrid ? "h-12 w-12" : "h-16 w-16"}`
+              }`}
+            >
+              {slot.url ? (
+                <img
+                  src={slot.url}
+                  alt={slot.label}
+                  className="h-full w-full object-cover"
+                  draggable={false}
+                />
+              ) : (
+                <span className="flex h-full w-full items-center justify-center font-mono text-[9px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.36)]">
+                  Empty
+                </span>
+              )}
+            </span>
+          );
           return (
             <div
               key={`${slot.category}-${slot.slot}`}
@@ -345,26 +370,21 @@ export function MediaArtSlotsManager({
                     : "border-[rgba(246,241,232,0.16)] bg-[#14100c]/95"
               } ${isSwapIncompatible ? "opacity-45" : ""}`}
             >
-              <div
-                className={`relative overflow-hidden border border-[rgba(246,241,232,0.2)] bg-[#11100e] ${
-                  isShell
-                    ? "h-11 w-[70px] rounded-[2px]"
-                    : `rounded-full ${denseGrid ? "h-12 w-12" : "h-16 w-16"}`
-                }`}
-              >
-                {slot.url ? (
-                  <img
-                    src={slot.url}
-                    alt={slot.label}
-                    className="h-full w-full object-cover"
-                    draggable={false}
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center font-mono text-[9px] uppercase tracking-[0.06em] text-[rgba(246,241,232,0.36)]">
-                    Empty
-                  </div>
-                )}
-              </div>
+              {slot.url && !swapSource ? (
+                <button
+                  type="button"
+                  aria-label={`Zoom ${slot.label}`}
+                  aria-haspopup="dialog"
+                  title={`Zoom ${slot.label}`}
+                  onClick={() => setPreviewSlot(slot)}
+                  className="group relative cursor-zoom-in rounded-[2px] focus-visible:outline-accent"
+                >
+                  {thumbnail}
+                  <span className="absolute -right-1 bottom-0 rounded-full border border-ink/20 bg-canvas-deep p-1 text-ink group-hover:border-accent group-hover:text-accent">
+                    <ZoomIn aria-hidden="true" className="h-3 w-3" />
+                  </span>
+                </button>
+              ) : thumbnail}
 
               <div className={`${denseGrid ? "mt-1.5" : "mt-2"} flex max-w-full items-center gap-1`}>
                 <span className={`truncate font-mono uppercase tracking-[0.05em] text-[rgba(246,241,232,0.82)] ${denseGrid ? "text-[9px]" : "text-[9.5px]"}`}>
@@ -461,6 +481,15 @@ export function MediaArtSlotsManager({
         <p role="alert" className="mt-2.5 text-xs text-[#d98276]">
           {localError}
         </p>
+      )}
+
+      {previewSlot?.url && (
+        <ArtworkZoom
+          title={previewSlot.label}
+          label={slotsHeading}
+          src={previewSlot.url}
+          onClose={() => setPreviewSlot(null)}
+        />
       )}
 
       {editingSlot && (

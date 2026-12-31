@@ -78,6 +78,30 @@ afterEach(() => {
 });
 
 describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
+  it("zooms the saved side crop without changing artwork or opening the crop editor", async () => {
+    const { showModal } = HTMLDialogElement.prototype;
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    try {
+      const empty = { ...BASE_SLOTS.slots[0], url: null };
+      const side = BASE_SLOTS.slots[1];
+      vi.spyOn(api, "getMediaArtSlots").mockResolvedValue({ ...BASE_SLOTS, slots: [empty, side] });
+      const onUpdated = vi.fn();
+      render(<MediaArtSlotsManager embedded releaseId={700} refreshKey="initial" onUpdated={onUpdated} />);
+      const zoom = await screen.findByRole("button", { name: "Zoom LP 1 · Side B" });
+      expect(screen.queryByRole("button", { name: "Zoom LP 1 · Side A" })).toBeNull();
+      await userEvent.click(zoom);
+      const dialog = screen.getByRole("dialog", { name: /LP 1 · Side B/ });
+      expect(dialog.querySelector("img")).toHaveAttribute("src", side.url);
+      await userEvent.click(screen.getByRole("button", { name: /Zoom in/ }));
+      expect(screen.getByRole("region", { name: /scroll to pan/ })).toBeInTheDocument();
+      fireEvent(dialog, new Event("close"));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(onUpdated).not.toHaveBeenCalled();
+    } finally {
+      HTMLDialogElement.prototype.showModal = showModal;
+    }
+  });
+
   it("supports adjacent move, swap mode, clear, and displays Manually tuned badge", async () => {
     vi.spyOn(api, "getMediaArtSlots").mockResolvedValue(BASE_SLOTS);
     const reorderSpy = vi.spyOn(api, "reorderMediaArtSlots").mockImplementation(
@@ -119,7 +143,8 @@ describe("MediaArtSlotsManager & MediaArtCircleCropModal", () => {
     // Swap mode: Side A <-> Side D
     await userEvent.click(screen.getByLabelText("Swap LP 1 · Side A"));
     expect(screen.getByText(/Tap another tile to swap with LP 1 · Side A/i)).toBeInTheDocument();
-    await userEvent.click(screen.getByTestId("media-art-slot-3"));
+    await userEvent.click(screen.getByAltText("LP 2 · Side D"));
+    expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() =>
       expect(reorderSpy).toHaveBeenLastCalledWith(700, {
         category: "labels",
