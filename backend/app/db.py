@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -881,23 +882,43 @@ class VinylStore:
     def __init__(self, db_path: Path | str) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._local = threading.local()
         self.init_db()
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA foreign_keys=ON;")
-        conn.execute("PRAGMA busy_timeout=5000;")
+        """The calling thread's connection, committed when the outermost block exits.
+
+        Opening a connection costs far more than the small queries most store calls make, and
+        one page can make dozens of them, so each thread keeps its connection open. A block
+        opened inside another on the same thread shares the outer block's transaction.
+        """
+        local = self._local
+        conn: sqlite3.Connection | None = getattr(local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(str(self.db_path), timeout=30.0)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA foreign_keys=ON;")
+            conn.execute("PRAGMA busy_timeout=5000;")
+            local.conn = conn
+            local.depth = 0
+        if local.depth:
+            local.depth += 1
+            try:
+                yield conn
+            finally:
+                local.depth -= 1
+            return
+        local.depth = 1
         try:
             yield conn
             conn.commit()
-        except Exception:
+        except BaseException:
             conn.rollback()
             raise
         finally:
-            conn.close()
+            local.depth = 0
 
     def init_db(self) -> None:
         with self.connect() as conn:
@@ -1545,16 +1566,19 @@ class VinylStore:
                 ).fetchall()
         return [dict(r) for r in rows]
 
-    def get_last_known_prices(self, floor: float = 2.0) -> dict[int, float]:
+    def get_last_known_prices(
+        self, floor: float = 2.0, *, release_id: int | None = None
+    ) -> dict[int, float]:
+        only_release = "" if release_id is None else "AND release_id = ?"
         with self.connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT release_id, lowest_price
                 FROM price_snapshots
-                WHERE lowest_price IS NOT NULL AND lowest_price > ?
+                WHERE lowest_price IS NOT NULL AND lowest_price > ? {only_release}
                 ORDER BY snapshot_date ASC
                 """,
-                (floor,),
+                (floor,) if release_id is None else (floor, release_id),
             ).fetchall()
         result: dict[int, float] = {}
         for row in rows:

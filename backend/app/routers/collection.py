@@ -6,6 +6,7 @@ import logging
 import re
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 
 from app.models import (
     CollectionFacets,
@@ -543,7 +544,7 @@ async def lookup_sandbox_discogs_release(
 
 
 @router.get("/{release_id}", response_model=ReleaseDetail)
-async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail:
+def get_release_detail(release_id: int, request: Request) -> ReleaseDetail:
     store = request.app.state.store
     rel = store.get_release_by_id(release_id)
     if not rel:
@@ -551,7 +552,7 @@ async def get_release_detail(release_id: int, request: Request) -> ReleaseDetail
 
     floor = float(store.get_settings().get("price_floor_usd", 2.0))
     purchase = store.get_purchase(release_id)
-    last_known = store.get_last_known_prices(floor=floor).get(release_id)
+    last_known = store.get_last_known_prices(floor=floor, release_id=release_id).get(release_id)
     cover_override = store.get_cover_override(release_id)
     pressing_override = store.get_pressing_override(release_id)
     edition = store.get_release_edition(release_id)
@@ -765,7 +766,7 @@ async def update_release_discogs(
         sleeve_condition=payload.sleeve_condition,
         notes_text=payload.notes_text,
     )
-    return await get_release_detail(release_id, request)
+    return await run_in_threadpool(get_release_detail, release_id, request)
 
 
 @router.delete("/{release_id}", status_code=204)
