@@ -1684,6 +1684,54 @@ describe("VinylStage drag pull-out", () => {
     expect(discGroup.getByRole("button", { name: "Put disc back" })).toBeInTheDocument();
   });
 
+  it.each<[string, string, Parameters<typeof parseVinylPressing>[0]]>([
+    ["an LP", "Sleeve", [{ name: "Vinyl", qty: "1", text: "Black", descriptions: ["LP", "Album"] }]],
+    [
+      "an LP with a bonus CD",
+      "Sleeve",
+      [
+        { name: "Vinyl", qty: "1", text: "Black", descriptions: ["LP", "Album"] },
+        { name: "CD", qty: "1", text: "", descriptions: ["Album"] },
+      ],
+    ],
+    ["a jewel-case CD", "Case", [{ name: "CD", qty: "1", text: "", descriptions: ["Album"] }]],
+    ["a digipak CD", "Case", [{ name: "CD", qty: "1", text: "Digipak", descriptions: ["Album"] }]],
+    ["a cassette", "Case", [{ name: "Cassette", qty: "1", text: "", descriptions: ["Album"] }]],
+  ])("captions the cover controls of %s as %s", (_release, caption, formats) => {
+    const spec = resolveVinylPressing(formats);
+    // The detail pages hand cassettes to the stage without discs to pull out.
+    const pressing = spec.hasDisc ? spec : { ...spec, discs: [] };
+    render(
+      <Harness
+        pressing={pressing}
+        backCoverSrc="https://i.discogs.com/demo/back.jpg"
+        gatefoldSrc="https://i.discogs.com/demo/spread.jpg"
+      />,
+    );
+    const group = screen.getByTestId("stage-controls-sleeve");
+    expect(group).toHaveAccessibleName(`${caption} controls`);
+    expect(within(group).getByText(caption)).toBeInTheDocument();
+    expect(screen.queryByText(caption === "Sleeve" ? "Case" : "Sleeve")).toBeNull();
+    expect(within(group).getByRole("button", { name: "Show back cover" })).toBeInTheDocument();
+    expect(within(group).getByRole("button", { name: "Open gatefold" })).toBeInTheDocument();
+  });
+
+  it("still calls the pulled-out disc of a CD a disc", () => {
+    const cd = resolveVinylPressing([{ name: "CD", qty: "1", text: "", descriptions: ["Album"] }]);
+    render(
+      <Harness
+        pressing={cd}
+        initialActive={0}
+        withFlipDisc
+        backCoverSrc="https://i.discogs.com/demo/back.jpg"
+      />,
+    );
+    expect(screen.getByRole("group", { name: "Case controls" })).toBeInTheDocument();
+    const disc = within(screen.getByRole("group", { name: "Disc controls" }));
+    expect(disc.getByRole("button", { name: "Flip to Play Side" })).toBeInTheDocument();
+    expect(disc.getByRole("button", { name: "Put disc back" })).toBeInTheDocument();
+  });
+
   it("opens paired photos from Sleeve controls only after both load, and keeps errors visible", () => {
     const left = "https://i.discogs.com/demo/left.jpg";
     const right = "https://i.discogs.com/demo/right.jpg";

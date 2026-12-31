@@ -147,7 +147,7 @@ function GatefoldPhotos({ releaseId, image, rightImage, embedded, disabled, onSa
         <>
           <p className="text-[11px] text-dim">
             Choose one photo of the full inside spread. Open it with the Gatefold button
-            in the Sleeve controls below the album art.
+            below the album art.
           </p>
           {image && !rightImage && (
             <div className={embedded ? "rounded-[2px] border border-ink/[0.1] bg-canvas-deep p-2.5" : ""}>
@@ -530,7 +530,7 @@ export function CoverPickerBody({
                   {backCoverAutomatic ? "Auto-matched (Barcode)" : "Custom back cover"}
                 </span>
                 <p className="text-[11px] text-muted">
-                  Shown when you flip the sleeve over on stage.
+                  Shown when you flip the cover over on stage.
                 </p>
               </div>
             </div>
