@@ -102,7 +102,7 @@ describe("CoverPickerModal", () => {
     render(<CoverPickerModal open release={RELEASE} onUpdated={vi.fn()} onClose={vi.fn()} />);
     expect(photos).not.toHaveBeenCalled();
     await user.click(await screen.findByRole("button", { name: /Browse this pressing/ }));
-    expect(photos).toHaveBeenCalledWith(500);
+    expect(photos).toHaveBeenCalledWith(500, expect.any(AbortSignal));
     await user.click(await screen.findByRole("button", { name: "Discogs photo 1" }));
     expect(apply).toHaveBeenCalledWith(500, { source: "custom_url", source_url: url });
   });

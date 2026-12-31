@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 
+// Allow time for the server's 15-second Discogs deadline, but also bound a stalled connection.
+const PHOTO_REQUEST_TIMEOUT_MS = 20_000;
+
 interface DiscogsArtworkPickerProps {
   releaseId: number;
   disabled: boolean;
@@ -18,59 +21,53 @@ export function DiscogsArtworkPicker({
   browseLabel = "Browse this pressing's Discogs photos",
   defaultOpen = false,
 }: DiscogsArtworkPickerProps) {
-  const [photos, setPhotos] = useState<Awaited<ReturnType<typeof api.getReleaseImages>>>();
-  const [loading, setLoading] = useState(false);
+  const [gallery, setGallery] = useState<{
+    releaseId: number;
+    photos: Awaited<ReturnType<typeof api.getReleaseImages>>;
+  }>();
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(defaultOpen);
+  const photos = gallery?.releaseId === releaseId ? gallery.photos : undefined;
+  const loading = open && !photos;
 
   useEffect(() => {
-    if (!defaultOpen) return undefined;
-    let active = true;
-    setLoading(true);
-    setError(null);
+    if (!loading) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      controller.abort();
+      setError("Loading Discogs photos timed out.");
+      setOpen(false);
+    }, PHOTO_REQUEST_TIMEOUT_MS);
     api
-      .getReleaseImages(releaseId)
-      .then((res) => {
-        if (active) setPhotos(res);
+      .getReleaseImages(releaseId, controller.signal)
+      .then((photos) => {
+        if (!controller.signal.aborted) setGallery({ releaseId, photos });
       })
       .catch((err) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setError(err instanceof Error ? err.message : "Could not load Discogs photos");
         setOpen(false);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
       });
     return () => {
-      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [defaultOpen, releaseId]);
-
-  const toggle = async () => {
-    setOpen(!open);
-    if (open || photos) return;
-    setLoading(true);
-    setError(null);
-    try {
-      setPhotos(await api.getReleaseImages(releaseId));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load Discogs photos");
-      setOpen(false);
-    } finally {
-      setLoading(false);
-    }
-  };
+  }, [loading, releaseId]);
 
   return (
     <div className="space-y-2">
+      {loading && <span role="status" className="mr-3 text-xs text-muted">Loading photos...</span>}
       <button
         type="button"
         aria-expanded={open}
-        disabled={disabled || loading}
-        onClick={toggle}
+        disabled={disabled}
+        onClick={() => {
+          setError(null);
+          setOpen(!open);
+        }}
         className="text-xs text-accent underline underline-offset-4 transition hover:text-ink disabled:opacity-50"
       >
-        {loading ? "Loading photos..." : open ? "Hide Discogs photos" : browseLabel}
+        {loading ? "Cancel" : open ? "Hide Discogs photos" : error ? "Retry loading photos" : browseLabel}
       </button>
       {error && <p role="alert" className="text-xs text-loss">{error}</p>}
       {open && photos && (

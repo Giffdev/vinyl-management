@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -95,6 +96,30 @@ def test_release_photos_and_per_side_showcase_art(tmp_path: Path):
     store.upsert_pressing_override(9001, "1lp", [disc])
     payload, _ = build_showcase_payload(store, covers_dir=tmp_path)
     assert payload["items"][0]["pressing_override"]["discs"][0]["back_image"] is None
+
+
+def test_release_photos_cancel_slow_discogs_lookup_and_allow_retry(tmp_path: Path, monkeypatch):
+    client, _ = _build_client(tmp_path)
+
+    class SlowPhotos:
+        is_configured = True
+        cancelled = False
+
+        async def get_release(self, release_id):
+            if self.cancelled:
+                return {"images": []}
+            try:
+                await asyncio.sleep(1)
+            finally:
+                self.cancelled = True
+            raise AssertionError("Discogs lookup was not cancelled")
+
+    monkeypatch.setattr("app.routers.covers.PHOTO_LOOKUP_TIMEOUT", 0.01)
+    client.app.state.discogs_client = SlowPhotos()
+    response = client.get("/api/covers/9001/release-images")
+    assert response.status_code == 504
+    assert "timed out" in response.json()["detail"]
+    assert client.get("/api/covers/9001/release-images").json() == []
 
 
 def test_back_cover_choice_reaches_release_detail_and_showcase(tmp_path: Path):

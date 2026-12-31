@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -57,6 +58,7 @@ from app.services.media_art import (
 )
 
 router = APIRouter(prefix="/covers", tags=["covers"])
+PHOTO_LOOKUP_TIMEOUT = 15.0
 
 
 @router.get("/media-art/status", response_model=MediaArtStatusResponse)
@@ -153,7 +155,10 @@ async def get_release_images(release_id: int, request: Request) -> list[dict[str
     if not client.is_configured:
         raise HTTPException(status_code=503, detail="Discogs is not configured")
     try:
-        release = await client.get_release(release_id)
+        # Bound the whole interactive lookup, including queueing and Discogs retry delays.
+        release = await asyncio.wait_for(client.get_release(release_id), PHOTO_LOOKUP_TIMEOUT)
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="Loading Discogs photos timed out.") from exc
     except DiscogsError as exc:
         raise HTTPException(status_code=502, detail="Could not load Discogs photos") from exc
 
