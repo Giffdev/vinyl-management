@@ -1,5 +1,7 @@
 // @ts-expect-error Vitest runs in Node without @types/node in frontend tsconfig
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+// @ts-expect-error Vitest runs in Node without @types/node in frontend tsconfig
+import { join, relative } from "node:path";
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
@@ -882,5 +884,165 @@ describe("MotionPrimitives", () => {
     );
     expect(focusSlice).toMatch(/\.mobile-disc-sheet\s*\{[^}]*contain:\s*layout style paint;/);
     expect(css).toMatch(/@keyframes mobileSheetSlideUp\s*\{[\s\S]*?translate3d\(0,\s*40px,\s*0\)/);
+  });
+});
+
+function walkSourceFiles(dir: string, exts: string[]): string[] {
+  const results: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === "__tests__" || entry.name === "node_modules") continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...walkSourceFiles(full, exts));
+    } else if (exts.some((ext) => entry.name.endsWith(ext))) {
+      results.push(full);
+    }
+  }
+  return results.sort();
+}
+
+describe("Motion & overlay architecture guardrails", () => {
+  it("enforces host-exit lifecycle wiring on all portals, nested dialogs, and album detail hosts", () => {
+    const portalAllowlist = new Set([
+      "pages/ReleaseDetailPage.tsx",
+      "components/ShowcaseReleaseDetail.tsx",
+      "components/VinylStage.tsx",
+      "pages/CollectionPage.tsx",
+      "ShowcaseApp.tsx",
+      "components/RoomLightControl.tsx",
+    ]);
+
+    const files = walkSourceFiles("src", [".ts", ".tsx"]);
+    const missingAnimatedMount: string[] = [];
+    const missingHostProvider: string[] = [];
+    const missingDialogExitHook: string[] = [];
+
+    for (const file of files) {
+      const rel = relative("src", file).replace(/\\/g, "/");
+      const src = readFileSync(file, "utf8");
+      const hasPortal = src.includes("createPortal(");
+      const hasAnimatedMount = src.includes("useAnimatedMount(");
+
+      if (hasPortal && !portalAllowlist.has(rel) && !hasAnimatedMount) {
+        missingAnimatedMount.push(rel);
+      }
+      if (hasPortal && hasAnimatedMount && src.includes('role="dialog"') && !src.includes("<OverlayHostProvider")) {
+        missingHostProvider.push(rel);
+      }
+      if (/<dialog\b/.test(src) && !src.includes("useCloseDialogOnHostExit(")) {
+        missingDialogExitHook.push(rel);
+      }
+    }
+
+    expect(missingAnimatedMount).toEqual([]);
+    expect(missingHostProvider).toEqual([]);
+    expect(missingDialogExitHook).toEqual([]);
+
+    for (const host of ["src/pages/ReleaseDetailPage.tsx", "src/components/ShowcaseReleaseDetail.tsx"]) {
+      const src = readFileSync(host, "utf8");
+      expect(src).toContain("<OverlayHostProvider active={!isClosing}>");
+    }
+  });
+
+  it("keeps hostable useAnimatedMount exit durations <= 200ms (strictly under 210ms fade-close)", () => {
+    const standaloneAllowlist = new Set([
+      "components/FloatingVinylPuck.tsx",
+      "components/WantlistDrawer.tsx",
+    ]);
+
+    const files = walkSourceFiles("src", [".ts", ".tsx"]);
+    const violations: string[] = [];
+
+    for (const file of files) {
+      const rel = relative("src", file).replace(/\\/g, "/");
+      if (rel === "lib/useAnimatedMount.ts" || standaloneAllowlist.has(rel)) continue;
+      const src = readFileSync(file, "utf8");
+      for (const match of src.matchAll(/useAnimatedMount\([^,]+,\s*(\d+)\b/g)) {
+        const exitMs = Number(match[1]);
+        if (exitMs > 200) {
+          violations.push(`${rel}: ${exitMs}ms`);
+        }
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
+
+  it("disables every CSS enter/exit class under prefers-reduced-motion and animates only GPU properties", () => {
+    const css = readFileSync("src/index.css", "utf8");
+    const enterExitClasses = Array.from(
+      new Set(
+        Array.from(css.matchAll(/^\.([a-z0-9_-]+-(?:enter|exit)(?:-[a-z0-9_-]+)?)\b/gm), (m: RegExpMatchArray) => m[1]),
+      ),
+    ).sort();
+
+    expect(enterExitClasses.length).toBeGreaterThan(0);
+
+    const rmBlocks = Array.from(
+      css.matchAll(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?\n)\}/g),
+      (m: RegExpMatchArray) => m[1],
+    ).join("\n");
+
+    const missingReducedMotion = enterExitClasses.filter((cls) => !rmBlocks.includes(`.${cls}`));
+    expect(missingReducedMotion).toEqual([]);
+
+    const keyframeNames = new Set<string>();
+    for (const ruleMatch of css.matchAll(
+      /\.[a-z0-9_-]+-(?:enter|exit)(?:-[a-z0-9_-]+)?[^{]*\{[^}]+\}/g,
+    )) {
+      for (const animMatch of ruleMatch[0].matchAll(/animation:\s*([a-zA-Z0-9_-]+)\s/g)) {
+        if (animMatch[1] !== "none") {
+          keyframeNames.add(animMatch[1]);
+        }
+      }
+    }
+
+    const allowedProps = new Set(["opacity", "transform", "clip-path"]);
+    const disallowedProps: string[] = [];
+
+    for (const name of Array.from(keyframeNames).sort()) {
+      const kfMatch = css.match(new RegExp(`@keyframes\\s+${name}\\s*\\{([\\s\\S]*?\\n)\\}`));
+      expect(kfMatch, `Missing @keyframes ${name}`).not.toBeNull();
+      const props = Array.from(kfMatch![1].matchAll(/^\s*([a-z-]+)\s*:/gm), (m: RegExpMatchArray) => m[1]);
+      for (const prop of props) {
+        if (!allowedProps.has(prop)) {
+          disallowedProps.push(`${name}: ${prop}`);
+        }
+      }
+    }
+
+    expect(disallowedProps).toEqual([]);
+  });
+
+  it("enforces the zero-blur design contract across non-test src files", () => {
+    const blurPattern = /backdrop-filter|backdrop-blur|filter:\s*blur\(|ctx\.filter|shadowBlur|<feGaussianBlur/;
+    const files = walkSourceFiles("src", [".ts", ".tsx", ".css"]);
+    const hits: string[] = [];
+
+    for (const file of files) {
+      const rel = relative("src", file).replace(/\\/g, "/");
+      const src = readFileSync(file, "utf8");
+      const match = src.match(blurPattern);
+      if (match) {
+        hits.push(`${rel}: ${match[0]}`);
+      }
+    }
+
+    expect(hits).toEqual([]);
+  });
+
+  it("maintains close-time scroll-lock parity between Layout.tsx and ShowcaseApp.tsx", () => {
+    for (const shell of ["src/components/Layout.tsx", "src/ShowcaseApp.tsx"]) {
+      const src = readFileSync(shell, "utf8");
+      expect(src, `${shell} base/outer closing touch-none`).toMatch(
+        /overlayState === "closing" \? "touch-none"/,
+      );
+      expect(src, `${shell} base scroll closing pointer-events-none touch-none`).toMatch(
+        /overlayState === "closing"\s*\?\s*"pointer-events-none touch-none opacity-100"/,
+      );
+      expect(src, `${shell} overlay scroll closing pointer-events-none touch-none`).toMatch(
+        /overlayState === "closing" \? "pointer-events-none touch-none"/,
+      );
+    }
   });
 });

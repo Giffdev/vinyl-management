@@ -94,10 +94,13 @@ All stacking layers follow one explicit scale across full-app and showcase views
 | `28` | Floating spinning vinyl puck (`FloatingVinylPuck`, bottom-right when playback continues outside the playing album) |
 | `30` | Global header (`layout-header-shell`), active foreground vinyl disc, unavailable-preview tooltip |
 | `35` | In-app website restock notification toast stack |
-| `40` | `WantlistDrawer` slide-over |
-| `50` | Modals (`ConfirmDialog`, `CoverAuditModal`, `CoverPickerModal`, `ReleasePickerModal`, `SeriesManagerModal`) |
-| `55` | Mobile filter popover scrim (`.filter-popover-backdrop`) |
-| `60` | Filter popover (`.filter-popover`, inline on desktop and centered modal on mobile) |
+| `40` | `WantlistDrawer` slide-over, `PressingStudioDrawer` (Release Studio side drawer / mobile sheet) |
+| `46` | `StudioFloatingPanel` desktop side-floating configuration window (`MediaArtSlotsManager` slot config, `DiscogsArtworkPicker`) |
+| `50` | Modals (`CoverPickerModal`, `ReleasePickerModal`, `SeriesManagerModal`) |
+| `55` | `CoverAuditModal`, `MediaArtCircleCropModal`, mobile filter popover scrim (`.filter-popover-backdrop`) |
+| `56` | `MediaArtReviewLightbox` |
+| `60` | Centered blocking `StudioFloatingPanel` (`z-[60]`), filter popover (`.filter-popover`) |
+| `65` | `ConfirmDialog` (raised above all modals and floating panels so destructive confirmations are never occluded) |
 | `120` | Small dropdown menus portaled to `document.body` with fixed positioning so collapsing or clipped wrappers never cut them off (`DiscogsLinksMenu`, header `RoomLightControl`) |
 | `160` | FLIP cover clone (`.flip-clone`) |
 | `200` | Unclipped `document.body` drag portal (`.vinyl-drag-portal`) |
@@ -164,7 +167,11 @@ Motion reflects physical record mass. See [docs/MOTION_ARCHITECTURE.md](./docs/M
 | `boxset` open / close FLIP | `610ms` `cubic-bezier(0.42, 0.56, 0.12, 1)` / `475ms` `cubic-bezier(0.38, 0.60, 0.08, 1)`, `sagY: 7px`, bloom `880ms` |
 | Directional shelf carousel | `520ms` `cubic-bezier(0.32, 0.72, 0, 1)` coupled slide + vertical plank FLIP (`740ms` lock fallback) |
 | Page & sub-tab handoff | `220ms` ghost exit (`cubic-bezier(0.4, 0, 0.2, 1)`) + `360ms` incoming glide (`25ms` delay) |
-| 2-phase single-face disc flip | `820ms` total (`410ms` to a thin visible edge + `410ms` opposite face reveal) |
+| 2-phase single-face disc flip | `820ms` total (`410ms` to a thin visible edge + `410ms` opposite face reveal), interruptible mid-flight from the live computed angle with zero instant snap |
+| Release Studio drawer (`PressingStudioDrawer`) | `280ms` enter / `180ms` exit (`195ms` unmount timer; desktop right-slide `drawerOut`, mobile bottom-sheet `studioSheetOut`) |
+| Studio floating panel (`StudioFloatingPanel`) | `200ms` enter / `140ms` exit (`150ms` unmount timer; desktop right-edge pop `studioFloatingEdgeOut`, mobile centered `studioFloatingOut`) |
+| Portaled popovers (`DiscogsLinksMenu`) | `150ms` enter / `130ms` exit (`140ms` unmount timer; `.popover-panel-enter` / `.popover-panel-exit`) |
+| Nested sub-overlay exit budget | All overlays hostable inside an album detail view finish exiting in `<= 200ms` (strictly `< 210ms` fade-close) and trigger exit on frame 0 via `OverlayHostProvider` + `useAnimatedMount` |
 | Coupled mobile/tablet stack FLIP | `280ms` `cubic-bezier(0.22, 1, 0.36, 1)` |
 | `NowPlayingSlot` pop-in / squeeze-out | `280ms` pop-up / `210ms` squeeze-out (`240ms`/`210ms` grid-row collapse) |
 | `FloatingVinylPuck` pop-in / slide-out / FLIP | `260ms` pop-in / `240ms` right-slide exit / `400ms` forward & `380ms` reverse circle-to-circle FLIP + `clip-path` strip unfurl (`cubic-bezier(0.22, 1, 0.36, 1)`) |
