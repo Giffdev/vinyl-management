@@ -59,6 +59,8 @@ interface VinylStageProps {
   coverPlaceholderSrc?: string | null;
   /** A photo of the back cover; when set, the cover gets a button that flips it over. */
   backCoverSrc?: string | null;
+  /** Called once the full-size front cover has loaded or failed (null when there is none). */
+  onCoverSettled?: (coverSrc: string | null) => void;
   gatefoldSrc?: string | null;
   gatefoldRightSrc?: string | null;
   innerSleeves?: InnerSleeve[];
@@ -358,6 +360,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     coverSrc,
     coverPlaceholderSrc,
     backCoverSrc = null,
+    onCoverSettled,
     gatefoldSrc,
     gatefoldRightSrc,
     innerSleeves,
@@ -2642,6 +2645,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                     src={coverSrc}
                     placeholderSrc={resolvedCoverPlaceholder}
                     fetchPriority="high"
+                    onSettled={onCoverSettled}
                     title={title}
                     className="h-full w-full"
                   />
@@ -2664,6 +2668,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
                   src={coverSrc}
                   placeholderSrc={resolvedCoverPlaceholder}
                   fetchPriority="high"
+                  onSettled={onCoverSettled}
                   title={title}
                   className="h-full w-full"
                 />

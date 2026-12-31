@@ -69,8 +69,9 @@ import {
 import {
   cachedReleaseDetail,
   loadReleaseDetail,
-  prefetchReleaseDetail,
+  prefetchReleaseDetailsWhenIdle,
   rememberReleaseDetail,
+  warmReleaseImages,
 } from "../lib/releaseDetailCache";
 import {
   applyDocumentThemeColor,
@@ -1142,11 +1143,20 @@ export function ReleaseDetailPage({
   }, [isSandbox, activeDetail]);
 
   const detailShown = Boolean(activeDetail);
+  // The hero front cover loads first; the record's other images and its neighbours wait for it.
+  const [settledCoverSrc, setSettledCoverSrc] = useState<string | null | undefined>(undefined);
+  const heroCoverSrc = heroItem ? heroItem.cover_image || heroItem.thumb || null : null;
+  const heroCoverSettled = settledCoverSrc !== undefined && settledCoverSrc === heroCoverSrc;
   useEffect(() => {
-    if (isSandbox || !detailShown) return;
-    if (prevReleaseId !== null) prefetchReleaseDetail(prevReleaseId);
-    if (nextReleaseId !== null) prefetchReleaseDetail(nextReleaseId);
-  }, [isSandbox, detailShown, prevReleaseId, nextReleaseId]);
+    if (!isSandbox && heroCoverSettled && activeDetail) warmReleaseImages(activeDetail);
+  }, [isSandbox, heroCoverSettled, activeDetail]);
+
+  useEffect(() => {
+    if (isSandbox || !detailShown || !heroCoverSettled) return;
+    const neighbourIds = [prevReleaseId, nextReleaseId].filter((id): id is number => id !== null);
+    if (neighbourIds.length === 0) return;
+    return prefetchReleaseDetailsWhenIdle(neighbourIds);
+  }, [isSandbox, detailShown, heroCoverSettled, prevReleaseId, nextReleaseId]);
 
   const prevSyncRunningRef = useRef(syncRunning);
   const needsDetailRefresh = Boolean(activeDetail && !activeDetail.details_fetched_at);
@@ -3103,6 +3113,7 @@ export function ReleaseDetailPage({
                 releaseId={releaseId}
                 title={heroItem.title}
                 coverSrc={heroItem.cover_image || heroItem.thumb}
+                onCoverSettled={setSettledCoverSrc}
                 backCoverSrc={activeDetail?.back_cover_image ?? null}
                 gatefoldSrc={activeDetail?.gatefold_image}
                 gatefoldRightSrc={activeDetail?.gatefold_right_image}

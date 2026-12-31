@@ -1,4 +1,4 @@
-import { type ImgHTMLAttributes, useLayoutEffect, useRef, useState } from "react";
+import { type ImgHTMLAttributes, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 interface CoverArtProps {
   src: string | null | undefined;
@@ -7,6 +7,8 @@ interface CoverArtProps {
   eager?: boolean;
   placeholderSrc?: string | null;
   fetchPriority?: "high" | "low" | "auto";
+  /** Called once the full-size `src` has loaded or failed (with null when there is no src). */
+  onSettled?: (src: string | null) => void;
 }
 
 export function CoverArt({
@@ -16,6 +18,7 @@ export function CoverArt({
   eager = false,
   placeholderSrc = null,
   fetchPriority,
+  onSettled,
 }: CoverArtProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
@@ -39,6 +42,11 @@ export function CoverArt({
       setLoadedSrc(src);
     }
   }, [src]);
+
+  const settled = !src || failed || fullLoaded;
+  useEffect(() => {
+    if (settled) onSettled?.(src || null);
+  }, [settled, src, onSettled]);
 
   if (!src || failed) {
     if (hasDistinctPlaceholder && placeholderSrc) {
