@@ -15,7 +15,12 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { withCoverWidth } from "../lib/coverUrl";
-import { flipLiquidSim, type LiquidMotionInput, pushLiquidMotion } from "../lib/liquidSim";
+import {
+  flipLiquidSim,
+  type LiquidMotionInput,
+  pushLiquidMotion,
+  renderLiquidSimFrame,
+} from "../lib/liquidSim";
 import { prefersReducedMotion, useAnimatedMount } from "../lib/useAnimatedMount";
 import {
   canAnimateElement,
@@ -572,6 +577,30 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
     if (discSpecsRef.current[idx]?.finish !== "liquid") return;
     flipLiquidSim(`${releaseIdRef.current}-${idx}`, dir, applyImpulse);
   }, []);
+
+  /**
+   * Prepares a previously hidden/paused in-stage disc right before revealing it from a
+   * drag portal handoff: synchronously removes `data-disc-paused` (unpausing `.disc-rotor`
+   * on the exact swap frame), paints the latest shared liquid sim frame onto its canvas,
+   * and syncs rotor time/playback rate.
+   */
+  const syncDiscBeforeReveal = useCallback(
+    (
+      el: HTMLElement | null,
+      globalIdx: number,
+      rotorTime: CSSNumberish | null,
+      playbackRate?: number,
+    ) => {
+      if (!el) return;
+      el.removeAttribute("data-disc-paused");
+      if (discSpecsRef.current[globalIdx]?.finish === "liquid") {
+        const canvas = el.querySelector<HTMLCanvasElement>("canvas.vinyl-liquid-canvas");
+        renderLiquidSimFrame(`${releaseIdRef.current}-${globalIdx}`, canvas);
+      }
+      applyRotorTime(el, rotorTime, playbackRate);
+    },
+    [],
+  );
 
   const cancelTugAnim = useCallback((mode: "cancel" | "unwind" | "commit" = "cancel") => {
     const anim = tugAnimRef.current;
@@ -1269,6 +1298,10 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         pushLiquid(drag.idx, { discAccelX: 0, discAccelY: 0, tiltDeg: 0 });
         drag.el.classList.remove("is-dragging");
         if (restoreDisc) {
+          const liveRotorTime = readRotorTime(portalElRef.current);
+          const rateNow =
+            isPlayingPreviewRef.current && playingDiscIdxRef.current === drag.idx ? 9.5 : 1;
+          syncDiscBeforeReveal(drag.el, drag.idx, liveRotorTime, rateNow);
           drag.el.style.visibility = "";
           drag.el.style.opacity = "1";
           drag.el.style.transition = "";
@@ -1287,10 +1320,15 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       } else if (wasLanding && landingIdx >= 0 && restoreDisc) {
         const el = discRefs.current[landingIdx];
         if (el) {
+          const globalIdx = pageStartRef.current + landingIdx;
+          const liveRotorTime = readRotorTime(portalElRef.current);
+          const rateNow =
+            isPlayingPreviewRef.current && playingDiscIdxRef.current === globalIdx ? 9.5 : 1;
           const shouldBeFront =
             !wasReturning &&
             (landingWasFrontRef.current || localActiveIdxRef.current === landingIdx);
           el.classList.remove("is-dragging");
+          syncDiscBeforeReveal(el, globalIdx, liveRotorTime, rateNow);
           el.style.visibility = "";
           el.style.opacity = "1";
           el.style.transition = "";
@@ -1320,7 +1358,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
         setDragPortal(null);
       }
     },
-    [heroCoverRef, pushLiquid],
+    [heroCoverRef, pushLiquid, syncDiscBeforeReveal],
   );
 
   // Sync rotor animation phase, initial transform, and hide in-stage disc atomically when portal mounts
@@ -2298,14 +2336,14 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
               portalAnimRef.current.onfinish = null;
             }
 
-            // Synchronous atomic swap at apex to eliminate any shadow/opacity flash
+            // Synchronous atomic swap at apex to eliminate any shadow/opacity/liquid/rotor flash
             targetEl.style.transition = "none";
             targetEl.style.transform = apexStageTf;
             targetEl.style.zIndex = String(14 - targetSlotIdx);
             targetEl.classList.add("is-fanned");
             targetEl.classList.remove("is-front", "is-focused", "is-dragging");
             targetEl.style.opacity = "1";
-            applyRotorTime(targetEl, liveRotorTime, rateNow);
+            syncDiscBeforeReveal(targetEl, targetIdx, liveRotorTime, rateNow);
             targetEl.style.visibility = "";
             if (portalEl) {
               portalEl.style.visibility = "hidden";
@@ -2462,7 +2500,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
           targetEl.classList.add("is-fanned", "is-front", "is-focused");
           targetEl.classList.remove("is-dragging");
           targetEl.style.opacity = "1";
-          applyRotorTime(targetEl, liveRotorTime, rateNow);
+          syncDiscBeforeReveal(targetEl, targetIdx, liveRotorTime, rateNow);
           targetEl.style.visibility = "";
           if (portalEl) {
             portalEl.style.visibility = "hidden";
@@ -2534,6 +2572,7 @@ export const VinylStage = memo(forwardRef<VinylStageHandle, VinylStageProps>(fun
       heroCoverRef,
       pushLiquid,
       scheduleClearJustDragged,
+      syncDiscBeforeReveal,
       tuckTransform,
     ],
   );

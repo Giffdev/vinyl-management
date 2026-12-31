@@ -4,6 +4,7 @@ import {
   acquireLiquidSim,
   flipLiquidSim,
   pushLiquidMotion,
+  renderLiquidSimFrame,
   renderStaticLiquidFrame,
   resetLiquidSimRegistry,
 } from "../lib/liquidSim";
@@ -491,5 +492,61 @@ describe("liquidSim", () => {
 
     unsub();
     handle.release();
+  });
+
+  it("renderLiquidSimFrame synchronously paints the active sim onto a canvas without stepping physics", () => {
+    const seed = "sync-reveal-frame-seed";
+    const handle = acquireLiquidSim(seed, F1_OIL_DISC);
+    handle.step(1 / 60);
+
+    const beforeX = Float32Array.from(__LIQUID_SIM_INTERNALS.getParticles(seed)!.x);
+    const beforeY = Float32Array.from(__LIQUID_SIM_INTERNALS.getParticles(seed)!.y);
+
+    const drawImage = vi.fn();
+    const clearRect = vi.fn();
+    const mockCtx = {
+      clearRect,
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      arc: vi.fn(),
+      clip: vi.fn(),
+      stroke: vi.fn(),
+      drawImage,
+      createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+      createImageData: vi.fn(() => ({
+        data: new Uint8ClampedArray(192 * 192 * 4),
+        width: 192,
+        height: 192,
+      })),
+      putImageData: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(mockCtx);
+    try {
+      const target = document.createElement("canvas");
+      target.width = 384;
+      target.height = 384;
+
+      expect(renderLiquidSimFrame(seed, target)).toBe(true);
+      expect(clearRect).toHaveBeenCalledWith(0, 0, 384, 384);
+      expect(drawImage).toHaveBeenCalledTimes(1);
+
+      // Physics state must NOT advance on a pure handoff repaint
+      const after = __LIQUID_SIM_INTERNALS.getParticles(seed)!;
+      expect(Array.from(after.x)).toEqual(Array.from(beforeX));
+      expect(Array.from(after.y)).toEqual(Array.from(beforeY));
+
+      // Missing seed or zero-sized canvas returns false safely
+      expect(renderLiquidSimFrame("nonexistent-seed", target)).toBe(false);
+      target.width = 0;
+      expect(renderLiquidSimFrame(seed, target)).toBe(false);
+      expect(renderLiquidSimFrame(seed, null)).toBe(false);
+    } finally {
+      getContextSpy.mockRestore();
+      handle.release();
+    }
   });
 });

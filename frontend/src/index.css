@@ -1656,7 +1656,9 @@
   filter: drop-shadow(8px 6px 14px rgba(0, 0, 0, 0.58));
 }
 
-.vinyl-disc.is-dragging {
+.vinyl-disc.is-dragging,
+.vinyl-disc.is-focused,
+.vinyl-disc.is-front {
   will-change: transform;
 }
 

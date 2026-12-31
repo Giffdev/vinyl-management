@@ -2,6 +2,7 @@ import {
   memo,
   type PointerEvent as ReactPointerEvent,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -761,6 +762,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pausedRef = useRef(paused);
+  const prevPausedRef = useRef(paused);
   pausedRef.current = paused;
   const activePlaybackRef = useRef(playing || miniSpinState === "running");
   activePlaybackRef.current = playing || miniSpinState === "running";
@@ -854,14 +856,15 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
   const waitingForWorkerTexture =
     canvasSupported && !isLiquid && !isGlow && !usePictureCover && textureUrl === null;
 
-  useEffect(() => {
-    const wasPaused = pausedRef.current;
+  useLayoutEffect(() => {
+    const wasPaused = prevPausedRef.current;
+    prevPausedRef.current = paused;
     pausedRef.current = paused;
     activePlaybackRef.current = playing || miniSpinState === "running";
     syncLiquidLoopRef.current(wasPaused && !paused);
   }, [paused, playing, miniSpinState]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isLiveLiquid) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -941,6 +944,14 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
       if (wakeIfRunning) {
         handle.wake();
       }
+      if (wasPausedOrSuspended) {
+        // Synchronously draw the latest shared sim frame before browser paint so
+        // unpausing/resuming never flashes a stale pre-pause frame for 1-2 ticks.
+        wasPausedOrSuspended = false;
+        lastTime = performance.now();
+        lastRenderTime = lastTime;
+        handle.render(ctx!, size);
+      }
       if (rafId === null) {
         lastTime = performance.now();
         lastRenderTime = lastTime;
@@ -987,7 +998,7 @@ const GroovedDiscSvg = memo(function GroovedDiscSvg({
       canvas.width = 0;
       canvas.height = 0;
     };
-  }, [isLiveLiquid, canvasSize, seed, disc.finish, disc.base, disc.secondary, disc.tertiary, disc.label, reducedMotion]);
+  }, [isLiveLiquid, canvasSize, seed, disc.finish, disc.base, disc.secondary, disc.tertiary, reducedMotion]);
 
   useEffect(() => {
     if (!isLiveLiquid || !prefersReducedMotion()) {

@@ -2491,4 +2491,115 @@ describe("VinylStage drag pull-out", () => {
 
     sendPointer(window, "pointerup", { pointerId: 44, pointerType: "mouse", clientX: 290, clientY: 240 });
   });
+
+  it("synchronously unpauses rotor and repaints liquid stage canvas BEFORE revealing disc on drag portal landing & return (zero stale-frame flash)", () => {
+    const drawEvents: Array<{ target: string; stageVis: string; stagePaused: string | null }> = [];
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const ctxMap = new WeakMap<HTMLCanvasElement, CanvasRenderingContext2D>();
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation(function (this: HTMLCanvasElement, type: string) {
+        if (type !== "2d") return origGetContext.call(this, type as "2d");
+        let cached = ctxMap.get(this);
+        if (!cached) {
+          const canvasEl = this;
+          cached = {
+            clearRect: vi.fn(),
+            save: vi.fn(),
+            restore: vi.fn(),
+            beginPath: vi.fn(),
+            arc: vi.fn(),
+            clip: vi.fn(),
+            stroke: vi.fn(),
+            drawImage: vi.fn(() => {
+              if (canvasEl.classList.contains("vinyl-liquid-canvas")) {
+                const discEl = canvasEl.closest<HTMLElement>(".vinyl-disc");
+                const isPortal = Boolean(canvasEl.closest(".vinyl-drag-portal"));
+                drawEvents.push({
+                  target: isPortal ? "portal" : "stage",
+                  stageVis: discEl?.style.visibility ?? "",
+                  stagePaused: discEl?.getAttribute("data-disc-paused") ?? null,
+                });
+              }
+            }),
+            createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+            createImageData: vi.fn(() => ({
+              data: new Uint8ClampedArray(192 * 192 * 4),
+              width: 192,
+              height: 192,
+            })),
+            putImageData: vi.fn(),
+          } as unknown as CanvasRenderingContext2D;
+          ctxMap.set(this, cached);
+        }
+        return cached;
+      });
+
+    try {
+      const { container } = render(
+        <Harness releaseId={778899} pressing={PRESSING_LIQUID_1LP} />,
+      );
+      finishFanOut();
+
+      const disc0 = container.querySelector<HTMLElement>('[data-disc-idx="0"]')!;
+      const hit0 = disc0.querySelector(".disc-hit")!;
+
+      // 1. Drag pull-out into portal
+      sendPointer(hit0, "pointerdown", { pointerId: 88, pointerType: "mouse", button: 0, clientX: 280, clientY: 240 });
+      sendPointer(window, "pointermove", { pointerId: 88, pointerType: "mouse", clientX: 340, clientY: 240 });
+      const portal = screen.getByTestId("vinyl-drag-portal");
+      expect(portal).toBeInTheDocument();
+      expect(disc0.style.visibility).toBe("hidden");
+      expect(disc0).toHaveAttribute("data-disc-paused", "true");
+
+      // Portal canvas was drawn synchronously via useLayoutEffect before paint
+      expect(drawEvents.some((e) => e.target === "portal")).toBe(true);
+
+      // 2. Release to land in foreground; clear draw log right before landing callback
+      const releaseAnimStart = animRecords.length;
+      sendPointer(window, "pointerup", { pointerId: 88, pointerType: "mouse", clientX: 340, clientY: 240 });
+      const portalLand = animRecords.slice(releaseAnimStart).find((r) => r.el === portal);
+      expect(portalLand).toBeDefined();
+
+      drawEvents.length = 0;
+      act(() => {
+        portalLand!.anim.onfinish?.({} as AnimationPlaybackEvent);
+      });
+
+      // Stage canvas MUST be repainted synchronously while still hidden (right before visibility = "")
+      // and with data-disc-paused already removed so the first visible frame has live liquid + live rotor.
+      const preRevealStageDraw = drawEvents.find((e) => e.target === "stage");
+      expect(preRevealStageDraw).toBeDefined();
+      expect(preRevealStageDraw!.stageVis).toBe("hidden");
+      expect(preRevealStageDraw!.stagePaused).toBeNull();
+      expect(disc0.style.visibility).toBe("");
+      expect(disc0.getAttribute("data-disc-paused")).toBeNull();
+
+      // 3. Drag right from foreground to return to sleeve and verify atomic repaint at Beat 1 apex swap too
+      sendPointer(hit0, "pointerdown", { pointerId: 89, pointerType: "mouse", button: 0, clientX: 330, clientY: 235 });
+      sendPointer(window, "pointermove", { pointerId: 89, pointerType: "mouse", clientX: 560, clientY: 235 });
+      const returnPortal = screen.getByTestId("vinyl-drag-portal");
+      expect(disc0.style.visibility).toBe("hidden");
+      expect(disc0).toHaveAttribute("data-disc-paused", "true");
+
+      const returnReleaseStart = animRecords.length;
+      sendPointer(window, "pointerup", { pointerId: 89, pointerType: "mouse", clientX: 560, clientY: 235 });
+      const returnBeat1 = animRecords.slice(returnReleaseStart).find((r) => r.el === returnPortal);
+      expect(returnBeat1).toBeDefined();
+
+      drawEvents.length = 0;
+      act(() => {
+        returnBeat1!.anim.onfinish?.({} as AnimationPlaybackEvent);
+      });
+
+      const preReturnDraw = drawEvents.find((e) => e.target === "stage");
+      expect(preReturnDraw).toBeDefined();
+      expect(preReturnDraw!.stageVis).toBe("hidden");
+      expect(preReturnDraw!.stagePaused).toBeNull();
+      expect(disc0.style.visibility).toBe("");
+      expect(disc0.getAttribute("data-disc-paused")).toBeNull();
+    } finally {
+      getContextSpy.mockRestore();
+    }
+  });
 });

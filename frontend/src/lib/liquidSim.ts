@@ -1220,6 +1220,28 @@ export function flipLiquidSim(seed: string, dir: 1 | -1 = 1, applyImpulse = true
   }
 }
 
+/**
+ * Synchronously paints the current cached/live frame of an active shared simulation
+ * onto `canvas` without advancing physics. Used during atomic portal <-> stage handoffs
+ * so a previously paused stage canvas matches the live portal pixel-for-pixel on frame 0.
+ */
+export function renderLiquidSimFrame(
+  seed: string,
+  canvas: HTMLCanvasElement | null | undefined,
+): boolean {
+  const entry = simRegistry.get(seed);
+  if (!entry || !canvas || canvas.width <= 0 || canvas.height <= 0) return false;
+  let ctx: CanvasRenderingContext2D | null = null;
+  try {
+    ctx = canvas.getContext("2d");
+  } catch {
+    ctx = null;
+  }
+  if (!ctx) return false;
+  entry.sim.render(ctx, canvas.width);
+  return true;
+}
+
 export function renderStaticLiquidFrame(
   ctx: CanvasRenderingContext2D,
   size: number,
