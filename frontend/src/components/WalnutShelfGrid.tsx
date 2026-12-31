@@ -6,7 +6,7 @@ import {
   formatPct,
   formatUsd,
 } from "../lib/format";
-import { useReleaseDetailPrefetch } from "../lib/releaseDetailCache";
+import { useReleaseDetailPrefetch } from "../lib/releaseDetailPrefetch";
 import { revealAndSelectRelease } from "../lib/transitionOrigin";
 import { inferShelfScale, parseVinylPressing, type ShelfScale } from "../lib/vinylPressing";
 import type {

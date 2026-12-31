@@ -8,7 +8,7 @@ import {
   formatUsd,
   valueSourceLabel,
 } from "../lib/format";
-import { useReleaseDetailPrefetch } from "../lib/releaseDetailCache";
+import { useReleaseDetailPrefetch } from "../lib/releaseDetailPrefetch";
 import { revealAndSelectRelease } from "../lib/transitionOrigin";
 import { parseVinylPressing } from "../lib/vinylPressing";
 import { prefetchReleaseVinylTextures } from "../lib/vinylTexture";

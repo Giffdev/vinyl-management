@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { ReleaseDetail } from "../types";
 import { api } from "./api";
+import { setReleaseDetailPrefetcher } from "./releaseDetailPrefetch";
 
 const MAX_CACHED_DETAILS = 200;
 const PREFETCH_FRESH_MS = 60_000;
-const HOVER_INTENT_MS = 100;
 const MAX_PRELOADED_IMAGES = 8;
 
 interface CachedDetail {
@@ -84,36 +83,4 @@ export function forgetReleaseDetails(): void {
   inFlight.clear();
 }
 
-/**
- * Pointer and focus handlers that prefetch a release's detail once the user shows intent to open it:
- * after a short hover, or right away on focus or press (touch screens have no hover).
- */
-export function useReleaseDetailPrefetch(enabled = true) {
-  const timerRef = useRef<number | null>(null);
-  const cancel = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-  }, []);
-  useEffect(() => cancel, [cancel]);
-
-  return useMemo(
-    () => ({
-      hoverStart: (releaseId: number) => {
-        cancel();
-        if (!enabled) return;
-        timerRef.current = window.setTimeout(() => {
-          timerRef.current = null;
-          prefetchReleaseDetail(releaseId);
-        }, HOVER_INTENT_MS);
-      },
-      hoverEnd: cancel,
-      now: (releaseId: number) => {
-        cancel();
-        if (enabled) prefetchReleaseDetail(releaseId);
-      },
-    }),
-    [enabled, cancel],
-  );
-}
+setReleaseDetailPrefetcher(prefetchReleaseDetail);

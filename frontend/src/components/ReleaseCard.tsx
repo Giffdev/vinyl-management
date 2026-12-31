@@ -1,5 +1,5 @@
 import { memo, type MouseEvent } from "react";
-import { useReleaseDetailPrefetch } from "../lib/releaseDetailCache";
+import { useReleaseDetailPrefetch } from "../lib/releaseDetailPrefetch";
 import { revealAndSelectRelease } from "../lib/transitionOrigin";
 import { inferCdCase, inferShelfSize } from "../lib/vinylPressing";
 import { prefetchReleaseVinylTextures } from "../lib/vinylTexture";
