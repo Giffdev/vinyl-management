@@ -15,6 +15,7 @@ import {
 import type { PressingStudioTab, StudioQueueSection } from "./components/PressingStudioDrawer";
 import { api, ApiError, setUnauthorizedHandler } from "./lib/api";
 import { formatUsd } from "./lib/format";
+import { forgetReleaseDetails } from "./lib/releaseDetailCache";
 import {
   buildPresetReleases,
   extractSandboxPalettes,
@@ -1267,6 +1268,7 @@ export function App() {
 
   const handleLogout = useCallback(async () => {
     clearGlobalPreview();
+    forgetReleaseDetails();
     try {
       await api.logout();
     } catch {

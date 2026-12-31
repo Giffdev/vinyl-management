@@ -12,7 +12,10 @@ if (typeof window !== "undefined" && !("ResizeObserver" in window)) {
     ResizeObserverMock;
 }
 
-afterEach(() => {
+afterEach(async () => {
+  // Imported lazily so test files can still vi.mock what the cache depends on.
+  const { forgetReleaseDetails } = await import("./lib/releaseDetailCache");
+  forgetReleaseDetails();
   try {
     window.sessionStorage.clear();
   } catch {

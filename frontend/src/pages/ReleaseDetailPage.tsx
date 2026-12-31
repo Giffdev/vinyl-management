@@ -67,6 +67,13 @@ import {
   valueSourceLabel,
 } from "../lib/format";
 import {
+  cachedReleaseDetail,
+  loadReleaseDetail,
+  prefetchReleaseDetailsWhenIdle,
+  rememberReleaseDetail,
+  warmReleaseImages,
+} from "../lib/releaseDetailCache";
+import {
   applyDocumentThemeColor,
   buildMobileSheetGradientStyle,
   buildPackagingThemeVars,
@@ -1058,52 +1065,69 @@ export function ReleaseDetailPage({
       };
     }
 
-    api
-      .getRelease(releaseId)
+    const applyLoadedDetail = (data: ReleaseDetail) => {
+      setDetail(data);
+      if (data.cover_palette) {
+        setPalette(data.cover_palette);
+      } else if (!data.cover_image && !data.thumb) {
+        setPalette(null);
+      }
+      setPaidUsd(data.purchase ? String(data.purchase.price_usd) : "");
+      setRetailer(data.purchase?.retailer ?? "");
+      setPurchaseDate(data.purchase?.purchase_date ?? "");
+      setPurchaseNotes(data.purchase?.notes ?? "");
+      setPurchaseCurrency(data.purchase?.currency ?? "USD");
+      setOrigAmount(data.purchase?.original_amount ?? null);
+      setNoReceipt(Boolean(data.purchase?.no_receipt));
+
+      setRating(data.rating || 0);
+      setFolderId(data.folder_id || 1);
+      setMediaCond(data.media_condition ?? "");
+      setSleeveCond(data.sleeve_condition ?? "");
+      setNotesText(data.notes_text ?? "");
+      setSeriesDraftName(data.series?.name ?? "");
+      setSeriesDraftMedia(data.series?.media_type ?? "other");
+      setEditionNumberDraft(data.edition?.edition_number ?? "");
+      setEditionTotalDraft(
+        data.edition?.edition_total != null ? String(data.edition.edition_total) : "",
+      );
+      setEditionNoteDraft(data.edition?.edition_note ?? "");
+
+      if (!data.cover_palette && (data.cover_image || data.thumb)) {
+        api
+          .getCoverPalette(releaseId)
+          .then((res) => {
+            if (!cancelled && res.palette) {
+              setPalette(res.palette);
+            }
+          })
+          .catch(() => {
+            // Keep graceful warm fallback when palette extraction is unavailable
+          });
+      }
+    };
+
+    // Show what we already know at once, then refresh it without touching the form drafts.
+    const cached = cachedReleaseDetail(releaseId);
+    if (cached) {
+      applyLoadedDetail(cached);
+      setLoading(false);
+    }
+
+    loadReleaseDetail(releaseId)
       .then((data) => {
         if (cancelled) return;
-        setDetail(data);
-        if (data.cover_palette) {
-          setPalette(data.cover_palette);
-        } else if (!data.cover_image && !data.thumb) {
-          setPalette(null);
+        if (!cached) {
+          applyLoadedDetail(data);
+          return;
         }
-        setPaidUsd(data.purchase ? String(data.purchase.price_usd) : "");
-        setRetailer(data.purchase?.retailer ?? "");
-        setPurchaseDate(data.purchase?.purchase_date ?? "");
-        setPurchaseNotes(data.purchase?.notes ?? "");
-        setPurchaseCurrency(data.purchase?.currency ?? "USD");
-        setOrigAmount(data.purchase?.original_amount ?? null);
-        setNoReceipt(Boolean(data.purchase?.no_receipt));
-
-        setRating(data.rating || 0);
-        setFolderId(data.folder_id || 1);
-        setMediaCond(data.media_condition ?? "");
-        setSleeveCond(data.sleeve_condition ?? "");
-        setNotesText(data.notes_text ?? "");
-        setSeriesDraftName(data.series?.name ?? "");
-        setSeriesDraftMedia(data.series?.media_type ?? "other");
-        setEditionNumberDraft(data.edition?.edition_number ?? "");
-        setEditionTotalDraft(
-          data.edition?.edition_total != null ? String(data.edition.edition_total) : "",
-        );
-        setEditionNoteDraft(data.edition?.edition_note ?? "");
-
-        if (!data.cover_palette && (data.cover_image || data.thumb)) {
-          api
-            .getCoverPalette(releaseId)
-            .then((res) => {
-              if (!cancelled && res.palette) {
-                setPalette(res.palette);
-              }
-            })
-            .catch(() => {
-              // Keep graceful warm fallback when palette extraction is unavailable
-            });
-        }
+        setDetail((cur) => (cur === cached ? data : cur));
+        if (data.cover_palette) setPalette(data.cover_palette);
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load release");
+        if (!cancelled && !cached) {
+          setError(err instanceof Error ? err.message : "Failed to load release");
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -1113,6 +1137,26 @@ export function ReleaseDetailPage({
       cancelled = true;
     };
   }, [releaseId, isSandbox, sandboxDetail]);
+
+  useEffect(() => {
+    if (!isSandbox && activeDetail) rememberReleaseDetail(activeDetail);
+  }, [isSandbox, activeDetail]);
+
+  const detailShown = Boolean(activeDetail);
+  // The hero front cover loads first; the record's other images and its neighbours wait for it.
+  const [settledCoverSrc, setSettledCoverSrc] = useState<string | null | undefined>(undefined);
+  const heroCoverSrc = heroItem ? heroItem.cover_image || heroItem.thumb || null : null;
+  const heroCoverSettled = settledCoverSrc !== undefined && settledCoverSrc === heroCoverSrc;
+  useEffect(() => {
+    if (!isSandbox && heroCoverSettled && activeDetail) warmReleaseImages(activeDetail);
+  }, [isSandbox, heroCoverSettled, activeDetail]);
+
+  useEffect(() => {
+    if (isSandbox || !detailShown || !heroCoverSettled) return;
+    const neighbourIds = [prevReleaseId, nextReleaseId].filter((id): id is number => id !== null);
+    if (neighbourIds.length === 0) return;
+    return prefetchReleaseDetailsWhenIdle(neighbourIds);
+  }, [isSandbox, detailShown, heroCoverSettled, prevReleaseId, nextReleaseId]);
 
   const prevSyncRunningRef = useRef(syncRunning);
   const needsDetailRefresh = Boolean(activeDetail && !activeDetail.details_fetched_at);
@@ -3069,6 +3113,7 @@ export function ReleaseDetailPage({
                 releaseId={releaseId}
                 title={heroItem.title}
                 coverSrc={heroItem.cover_image || heroItem.thumb}
+                onCoverSettled={setSettledCoverSrc}
                 backCoverSrc={activeDetail?.back_cover_image ?? null}
                 gatefoldSrc={activeDetail?.gatefold_image}
                 gatefoldRightSrc={activeDetail?.gatefold_right_image}

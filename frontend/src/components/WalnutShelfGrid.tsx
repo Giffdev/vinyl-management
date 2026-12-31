@@ -6,6 +6,7 @@ import {
   formatPct,
   formatUsd,
 } from "../lib/format";
+import { useReleaseDetailPrefetch } from "../lib/releaseDetailPrefetch";
 import { revealAndSelectRelease } from "../lib/transitionOrigin";
 import { inferShelfScale, parseVinylPressing, type ShelfScale } from "../lib/vinylPressing";
 import type {
@@ -57,6 +58,7 @@ export const WalnutShelfGrid = memo(function WalnutShelfGrid({
 }: WalnutShelfGridProps) {
   const shelfScale =
     (pageShelfScale === undefined ? inferShelfScale(items) : pageShelfScale) ?? undefined;
+  const captionPrefetch = useReleaseDetailPrefetch(captionMode !== "showcase" && !interactionLocked);
   const chunks: WalnutShelfItem[][] = [];
   for (let i = 0; i < items.length; i += cols) {
     chunks.push(items.slice(i, i + cols));
@@ -86,6 +88,7 @@ export const WalnutShelfGrid = memo(function WalnutShelfGrid({
                 disabled={interactionLocked}
                 eager={rowIdx < eagerRows}
                 formatCoverSrc={formatCoverSrc}
+                prefetchDetail={captionMode !== "showcase"}
               />
             ))}
           </div>
@@ -110,6 +113,10 @@ export const WalnutShelfGrid = memo(function WalnutShelfGrid({
                   type="button"
                   aria-disabled={interactionLocked || undefined}
                   tabIndex={interactionLocked ? -1 : undefined}
+                  onPointerEnter={() => captionPrefetch.hoverStart(item.release_id)}
+                  onPointerLeave={captionPrefetch.hoverEnd}
+                  onPointerDown={() => captionPrefetch.now(item.release_id)}
+                  onFocus={() => captionPrefetch.now(item.release_id)}
                   onClick={(e) => {
                     if (interactionLocked) return;
                     const shelfBlock = e.currentTarget.closest(".walnut-shelf-block");

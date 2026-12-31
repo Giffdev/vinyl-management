@@ -8,6 +8,7 @@ import {
   formatUsd,
   valueSourceLabel,
 } from "../lib/format";
+import { useReleaseDetailPrefetch } from "../lib/releaseDetailPrefetch";
 import { revealAndSelectRelease } from "../lib/transitionOrigin";
 import { parseVinylPressing } from "../lib/vinylPressing";
 import { prefetchReleaseVinylTextures } from "../lib/vinylTexture";
@@ -55,6 +56,7 @@ export function ReleaseTable({
   showcase = false,
   formatCoverSrc,
 }: ReleaseTableProps) {
+  const detailPrefetch = useReleaseDetailPrefetch(!showcase && !interactionLocked);
   const handleRowClick = (e: MouseEvent<HTMLTableRowElement>, releaseId: number) => {
     if (interactionLocked) return;
     revealAndSelectRelease(e.currentTarget, releaseId, onPrepareTransition, onSelect);
@@ -186,7 +188,10 @@ export function ReleaseTable({
                       item.release_id,
                     );
                   }
+                  detailPrefetch.hoverStart(item.release_id);
                 }}
+                onPointerLeave={detailPrefetch.hoverEnd}
+                onPointerDown={() => detailPrefetch.now(item.release_id)}
                 onClick={(e) => handleRowClick(e, item.release_id)}
                 className="cursor-pointer transition hover:bg-[rgba(242,236,225,0.035)]"
               >
