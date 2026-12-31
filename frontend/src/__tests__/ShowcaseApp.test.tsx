@@ -934,6 +934,31 @@ describe("ShowcaseApp", () => {
     await waitFor(() => expect(backdropSlot).toBeEmptyDOMElement());
   });
 
+  it("locks base and overlay scrolling while closing a release, then unlocks after close finishes", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_DATA,
+    } as Response);
+
+    const user = userEvent.setup();
+    const { container } = render(<ShowcaseApp />);
+    await user.click(await screen.findByRole("button", { name: "Clair Obscur OST" }));
+    expect(await screen.findByRole("heading", { name: "Clair Obscur OST" })).toBeInTheDocument();
+
+    const baseScroll = container.querySelector<HTMLElement>(".app-scroll:not([data-testid])")!;
+    const overlayScroll = screen.getByTestId("layout-overlay-scroll");
+
+    await user.click(screen.getByRole("button", { name: /Back to Collection/i }));
+    expect(baseScroll).toHaveClass("pointer-events-none", "touch-none");
+    expect(overlayScroll).toHaveClass("pointer-events-none", "touch-none");
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("layout-overlay-scroll")).not.toBeInTheDocument(),
+    );
+    expect(baseScroll).not.toHaveClass("pointer-events-none");
+    expect(baseScroll).not.toHaveClass("touch-none");
+  });
+
   it("persists playback into bottom-right FloatingVinylPuck across main screen and other albums, toggles pause/resume, and dismisses cleanly", async () => {
     class MockAudio {
       static instances: MockAudio[] = [];

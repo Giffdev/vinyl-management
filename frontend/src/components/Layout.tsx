@@ -303,7 +303,11 @@ export function Layout({
         </div>
       </div>
 
-      <div className="relative flex-1 overflow-hidden">
+      <div
+        className={`relative flex-1 overflow-hidden ${
+          overlayState === "closing" ? "touch-none" : ""
+        }`}
+      >
         <div
           ref={scrollContainerRef}
           aria-hidden={overlayState !== "closed" || undefined}
@@ -313,7 +317,7 @@ export function Layout({
               : overlayState === "open"
                 ? "invisible pointer-events-none opacity-0"
                 : overlayState === "closing"
-                  ? "pointer-events-none opacity-100"
+                  ? "pointer-events-none touch-none opacity-100"
                   : "opacity-100"
           }`}
         >
@@ -330,7 +334,7 @@ export function Layout({
             ref={overlayScrollRef}
             data-testid="layout-overlay-scroll"
             className={`app-scroll absolute inset-0 z-20 overflow-y-auto overflow-x-hidden overscroll-y-contain ${
-              overlayState === "closing" ? "pointer-events-none" : ""
+              overlayState === "closing" ? "pointer-events-none touch-none" : ""
             }`}
           >
             <main className="min-h-full">{overlay}</main>
