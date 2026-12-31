@@ -107,13 +107,6 @@ function defaultSongStorefrontFor(
   return "us";
 }
 
-function defaultApplyModeFor(matchedTracks: number, totalTracks: number): ApplyMode {
-  if (matchedTracks > 0 && matchedTracks < totalTracks) {
-    return "merge";
-  }
-  return "replace";
-}
-
 interface ProposalGroup {
   key: string;
   albumName: string;
@@ -200,12 +193,7 @@ export function ReleasePreviewEditor({
   const [storefront, setStorefront] = useState<PreviewStorefront>(() =>
     defaultStorefrontFor(title, artists, initialRelease?.storefront),
   );
-  const [applyMode, setApplyMode] = useState<ApplyMode>(() =>
-    defaultApplyModeFor(
-      initialRelease?.matched_tracks ?? 0,
-      initialRelease?.track_count ?? 0,
-    ),
-  );
+  const [applyMode, setApplyMode] = useState<ApplyMode>("merge");
   const [searching, setSearching] = useState(false);
   const [searchAttempted, setSearchAttempted] = useState(false);
   const [candidates, setCandidates] = useState<ItunesAlbumCandidate[]>([]);
@@ -296,12 +284,7 @@ export function ReleasePreviewEditor({
     setSelectedTracklist([]);
     setSearchQuery(defaultSearchQueryFor(title, artists));
     setStorefront(defaultStorefrontFor(title, artists, initialRelease?.storefront));
-    setApplyMode(
-      defaultApplyModeFor(
-        initialRelease?.matched_tracks ?? 0,
-        initialRelease?.track_count ?? 0,
-      ),
-    );
+    setApplyMode("merge");
     setExternalLinkDraft(initialRelease?.external_listen_url ?? "");
     setCandidates([]);
     setSearchAttempted(false);
@@ -321,7 +304,6 @@ export function ReleasePreviewEditor({
         setExternalLinkDraft(res.meta.external_listen_url ?? "");
         if (!initialRelease) {
           setStorefront(defaultStorefrontFor(title, artists, res.meta.storefront));
-          setApplyMode(defaultApplyModeFor(res.meta.matched_tracks, res.meta.total_tracks));
         }
       })
       .catch((err) => {

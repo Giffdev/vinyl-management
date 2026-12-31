@@ -214,18 +214,18 @@ describe("PreviewCurationPanel", () => {
     await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1));
     expect(screen.getByText("Kessoku Band")).toBeInTheDocument();
 
-    // Apply by Order updates inline tracklist and exposes preview play buttons (0/2 -> Replace All)
-    expect(screen.getByRole("button", { name: "Replace All" })).toHaveAttribute(
+    // Apply by Order updates inline tracklist and exposes preview play buttons (defaults to Fill Missing)
+    expect(screen.getByRole("button", { name: "Fill Missing" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    await user.click(screen.getByRole("button", { name: "Replace by Order" }));
+    await user.click(screen.getByRole("button", { name: "Fill by Order" }));
     await waitFor(() =>
       expect(applySpy).toHaveBeenCalledWith(201, {
         itunes_collection_id: 1659029354,
         storefront: "jp",
         match_mode: "order",
-        merge: false,
+        merge: true,
       }),
     );
     await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(1));
