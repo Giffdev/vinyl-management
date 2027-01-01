@@ -70,7 +70,7 @@ MEDIA_ART_KEYS = ("labels", "discs", "shells")
 # the files the cache still points to.
 MEDIA_ART_FILENAME_RE = re.compile(r"^rel_(\d+)_(?:face|label|shell)_\d+_[0-9a-f]{8}\.jpg$")
 # Bump when detection changes; releases scanned by an older detector are scanned again.
-DETECTOR_VERSION = "8"
+DETECTOR_VERSION = "9"
 # AI scans don't use the local detector, so bumping DETECTOR_VERSION leaves them current.
 LLM_VERSION = "4"
 # Bump when the barcode check starts finding backs it used to miss: releases scanned without
@@ -479,7 +479,29 @@ def find_disc(data: bytes, *, vinyl: bool = False) -> FoundDisc | None:
             return FoundDisc(face=None, label=fallback_label)
         r, cx, cy = plain
     label = _find_inner_label(im, cx, cy, r)
+    if label is not None and _closeup_spindle(data, im.size, cx, cy, r, label[2] * w):
+        label = None
     return FoundDisc(face=(cx / w, cy / h, r / w), label=label)
+
+
+def _closeup_spindle(
+    data: bytes, size: tuple[int, int], cx: float, cy: float, r: float, label_r: float
+) -> bool:
+    """True when the disc's own spindle hole is label-sized, so the "disc" is a label close-up.
+
+    A 7 mm hole spans about 7% of a paper label but only 2% of an LP, and a real centre label is
+    over five times the hole's size. Without this, a printed ring around the hole of a close-up
+    (a character portrait, say) passes for the label.
+    """
+    with Image.open(io.BytesIO(data)) as raw:
+        k = raw.width / size[0]
+        box = tuple(round(v * k) for v in (cx - r, cy - r, cx + r, cy + r))
+        im = raw.convert("RGB").crop(box).resize((256, 256), Image.Resampling.BILINEAR)
+    coverage, hole_r, x, y = _best_ring(im, (128, 128), (7, 12), span=4, step=1)
+    if coverage < 0.8 or hole_r < 0.2 * label_r / r * 128:
+        return False
+    # Inside a label-sized hole is whatever the record lies on; an LP's own small hole sits there.
+    return _ring_edge_density(im.load(), im.size, x, y, (2.5, 3.5, 4.5)) < 0.5
 
 
 _MANUAL_SUFFIX_RE = re.compile(r":manual:[0-9a-f]{8}$")
