@@ -2368,6 +2368,22 @@ export function ReleaseDetailPage({
     }
   };
 
+  const describeAiMatchedMediaArt = (detail: ReleaseDetail | null): string => {
+    const parts: string[] = [];
+    if (detail?.media_art?.labels?.some(Boolean)) parts.push("Labels");
+    if (detail?.media_art?.discs?.some(Boolean)) parts.push("Disc art");
+    if (detail?.media_art?.shells?.some(Boolean)) parts.push("Shell art");
+    if (detail?.back_cover_automatic && detail?.back_cover_image) parts.push("Back cover");
+    if (detail?.gatefold_automatic && detail?.gatefold_image) parts.push("Gatefold");
+    if (parts.length === 0) return "Photos";
+    if (parts.length === 1) return parts[0];
+    if (parts.length === 2) return `${parts[0]} & ${parts[1].toLowerCase()}`;
+    if (parts.length === 3) {
+      return `${parts[0]}, ${parts[1].toLowerCase()} & ${parts[2].toLowerCase()}`;
+    }
+    return "Photos & sleeve";
+  };
+
   const formatShortModelLabel = (
     modelId: string,
     models?: { id: string; short_label: string }[],
@@ -3297,75 +3313,100 @@ export function ReleaseDetailPage({
                 className="mobile-focus-collapse"
               >
                 <div className="collapse-inner">
-                  <div
-                    aria-hidden={hideOverviewForFocus || undefined}
-                    className={`flex flex-wrap items-center gap-2 ${metaAnimClass}`}
-                  >
-                    <button
-                      type="button"
-                      data-testid="open-pressing-studio-button"
-                      disabled={!activeDetail}
-                      onClick={() => {
-                        const defaultTab: PressingStudioTab =
-                          !pressing.hasDisc &&
-                          pressing.unit !== "Cassette" &&
-                          !activeDetail?.pressing_override
-                            ? "sleeve"
-                            : "discs";
-                        setStudioTab(defaultTab);
-                        setStudioOpenWithFlip(true);
-                      }}
-                      className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] transition disabled:cursor-not-allowed disabled:opacity-45 ${
-                        studioOpen
-                          ? "border-[#d6a054] bg-[#d6a054] text-[#161310]"
-                          : "border-[#d6a054]/50 bg-[rgba(15,12,10,0.42)] text-[#e6c38d] hover:border-[#d6a054] hover:bg-[#d6a054]/15 hover:text-[#f6f1e8]"
-                      }`}
-                    >
-                      <Sparkles className="h-3 w-3" />
-                      Release Studio
-                    </button>
-                    {activeDraftPressing && !studioOpen && (
-                      <span
-                        data-testid="stage-draft-pill"
-                        className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
-                      >
-                        Draft
-                      </span>
-                    )}
-                    {!isSandbox &&
-                      (heroItem.cover_audit?.status === "flagged" ? (
-                        <span
-                          data-testid="stage-status-pill"
-                          className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]"
+                  {(() => {
+                    const hasActiveAiMatch =
+                      !isSandbox &&
+                      heroItem.cover_audit?.status !== "flagged" &&
+                      Boolean(activeDetail?.media_art_ai_model) &&
+                      !activeDetail?.media_art_hidden &&
+                      Boolean(
+                        activeDetail?.media_art ||
+                          activeDetail?.back_cover_automatic ||
+                          activeDetail?.gatefold_automatic,
+                      );
+                    const matchedLabel =
+                      hasActiveAiMatch && activeDetail
+                        ? describeAiMatchedMediaArt(activeDetail)
+                        : null;
+                    return (
+                      <>
+                        <div
+                          aria-hidden={hideOverviewForFocus || undefined}
+                          className={`flex flex-wrap items-center justify-center gap-2 ${metaAnimClass}`}
                         >
-                          Flagged cover
-                        </span>
-                      ) : activeDetail?.media_art_ai_model &&
-                        !activeDetail.media_art_hidden &&
-                        (activeDetail.media_art ||
-                          activeDetail.back_cover_automatic ||
-                          activeDetail.gatefold_automatic) ? (
-                        <span
-                          data-testid="stage-media-art-ai-badge"
-                          title={`Discogs photos matched by ${activeDetail.media_art_ai_model}`}
-                          className="inline-flex items-center gap-1 rounded-[2px] border border-[#d6a054]/35 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#e6c38d]"
-                        >
-                          AI ·{" "}
-                          {formatShortModelLabel(
-                            activeDetail.media_art_ai_model,
-                            mediaArtStatus?.available_models,
+                          <button
+                            type="button"
+                            data-testid="open-pressing-studio-button"
+                            disabled={!activeDetail}
+                            onClick={() => {
+                              const defaultTab: PressingStudioTab =
+                                !pressing.hasDisc &&
+                                pressing.unit !== "Cassette" &&
+                                !activeDetail?.pressing_override
+                                  ? "sleeve"
+                                  : "discs";
+                              setStudioTab(defaultTab);
+                              setStudioOpenWithFlip(true);
+                            }}
+                            className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.09em] transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                              studioOpen
+                                ? "border-[#d6a054] bg-[#d6a054] text-[#161310]"
+                                : "border-[#d6a054]/50 bg-[rgba(15,12,10,0.42)] text-[#e6c38d] hover:border-[#d6a054] hover:bg-[#d6a054]/15 hover:text-[#f6f1e8]"
+                            }`}
+                          >
+                            <Sparkles className="h-3 w-3" />
+                            Release Studio
+                          </button>
+                          {activeDraftPressing && !studioOpen && (
+                            <span
+                              data-testid="stage-draft-pill"
+                              className="rounded-[2px] border border-[#85c299]/45 bg-[#85c299]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
+                            >
+                              Draft
+                            </span>
                           )}
-                        </span>
-                      ) : heroItem.pressing_override ||
-                        (heroItem.cover_source && heroItem.cover_source !== "discogs") ? (
-                        <span
-                          data-testid="stage-status-pill"
-                          className="rounded-[2px] border border-[#85c299]/40 bg-[#85c299]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
-                        >
-                          Custom
-                        </span>
-                      ) : null)}
-                  </div>
+                          {!isSandbox &&
+                            (heroItem.cover_audit?.status === "flagged" ? (
+                              <span
+                                data-testid="stage-status-pill"
+                                className="rounded-[2px] border border-[#d6a054]/45 bg-[#d6a054]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#d6a054]"
+                              >
+                                Flagged cover
+                              </span>
+                            ) : !hasActiveAiMatch &&
+                              (heroItem.pressing_override ||
+                                (heroItem.cover_source && heroItem.cover_source !== "discogs")) ? (
+                              <span
+                                data-testid="stage-status-pill"
+                                className="rounded-[2px] border border-[#85c299]/40 bg-[#85c299]/15 px-2 py-1 font-mono text-[9.5px] uppercase tracking-[0.07em] text-[#85c299]"
+                              >
+                                Custom
+                              </span>
+                            ) : null)}
+                        </div>
+                        {hasActiveAiMatch && matchedLabel && activeDetail?.media_art_ai_model && (
+                          <div
+                            data-testid="stage-media-art-ai-badge"
+                            aria-hidden={hideOverviewForFocus || undefined}
+                            title={`${matchedLabel} matched from Discogs photos by ${activeDetail.media_art_ai_model} — adjust in Release Studio`}
+                            className={`mt-1.5 flex items-center justify-center gap-1.5 font-mono text-[9.5px] tracking-[0.04em] text-[rgba(246,241,232,0.55)] ${metaAnimClass}`}
+                          >
+                            <Sparkles
+                              aria-hidden="true"
+                              className="h-2.5 w-2.5 shrink-0 text-[#d6a054]/75"
+                            />
+                            <span>
+                              {matchedLabel} via AI ·{" "}
+                              {formatShortModelLabel(
+                                activeDetail.media_art_ai_model,
+                                mediaArtStatus?.available_models,
+                              )}
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             </div>

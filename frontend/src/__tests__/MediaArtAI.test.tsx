@@ -139,7 +139,7 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
       await screen.findByText(/AI scan found 1 side \+ back cover \(2\.5 Flash-Lite\)/i),
     ).toBeInTheDocument();
     expect(await screen.findByTestId("stage-media-art-ai-badge")).toHaveTextContent(
-      "AI · 2.5 Flash-Lite",
+      "Labels & back cover via AI · 2.5 Flash-Lite",
     );
     expect(await screen.findByTestId("studio-media-art-provenance")).toHaveTextContent(
       "AI Photos · 2.5 Flash-Lite",
@@ -176,12 +176,43 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
       />,
     );
     const badge = await screen.findByTestId("stage-media-art-ai-badge");
-    expect(badge).toHaveTextContent("AI · 3.5 Flash-Lite");
+    expect(badge).toHaveTextContent("Labels via AI · 3.5 Flash-Lite");
     expect(badge).toHaveAttribute(
       "title",
-      "Discogs photos matched by google/gemini-3.5-flash-lite",
+      "Labels matched from Discogs photos by google/gemini-3.5-flash-lite — adjust in Release Studio",
     );
     unmount();
+
+    vi.spyOn(api, "getRelease").mockResolvedValue({
+      ...BASE_DETAIL,
+      media_art: { labels: [], discs: [], shells: [] },
+      media_art_hidden: false,
+      media_art_ai_model: "google/gemini-3.5-flash-lite",
+      back_cover_automatic: true,
+      back_cover_image: "https://i.discogs.com/back.jpg",
+    });
+    const { unmount: unmountBackOnly } = render(
+      <ReleaseDetailPage
+        releaseId={500}
+        backLabel="Collection"
+        folders={[{ folder_id: 1, name: "Uncategorized", count: 1 }]}
+        fields={[]}
+        retailers={[]}
+        fxRates={{ USD: 1 }}
+        discogsConfigured
+        onBack={vi.fn()}
+        onSelectRelease={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    const backBadge = await screen.findByTestId("stage-media-art-ai-badge");
+    expect(backBadge).toHaveTextContent("Back cover via AI · 3.5 Flash-Lite");
+    expect(backBadge).toHaveAttribute(
+      "title",
+      "Back cover matched from Discogs photos by google/gemini-3.5-flash-lite — adjust in Release Studio",
+    );
+    expect(backBadge.className).not.toMatch(/\bborder\b|\bbg-/);
+    unmountBackOnly();
 
     vi.spyOn(api, "getRelease").mockResolvedValue({
       ...BASE_DETAIL,
@@ -315,7 +346,7 @@ describe("ReleaseDetailPage AI photo scan split control", () => {
     ).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /Open Gatefold/i })).toBeInTheDocument();
     expect(await screen.findByTestId("stage-media-art-ai-badge")).toHaveTextContent(
-      "AI · 3.5 Flash-Lite",
+      "Gatefold via AI · 3.5 Flash-Lite",
     );
     await user.click(screen.getByRole("button", { name: /Highlight LP 1/i }));
     expect(await screen.findByRole("button", { name: /^Inner sleeve$/i })).toBeInTheDocument();
