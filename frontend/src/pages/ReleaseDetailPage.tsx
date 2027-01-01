@@ -669,10 +669,6 @@ export function ReleaseDetailPage({
   const [savingSeries, setSavingSeries] = useState(false);
   const [savingMediaArt, setSavingMediaArt] = useState(false);
   const [mediaArtStatus, setMediaArtStatus] = useState<MediaArtStatusResponse | null>(null);
-  const [selectedAiModel, setSelectedAiModel] = useState("");
-  const [scanningMediaArt, setScanningMediaArt] = useState(false);
-  const [autoCroppingMediaArt, setAutoCroppingMediaArt] = useState(false);
-  const [rescanningMediaArt, setRescanningMediaArt] = useState(false);
   const [slotsRefreshSeq, setSlotsRefreshSeq] = useState(0);
 
   useEffect(() => {
@@ -1318,7 +1314,6 @@ export function ReleaseDetailPage({
       .then((res) => {
         if (!active || !res) return;
         setMediaArtStatus(res);
-        setSelectedAiModel((cur) => cur || res.ai_model);
       })
       .catch(() => {
         // Ignore when unavailable in test stubs
@@ -2320,6 +2315,33 @@ export function ReleaseDetailPage({
     [activeDetail, onUpdateSandboxItem],
   );
 
+  const refreshDetail = useCallback((targetId: number, mode: "full" | "targets" = "targets") => {
+    api
+      .getRelease(targetId)
+      .then((refreshed) => {
+        setDetail((cur) => {
+          if (!cur || cur.release_id !== targetId) return cur;
+          if (mode === "full") return refreshed;
+          if (
+            refreshed.media_art_targets === undefined &&
+            refreshed.media_art_ai_model === undefined
+          ) {
+            return cur;
+          }
+          return {
+            ...cur,
+            ...(refreshed.media_art_targets !== undefined
+              ? { media_art_targets: refreshed.media_art_targets }
+              : {}),
+            ...(refreshed.media_art_ai_model !== undefined
+              ? { media_art_ai_model: refreshed.media_art_ai_model }
+              : {}),
+          };
+        });
+      })
+      .catch(() => {});
+  }, []);
+
   const handleSaveLocalPressing = useCallback(
     (payload: {
       packaging: VinylPackagingType | null;
@@ -2368,14 +2390,57 @@ export function ReleaseDetailPage({
     }
   };
 
-  const describeAiMatchedMediaArt = (detail: ReleaseDetail | null): string => {
+  const describeAiMatchedMediaArt = (detail: ReleaseDetail | null): string | null => {
+    if (!detail) return null;
+    const targets = detail.media_art_targets;
     const parts: string[] = [];
-    if (detail?.media_art?.labels?.some(Boolean)) parts.push("Labels");
-    if (detail?.media_art?.discs?.some(Boolean)) parts.push("Disc art");
-    if (detail?.media_art?.shells?.some(Boolean)) parts.push("Shell art");
-    if (detail?.back_cover_automatic && detail?.back_cover_image) parts.push("Back cover");
-    if (detail?.gatefold_automatic && detail?.gatefold_image) parts.push("Gatefold");
-    if (parts.length === 0) return "Photos";
+    if (targets) {
+      if (
+        !detail.media_art_hidden &&
+        targets.media?.source === "ai" &&
+        targets.media.matched_count > 0
+      ) {
+        if (detail.media_art?.labels?.some(Boolean)) parts.push("Labels");
+        else if (detail.media_art?.discs?.some(Boolean)) parts.push("Disc art");
+        else if (detail.media_art?.shells?.some(Boolean)) parts.push("Shell art");
+      }
+      if (
+        detail.back_cover_automatic &&
+        detail.back_cover_image &&
+        targets.back_cover?.source === "ai"
+      ) {
+        parts.push("Back cover");
+      }
+      if (
+        detail.gatefold_automatic &&
+        detail.gatefold_image &&
+        targets.gatefold?.source === "ai"
+      ) {
+        parts.push("Gatefold");
+      }
+      if (
+        targets.inner_sleeves?.source === "ai" &&
+        (detail.inner_sleeves ?? []).some(
+          (sl) => (sl.front && !sl.front_override) || (sl.back && !sl.back_override),
+        )
+      ) {
+        parts.push("Inner sleeves");
+      }
+      if (parts.length === 0) return null;
+    } else {
+      if (!detail.media_art_hidden && detail.media_art?.labels?.some(Boolean)) {
+        parts.push("Labels");
+      }
+      if (!detail.media_art_hidden && detail.media_art?.discs?.some(Boolean)) {
+        parts.push("Disc art");
+      }
+      if (!detail.media_art_hidden && detail.media_art?.shells?.some(Boolean)) {
+        parts.push("Shell art");
+      }
+      if (detail.back_cover_automatic && detail.back_cover_image) parts.push("Back cover");
+      if (detail.gatefold_automatic && detail.gatefold_image) parts.push("Gatefold");
+      if (parts.length === 0) return null;
+    }
     if (parts.length === 1) return parts[0];
     if (parts.length === 2) return `${parts[0]} & ${parts[1].toLowerCase()}`;
     if (parts.length === 3) {
@@ -2392,127 +2457,6 @@ export function ReleaseDetailPage({
     if (hit) return hit;
     const parts = modelId.split("/");
     return (parts[parts.length - 1] || modelId).slice(0, 24);
-  };
-
-  const handleAiScanMediaArt = async () => {
-    if (!activeDetail || scanningMediaArt || savingMediaArt || autoCroppingMediaArt) return;
-    const releaseId = activeDetail.release_id;
-    const targetModel = selectedAiModel || mediaArtStatus?.ai_model || undefined;
-    setScanningMediaArt(true);
-    setError(null);
-    try {
-      const res = await api.aiScanReleaseMediaArt(releaseId, targetModel);
-      setDetail((cur) =>
-        cur && cur.release_id === releaseId
-          ? {
-              ...cur,
-              media_art: res.media_art,
-              media_art_hidden: res.media_art_hidden,
-              media_art_ai_model: res.model_used,
-              inner_sleeves: res.inner_sleeves ?? cur.inner_sleeves,
-              back_cover_image: res.back_cover_image,
-              back_cover_automatic: res.back_cover_automatic,
-              gatefold_image:
-                res.gatefold_image !== undefined ? res.gatefold_image : cur.gatefold_image,
-              gatefold_right_image:
-                res.gatefold_right_image !== undefined
-                  ? res.gatefold_right_image
-                  : cur.gatefold_right_image,
-              gatefold_automatic:
-                res.gatefold_automatic !== undefined
-                  ? res.gatefold_automatic
-                  : cur.gatefold_automatic,
-            }
-          : cur,
-      );
-      setSlotsRefreshSeq((n) => n + 1);
-      const shortModel = formatShortModelLabel(res.model_used, mediaArtStatus?.available_models);
-      const parts: string[] = [
-        res.matched_sides === 1 ? "1 side" : `${res.matched_sides} sides`,
-      ];
-      if (res.back_cover_found) parts.push("back cover");
-      if (res.gatefold_found) parts.push("gatefold");
-      const innerCount = res.inner_sleeves_found ?? 0;
-      if (innerCount > 0) {
-        parts.push(innerCount === 1 ? "1 inner sleeve" : `${innerCount} inner sleeves`);
-      }
-      showToast(`AI scan found ${parts.join(" + ")} (${shortModel})`);
-      onChanged();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to run AI photo scan");
-    } finally {
-      setScanningMediaArt(false);
-    }
-  };
-
-  const handleAiAutoCropMediaArt = async () => {
-    if (!activeDetail || autoCroppingMediaArt || scanningMediaArt || savingMediaArt) return;
-    const releaseId = activeDetail.release_id;
-    const targetModel = selectedAiModel || mediaArtStatus?.ai_model || undefined;
-    setAutoCroppingMediaArt(true);
-    setError(null);
-    try {
-      const res = await api.aiAutofitAllMediaArt(
-        releaseId,
-        targetModel ? { model: targetModel } : {},
-      );
-      setDetail((cur) =>
-        cur && cur.release_id === releaseId
-          ? {
-              ...cur,
-              media_art: res.media_art,
-              media_art_hidden: res.media_art_hidden,
-            }
-          : cur,
-      );
-      setSlotsRefreshSeq((n) => n + 1);
-      if (res.recalibrated === 0 && res.skipped === 0) {
-        showToast("No label photos to auto-crop");
-      } else if (res.skipped > 0) {
-        showToast(
-          `AI auto-cropped ${res.recalibrated} ${res.recalibrated === 1 ? "side" : "sides"} (${res.skipped} skipped)`,
-        );
-      } else {
-        showToast(
-          `AI auto-cropped ${res.recalibrated} ${res.recalibrated === 1 ? "side" : "sides"} (${res.model_short_label})`,
-        );
-      }
-      onChanged();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to run AI Auto-Crop");
-    } finally {
-      setAutoCroppingMediaArt(false);
-    }
-  };
-
-  const handleRescanMediaArt = async () => {
-    if (!activeDetail || rescanningMediaArt || autoCroppingMediaArt || scanningMediaArt || savingMediaArt) {
-      return;
-    }
-    const targetReleaseId = activeDetail.release_id;
-    setRescanningMediaArt(true);
-    setError(null);
-    try {
-      const res = await api.rescanMediaArt(targetReleaseId);
-      setDetail((cur) =>
-        cur && cur.release_id === targetReleaseId
-          ? {
-              ...cur,
-              inner_sleeves: res.inner_sleeves ?? cur.inner_sleeves,
-              media_art: res.media_art,
-              media_art_hidden: res.media_art_hidden,
-            }
-          : cur,
-      );
-      setSlotsRefreshSeq((n) => n + 1);
-      const count = res.slots.filter((s) => !s.unused && s.url).length;
-      showToast(`CV re-detect found ${count} ${count === 1 ? "side" : "sides"}`);
-      onChanged();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "CV re-detect failed");
-    } finally {
-      setRescanningMediaArt(false);
-    }
   };
 
   const handleSaveSeries = async (seriesName: string | null, mediaType: SeriesMediaType) => {
@@ -3314,20 +3258,13 @@ export function ReleaseDetailPage({
               >
                 <div className="collapse-inner">
                   {(() => {
-                    const hasActiveAiMatch =
+                    const matchedLabel =
                       !isSandbox &&
                       heroItem.cover_audit?.status !== "flagged" &&
-                      Boolean(activeDetail?.media_art_ai_model) &&
-                      !activeDetail?.media_art_hidden &&
-                      Boolean(
-                        activeDetail?.media_art ||
-                          activeDetail?.back_cover_automatic ||
-                          activeDetail?.gatefold_automatic,
-                      );
-                    const matchedLabel =
-                      hasActiveAiMatch && activeDetail
+                      Boolean(activeDetail?.media_art_ai_model)
                         ? describeAiMatchedMediaArt(activeDetail)
                         : null;
+                    const hasActiveAiMatch = Boolean(matchedLabel);
                     return (
                       <>
                         <div
@@ -5150,22 +5087,15 @@ export function ReleaseDetailPage({
           coverSrc={coverSrc}
           pressing={pressing}
           mediaArtStatus={isSandbox ? null : mediaArtStatus}
-          selectedAiModel={selectedAiModel}
-          onSelectAiModel={setSelectedAiModel}
           discogsConfigured={isSandbox ? false : discogsConfigured}
           savingMediaArt={savingMediaArt}
-          scanningMediaArt={scanningMediaArt}
-          autoCroppingMediaArt={autoCroppingMediaArt}
-          rescanningMediaArt={rescanningMediaArt}
           onToggleMediaArt={() => void handleToggleMediaArt()}
-          onAiScanMediaArt={() => void handleAiScanMediaArt()}
-          onAiAutoCropMediaArt={() => void handleAiAutoCropMediaArt()}
-          onRescanMediaArt={() => void handleRescanMediaArt()}
           slotsRefreshKey={`${JSON.stringify(activeDetail?.media_art ?? null)}:${String(Boolean(activeDetail?.media_art_hidden))}:${activeDetail?.media_art_ai_model ?? ""}:${slotsRefreshSeq}`}
           onMediaArtUpdated={(res) => {
             if (!activeDetail) return;
+            const targetId = activeDetail.release_id;
             setDetail((cur) =>
-              cur && cur.release_id === activeDetail.release_id
+              cur && cur.release_id === targetId
                 ? {
                     ...cur,
                     media_art: res.media_art,
@@ -5173,7 +5103,22 @@ export function ReleaseDetailPage({
                   }
                 : cur,
             );
+            refreshDetail(targetId);
             onChanged();
+          }}
+          onDetailPatched={(patch) => {
+            if (!activeDetail) return;
+            const targetId = activeDetail.release_id;
+            setDetail((cur) => (cur && cur.release_id === targetId ? { ...cur, ...patch } : cur));
+          }}
+          onRefreshDetail={() => {
+            if (!isSandbox && activeDetail) refreshDetail(activeDetail.release_id, "full");
+          }}
+          onSlotsRefresh={() => setSlotsRefreshSeq((n) => n + 1)}
+          onChanged={onChanged}
+          onOpenIntegrations={() => {
+            setStudioOpenWithFlip(false);
+            window.location.hash = "#/settings/integrations";
           }}
           draftPressing={activeDraftPressing}
           onDraftPressingChange={handleDraftPressingChange}
@@ -5236,7 +5181,11 @@ export function ReleaseDetailPage({
             if (isSandbox) {
               persistSandboxPatch({ inner_sleeves });
             } else {
-              setDetail((cur) => cur && cur.release_id === releaseId ? { ...cur, inner_sleeves } : cur);
+              const changedId = activeDetail?.release_id ?? releaseId;
+              setDetail((cur) =>
+                cur && cur.release_id === changedId ? { ...cur, inner_sleeves } : cur,
+              );
+              refreshDetail(changedId);
             }
           }}
           onGatefoldChange={(url, rightUrl = null, automatic = false) => {
@@ -5254,6 +5203,7 @@ export function ReleaseDetailPage({
             setDetail((cur) =>
               cur && cur.release_id === changedId ? { ...cur, ...gatefold } : cur,
             );
+            if (changedId !== undefined) refreshDetail(changedId);
             showToast(url ? "Gatefold interior saved" : "Gatefold interior removed");
           }}
           onBackCoverChange={(url) => {
@@ -5268,17 +5218,12 @@ export function ReleaseDetailPage({
                 ? { ...cur, back_cover_image: url, back_cover_automatic: false }
                 : cur,
             );
+            if (changedId !== undefined) refreshDetail(changedId);
             showToast(url ? "Back cover saved" : "Back cover removed");
           }}
           onPreviewsChanged={() => {
             if (isSandbox || !activeDetail) return;
-            const changedId = activeDetail.release_id;
-            api
-              .getRelease(changedId)
-              .then((refreshed) => {
-                setDetail((cur) => (cur && cur.release_id === changedId ? refreshed : cur));
-              })
-              .catch(() => {});
+            refreshDetail(activeDetail.release_id, "full");
             onChanged();
           }}
           queueReleaseIds={isSandbox ? undefined : queueReleaseIds}
