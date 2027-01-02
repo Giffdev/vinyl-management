@@ -373,6 +373,7 @@ def test_aspect_label_prompt_and_vlm_trifold_gates() -> None:
     )
     assert '"trifold_spread"' in prompt
     assert '"center":' in prompt
+    assert 'prefer `"trifold_spread"` if present; never pick a square tile' in prompt
 
     discs_1lp = [{"disc": 1, "medium": "vinyl", "sides": ["A", "B"], "is_picture_disc": False}]
     discs_3lp = [
@@ -829,3 +830,152 @@ async def test_trifold_ai_scan_review_preservation_and_showcase_export(tmp_path:
     assert exported["gatefold_center_image"] == images[3]["uri"]
     assert exported["gatefold_panels"] == 3
     assert exported["inner_sleeves"][0] == {"front": None, "back": images[5]["uri"]}
+
+
+def test_validate_llm_recovers_unassigned_step1_spread_safely() -> None:
+    discs_3lp = [
+        {"disc": 1, "medium": "vinyl", "sides": ["A", "B"], "is_picture_disc": False},
+        {"disc": 2, "medium": "vinyl", "sides": ["C", "D"], "is_picture_disc": False},
+        {"disc": 3, "medium": "vinyl", "sides": ["E", "F"], "is_picture_disc": False},
+    ]
+    discs_1lp = [{"disc": 1, "medium": "vinyl", "sides": ["A", "B"], "is_picture_disc": False}]
+    discs_cd = [{"disc": 1, "medium": "optical", "sides": ["face"], "is_picture_disc": False}]
+
+    # 1. Lone gatefold_panel + valid trifold_spread with all-null Step-2 gatefold -> recover spread
+    res_tri = validate_llm_assignments(
+        {
+            "tiles": [
+                {"tile": 1, "category": "outer_back_cover"},
+                {"tile": 2, "category": "gatefold_panel"},
+                {"tile": 3, "category": "trifold_spread"},
+                {"tile": 4, "category": "inner_sleeve"},
+            ],
+            "assignments": {
+                "discs": [],
+                "back_cover": 1,
+                "gatefold": {"spread": None, "left": None, "center": None, "right": None},
+                "inner_sleeves": [{"disc": 1, "front": 4, "back": None}],
+            },
+        },
+        kind="vinyl",
+        discs=discs_3lp,
+        tiles_meta=[
+            {"tile": 1, "aspect": 1.04},
+            {"tile": 2, "aspect": 1.06},
+            {"tile": 3, "aspect": 3.125},
+            {"tile": 4, "aspect": 1.0},
+        ],
+    )
+    assert res_tri["gatefold"] == {
+        "spread": 3,
+        "left": None,
+        "center": None,
+        "right": None,
+        "panels": 3,
+    }
+    assert res_tri["overridden"] == [
+        {"where": "gatefold.spread", "tile": 3, "from": "null", "to": "trifold_spread"}
+    ]
+
+    # 2. Single unused gatefold_spread (ar=2.0) -> recover 2-panel spread
+    res_gf = validate_llm_assignments(
+        {
+            "tiles": [
+                {"tile": 1, "category": "outer_back_cover"},
+                {"tile": 2, "category": "gatefold_spread"},
+            ],
+            "assignments": {
+                "discs": [],
+                "back_cover": 1,
+                "gatefold": {"spread": None, "left": None, "center": None, "right": None},
+            },
+        },
+        kind="vinyl",
+        discs=discs_1lp,
+        tiles_meta=[{"tile": 1, "aspect": 1.0}, {"tile": 2, "aspect": 2.0}],
+    )
+    assert res_gf["gatefold"] == {
+        "spread": 2,
+        "left": None,
+        "center": None,
+        "right": None,
+        "panels": 2,
+    }
+    assert res_gf["overridden"] == [
+        {"where": "gatefold.spread", "tile": 2, "from": "null", "to": "gatefold_spread"}
+    ]
+
+    # 3. Aspect-invalid square tile dropped in Step 2 -> recover sole valid trifold_spread
+    res_dropped_recover = validate_llm_assignments(
+        {
+            "tiles": [
+                {"tile": 1, "category": "gatefold_spread"},
+                {"tile": 2, "category": "trifold_spread"},
+            ],
+            "assignments": {"gatefold": {"spread": 1}},
+        },
+        kind="vinyl",
+        discs=discs_3lp,
+        tiles_meta=[{"tile": 1, "aspect": 1.06}, {"tile": 2, "aspect": 3.125}],
+    )
+    assert any(
+        "aspect_gate(gatefold_spread" in d["reason"] for d in res_dropped_recover["dropped"]
+    )
+    assert res_dropped_recover["gatefold"] == {
+        "spread": 2,
+        "left": None,
+        "center": None,
+        "right": None,
+        "panels": 3,
+    }
+    assert res_dropped_recover["overridden"] == [
+        {"where": "gatefold.spread", "tile": 2, "from": "dropped", "to": "trifold_spread"}
+    ]
+
+    # 4. Safety guard: two valid unused trifold_spread tiles (ambiguous) stays None
+    res_ambig = validate_llm_assignments(
+        {
+            "tiles": [
+                {"tile": 1, "category": "trifold_spread"},
+                {"tile": 2, "category": "trifold_spread"},
+            ],
+            "assignments": {
+                "gatefold": {"spread": None, "left": None, "center": None, "right": None}
+            },
+        },
+        kind="vinyl",
+        discs=discs_3lp,
+        tiles_meta=[{"tile": 1, "aspect": 3.0}, {"tile": 2, "aspect": 3.1}],
+    )
+    assert res_ambig["gatefold"]["spread"] is None
+    assert res_ambig["overridden"] == []
+
+    # 5. Safety guard: out-of-aspect trifold_spread tile stays None
+    res_bad_ar = validate_llm_assignments(
+        {
+            "tiles": [{"tile": 1, "category": "trifold_spread"}],
+            "assignments": {
+                "gatefold": {"spread": None, "left": None, "center": None, "right": None}
+            },
+        },
+        kind="vinyl",
+        discs=discs_3lp,
+        tiles_meta=[{"tile": 1, "aspect": 1.2}],
+    )
+    assert res_bad_ar["gatefold"]["spread"] is None
+    assert res_bad_ar["overridden"] == []
+
+    # 6. Safety guard: non-vinyl (optical) never recovers gatefold spread
+    res_optical = validate_llm_assignments(
+        {
+            "tiles": [{"tile": 1, "category": "trifold_spread"}],
+            "assignments": {
+                "gatefold": {"spread": None, "left": None, "center": None, "right": None}
+            },
+        },
+        kind="optical",
+        discs=discs_cd,
+        tiles_meta=[{"tile": 1, "aspect": 3.0}],
+    )
+    assert res_optical["gatefold"]["spread"] is None
+    assert res_optical["overridden"] == []

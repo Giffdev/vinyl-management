@@ -602,13 +602,15 @@ def build_media_art_prompt(
         "jacket.\n"
         '- `gatefold`: `{"spread": <int|null>, "left": <int|null>, "center": <int|null>, '
         '"right": <int|null>}`. '
-        'Use `spread` ONLY for a wide `"gatefold_spread"` (1.50–2.54) or panoramic '
-        '`"trifold_spread"` (2.55–3.85) photo and leave `left`/`center`/`right` as `null`. '
-        "Otherwise, use `left`+`right` (with `center: null`) for a 2-panel gatefold or "
+        'If Step 1 classified a wide tile as `"trifold_spread"` (2.55–3.85) or '
+        '`"gatefold_spread"` (1.50–2.54), assign that wide tile to `spread` (prefer '
+        '`"trifold_spread"` if present; never pick a square tile) and leave '
+        "`left`/`center`/`right` as `null`. Only when NO spread tile exists, use "
+        "`left`+`right` (with `center: null`) for a 2-panel gatefold or "
         "`left`+`center`+`right` for a 3-panel trifold made of separate square "
         '`"gatefold_panel"` tiles (0.85–1.18), and leave `spread` as `null`. Never assign a '
-        "lone single panel or an incomplete set without `right`; leave all four `null` if the "
-        "release has no complete gatefold or trifold interior photo.\n"
+        "lone single panel or an incomplete set without `right`; leave all four `null` ONLY "
+        "if there is neither a spread tile nor a complete 2- or 3-panel set.\n"
         '- `inner_sleeves` (vinyl only; return `[]` for CD/cassette): '
         '`[{"disc": 1, "front": <int|null>, "back": <int|null>}, ...]` using ONLY square '
         '`"inner_sleeve"` tiles (0.88–1.14). Do NOT use `"insert_or_booklet"` or '
@@ -989,6 +991,67 @@ def validate_llm_assignments(
                             }
                         )
                 out_gatefold["panels"] = 2
+
+    raw_gf_empty = not isinstance(raw_gf, dict) or all(
+        _normalize_tile_slot(raw_gf.get(k)) is None for k in ("spread", "left", "center", "right")
+    )
+    out_gf_empty = all(out_gatefold[k] is None for k in ("spread", "left", "center", "right"))
+    gf_spread_aspect_dropped = any(
+        d.get("where") == "gatefold.spread"
+        and str(d.get("reason") or "").startswith("aspect_gate(")
+        for d in dropped
+    )
+    if kind == "vinyl" and out_gf_empty and (raw_gf_empty or gf_spread_aspect_dropped):
+        trifold_candidates: list[int] = []
+        gatefold_candidates: list[int] = []
+        for t in sorted(tile_cats):
+            if t in used:
+                continue
+            cat = tile_cats[t]
+            ar = float(tmap[t]["aspect"])
+            if (
+                cat == "trifold_spread"
+                and TRIFOLD_SPREAD_ASPECT[0] <= ar <= TRIFOLD_SPREAD_ASPECT[1]
+            ):
+                trifold_candidates.append(t)
+            elif (
+                cat == "gatefold_spread"
+                and is_trifold_likely
+                and TRIFOLD_AUTO_UPGRADE_MIN_ASPECT <= ar <= TRIFOLD_SPREAD_ASPECT[1]
+            ):
+                trifold_candidates.append(t)
+            elif (
+                cat == "gatefold_spread"
+                and GATEFOLD_SPREAD_ASPECT[0] <= ar < GATEFOLD_SPREAD_ASPECT[1]
+            ):
+                gatefold_candidates.append(t)
+        origin = "null" if raw_gf_empty else "dropped"
+        if len(trifold_candidates) == 1:
+            t = trifold_candidates[0]
+            used[t] = "gatefold.spread"
+            out_gatefold["spread"] = t
+            out_gatefold["panels"] = 3
+            overridden.append(
+                {
+                    "where": "gatefold.spread",
+                    "tile": t,
+                    "from": origin,
+                    "to": "trifold_spread",
+                }
+            )
+        elif not trifold_candidates and len(gatefold_candidates) == 1:
+            t = gatefold_candidates[0]
+            used[t] = "gatefold.spread"
+            out_gatefold["spread"] = t
+            out_gatefold["panels"] = 2
+            overridden.append(
+                {
+                    "where": "gatefold.spread",
+                    "tile": t,
+                    "from": origin,
+                    "to": "gatefold_spread",
+                }
+            )
 
     out_inner_sleeves: list[dict[str, Any]] = []
     raw_sleeves = assign.get("inner_sleeves")
