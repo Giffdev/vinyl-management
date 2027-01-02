@@ -411,12 +411,12 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     const studioBtn = await screen.findByTestId("open-pressing-studio-button");
     await waitFor(() => expect(studioBtn).toBeEnabled());
 
-    // Manage & Ledger no longer embeds MediaArtSlotsManager or PressingOverrideEditor
+    // Manage & Ledger no longer embeds MediaArtSlotsManager, PressingOverrideEditor, or redundant studio callout
     await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
     expect(screen.queryByTestId("media-art-slots-manager")).not.toBeInTheDocument();
     expect(screen.queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
-    const callout = await screen.findByTestId("manage-studio-callout");
-    await user.click(within(callout).getByRole("button", { name: /Open Release Studio/i }));
+    expect(screen.queryByTestId("manage-studio-callout")).not.toBeInTheDocument();
+    await user.click(studioBtn);
 
     // Drawer opens on Discs & Labels with queue stepper + Media & AI Queue button
     const drawer = await screen.findByTestId("pressing-studio-drawer");
@@ -920,12 +920,10 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     await user.click(studioBtn);
 
     const drawer = await screen.findByTestId("pressing-studio-drawer");
-    // Model option deduplicated inside the AI Scan tab
+    // AI Scan tab uses configured global model (no per-run model dropdown) while keeping Keyless CV
     await user.click(within(drawer).getByRole("tab", { name: "AI Scan" }));
-    const modelSelect = await within(drawer).findByLabelText("AI scan model");
-    const options = Array.from(modelSelect.querySelectorAll("option"));
-    expect(options[0]?.textContent).toBe("Inherit default (3.5 Flash-Lite)");
-    expect(options[1]?.textContent).toBe("Gemini 3.5 Flash-Lite");
+    expect(within(drawer).queryByLabelText("AI scan model")).not.toBeInTheDocument();
+    expect(await within(drawer).findByTestId("studio-rescan-cv-button")).toBeInTheDocument();
     await user.click(within(drawer).getByRole("tab", { name: "Discs" }));
 
     // Sheet opens expanded full-screen by default on mobile/portrait; toggle collapses and re-expands
@@ -2041,13 +2039,10 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(within(subTabs).queryByRole("tab", { name: "Gatefold" })).not.toBeInTheDocument();
     expect(within(subTabs).queryByRole("tab", { name: "Inner sleeves" })).not.toBeInTheDocument();
 
-    // Manage & Ledger callout uses CD-specific copy
+    // Manage & Ledger omits redundant Release Studio callout
     await user.click(within(drawer).getByRole("button", { name: "Close Release Studio" }));
     await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
-    const callout = await screen.findByTestId("manage-studio-callout");
-    expect(callout).toHaveTextContent(
-      /Manage cover art, disc artwork, and track previews in Release Studio\./i,
-    );
+    expect(screen.queryByTestId("manage-studio-callout")).not.toBeInTheDocument();
   });
 
   it("adapts Release Studio for Cassette releases with Shell Artwork Slots, rectangular previews, no Crop/Auto-Crop, and no vinyl editor", async () => {
@@ -2167,13 +2162,10 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(within(subTabs).getByRole("tab", { name: "Back Cover" })).toBeInTheDocument();
     expect(within(subTabs).queryByRole("tab", { name: "Gatefold" })).not.toBeInTheDocument();
 
-    // Manage & Ledger callout uses Cassette-specific copy
+    // Manage & Ledger omits redundant Release Studio callout
     await user.click(within(drawer).getByRole("button", { name: "Close Release Studio" }));
     await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
-    const callout = await screen.findByTestId("manage-studio-callout");
-    expect(callout).toHaveTextContent(
-      /Manage cover art, cassette shell photos, and track previews in Release Studio\./i,
-    );
+    expect(screen.queryByTestId("manage-studio-callout")).not.toBeInTheDocument();
   });
 
   it("adapts Release Studio for Digital releases with Cover | Track Previews only, no sub-tab bar, and deep-link fallback", async () => {
@@ -2225,9 +2217,7 @@ describe("PressingStudioDrawer (Option B hybrid)", () => {
     expect(within(drawer).queryByTestId("pressing-override-editor")).not.toBeInTheDocument();
     await user.click(within(drawer).getByRole("button", { name: "Close Release Studio" }));
     await user.click(screen.getByRole("button", { name: /Manage & Ledger/i }));
-    expect(await screen.findByTestId("manage-studio-callout")).toHaveTextContent(
-      /Manage cover art and track previews in Release Studio\./i,
-    );
+    expect(screen.queryByTestId("manage-studio-callout")).not.toBeInTheDocument();
     unmount();
 
     // Deep link ?studio=discs also lands gracefully on Cover
