@@ -1143,17 +1143,27 @@ export function resolveVinylPressing(
 /**
  * Fills the sides an override leaves blank with label, disc and shell photos found on Discogs:
  * non-picture LPs read from `art.labels`, picture discs from `art.discs` (indexed by overall
- * vinyl position when that pool holds a pair for every vinyl disc, or by its own counter when
- * sparse), CDs get disc face n, and tapes get their shell photos. CDs packed with vinyl are
- * skipped, as their photos can't be told apart from the labels.
+ * vinyl position whenever the pool contains `""` placeholders, covers all vinyl sides, or holds
+ * more entries than the picture/non-picture subset alone — matching `get_media_art_slots` — and
+ * falling back to its own compact counter otherwise), CDs get disc face n, and tapes get their
+ * shell photos. CDs packed with vinyl are skipped, as their photos can't be told apart from the
+ * labels.
  */
 function withMediaArt(spec: VinylPressingSpec, art?: MediaArt | null): VinylPressingSpec {
   if (!art) return spec;
   const totalVinylDiscs = spec.discs.filter((disc) => !disc.medium && !disc.optical).length;
-  const fullDiscs = art.discs.length >= 2 * totalVinylDiscs;
-  const fullLabels = art.labels.length >= 2 * totalVinylDiscs;
-  const indexedDiscs = fullDiscs || art.discs.includes("");
-  const indexedLabels = fullLabels || art.labels.includes("");
+  const totalPictureDiscs = spec.discs.filter(
+    (disc) => !disc.medium && !disc.optical && disc.finish === "picture",
+  ).length;
+  const totalNonPictureDiscs = totalVinylDiscs - totalPictureDiscs;
+  const indexedDiscs =
+    art.discs.includes("") ||
+    art.discs.length >= 2 * totalVinylDiscs ||
+    art.discs.length > 2 * totalPictureDiscs;
+  const indexedLabels =
+    art.labels.includes("") ||
+    art.labels.length >= 2 * totalVinylDiscs ||
+    art.labels.length > 2 * totalNonPictureDiscs;
   let vinylIdx = 0;
   let nonPicIdx = 0;
   let picIdx = 0;

@@ -1447,7 +1447,8 @@ describe("vinylPressing", () => {
       [expect.any(String), "/white-a.jpg", "/white-b.jpg"],
     ]);
 
-    // Full labels (6) with partial discs (4) still maps the third LP to its own labels (4, 5).
+    // Full labels (6) with partial discs (4) indexes LP 2 by its overall vinyl slot (2, 3),
+    // matching get_media_art_slots rather than falling back to LP 1's face crops (0, 1).
     expect(
       sides(
         resolveVinylPressing(mixed, null, {
@@ -1458,7 +1459,7 @@ describe("vinylPressing", () => {
       ),
     ).toEqual([
       [expect.any(String), "/r-a.jpg", "/r-b.jpg"],
-      [expect.any(String), "/df0.jpg", "/df1.jpg"],
+      [expect.any(String), "/df2.jpg", "/df3.jpg"],
       [expect.any(String), "/w-a.jpg", "/w-b.jpg"],
     ]);
 
